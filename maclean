@@ -1,0 +1,582 @@
+#!/bin/zsh
+# maclean - reclaim disk space on macOS: developer caches, simulators and the
+# folders that apps leave behind after you uninstall them.
+#
+# Docs:    README.md and docs/ in the repository, or `man maclean`
+# Source:  https://github.com/Abdelrahman-Yasser-1/maclean
+# License: MIT
+
+emulate -R zsh
+setopt null_glob extended_glob pipe_fail
+
+VERSION=1.0.0
+CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/maclean
+KEEP_FILE=$CONFIG_DIR/keep
+EXTRA_TARGETS=$CONFIG_DIR/targets.zsh
+HISTORY_FILE=$CONFIG_DIR/history.log
+MIN_LEFTOVER_KB=1024          # leftovers smaller than 1 MB are not worth showing
+CAREFUL=(sim-erase docker trash)   # removes your data, not just caches: never picked by "a"
+L=$HOME/Library
+DEV=$L/Developer
+TTY=/dev/tty
+
+usage() {
+  cat <<EOF
+${B}maclean${N} $VERSION - reclaim disk space on macOS
+
+${B}Usage${N}
+  maclean                      interactive picker (when run in a terminal)
+  maclean scan [--json]        show what can be cleaned and how big it is
+  maclean list                 list every target ID, without measuring
+  maclean clean ID... [-n] [-y]
+                               clean the given targets
+  maclean leftovers [-t]       list folders of apps you no longer have;
+                               with -t, ask about each and move it to the Trash
+  maclean history              show what maclean cleaned before
+  maclean version | help
+
+${B}Options${N}
+  -n, --dry-run   show what would happen, change nothing
+  -y, --yes       don't ask for confirmation (clean only)
+      --json      machine-readable output (scan only)
+      --no-color  plain output (NO_COLOR=1 works too)
+
+${B}Config${N}
+  $KEEP_FILE          folder names never flagged as leftovers
+  $EXTRA_TARGETS   your own cleanup targets
+EOF
+}
+
+# ---------------------------------------------------------------- options --
+DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0
+CMD= ; typeset -a ARGS
+for a in "$@"; do
+  case $a in
+    -n|--dry-run) DRY=1 ;;
+    -y|--yes)     YES=1 ;;
+    -t|--trash)   TRASH=1 ;;
+    --json)       JSON=1 ;;
+    --no-color)   PLAIN=1 ;;
+    -h|--help)    CMD=help ;;
+    -v|--version) CMD=version ;;
+    -*)           print -u2 "maclean: unknown option $a (see maclean help)"; exit 2 ;;
+    *)            if [[ -z $CMD ]]; then CMD=$a; else ARGS+=("$a"); fi ;;
+  esac
+done
+
+if [[ -t 1 && -z $NO_COLOR && $PLAIN == 0 ]]; then
+  B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'
+else
+  B= D= C= G= Y= R= N=
+fi
+
+die() { print -u2 -- "${R}maclean:${N} $*"; exit 1; }
+[[ $OSTYPE == darwin* ]] || die "this tool only works on macOS."
+(( EUID == 0 )) && die "don't run maclean with sudo. It only cleans your own user folders."
+
+# ---------------------------------------------------------------- targets --
+# Each target: group, id, label, paths to measure (|-separated), clean command,
+# required tool, note, and an optional command that prints the size in KB.
+typeset -a T_GROUP T_ID T_LABEL T_PATHS T_CMD T_NEED T_NOTE T_SIZE T_KIND T_KB T_SEL
+
+target() {
+  T_GROUP+=("$1"); T_ID+=("$2"); T_LABEL+=("$3"); T_PATHS+=("$4"); T_CMD+=("$5")
+  T_NEED+=("${6:-}"); T_NOTE+=("${7:-}"); T_SIZE+=("${8:-}")
+  T_KIND+=(cache); T_KB+=(0); T_SEL+=(0)
+}
+
+define_targets() {
+  # Xcode
+  target Xcode derived "DerivedData" "$DEV/Xcode/DerivedData" \
+    'rm -rf "$DEV/Xcode/DerivedData/"*' "" "next build starts from scratch"
+  target Xcode previews "SwiftUI Previews" "$DEV/Xcode/UserData/Previews" \
+    'rm -rf "$DEV/Xcode/UserData/Previews/"*'
+  target Xcode devsupport "Device support files" "$DEV/Xcode/iOS DeviceSupport|$DEV/Xcode/watchOS DeviceSupport|$DEV/Xcode/tvOS DeviceSupport" \
+    'rm -rf "$DEV/Xcode/"*" DeviceSupport/"*' "" "re-created when you plug a device in"
+  target Xcode swiftpm "Swift Package cache" "$L/Caches/org.swift.swiftpm" \
+    'rm -rf "$L/Caches/org.swift.swiftpm/"*' "" "packages download again"
+  target Xcode pods "CocoaPods cache" "$L/Caches/CocoaPods" \
+    'pod cache clean --all' pod
+
+  # Simulators
+  target Simulators sim-old "Unavailable simulators" "" \
+    'xcrun simctl delete unavailable' xcrun "for iOS versions you no longer have"
+  target Simulators sim-erase "Erase all simulators" "$DEV/CoreSimulator/Devices" \
+    'xcrun simctl shutdown all 2>/dev/null; xcrun simctl erase all' xcrun \
+    "keeps devices, wipes their apps (frees less than shown)"
+
+  # JavaScript
+  target JavaScript npm "npm cache" "$HOME/.npm/_cacache" 'npm cache clean --force' npm
+  target JavaScript yarn "Yarn cache" "$L/Caches/Yarn|$HOME/.yarn/berry/cache" \
+    'rm -rf "$L/Caches/Yarn/"* "$HOME/.yarn/berry/cache/"*'
+  target JavaScript pnpm "pnpm store (unused packages)" "$L/pnpm/store" 'pnpm store prune' pnpm
+  target JavaScript bun "Bun cache" "$HOME/.bun/install/cache|$L/Caches/bun" \
+    'rm -rf "$HOME/.bun/install/cache/"* "$L/Caches/bun/"*'
+  target JavaScript react-native "React Native caches" "$L/Caches/ReactNative|$L/Caches/dotslash|$L/Caches/sentry-react-native" \
+    'rm -rf "$L/Caches/ReactNative" "$L/Caches/dotslash" "$L/Caches/sentry-react-native"' "" "Hermes, DotSlash and Sentry downloads"
+  target JavaScript browsers "Test browsers (Playwright, Puppeteer)" "$L/Caches/ms-playwright|$HOME/.cache/puppeteer" \
+    'rm -rf "$L/Caches/ms-playwright" "$HOME/.cache/puppeteer"' "" "re-downloaded on next test run"
+
+  # Android & Java
+  target "Android & Java" gradle "Gradle caches" "$HOME/.gradle/caches|$HOME/.gradle/wrapper/dists" \
+    'pkill -f GradleDaemon 2>/dev/null; rm -rf "$HOME/.gradle/caches" "$HOME/.gradle/wrapper/dists"' "" \
+    "next Android build downloads again"
+
+  # Python
+  target Python uv "uv cache" "$HOME/.cache/uv" 'uv cache clean' uv
+  target Python pip "pip cache" "$L/Caches/pip" 'pip3 cache purge' pip3
+
+  # Other tools
+  target "Other tools" brew "Homebrew downloads" "$L/Caches/Homebrew" 'brew cleanup --prune=all' brew
+  target "Other tools" cargo "Rust crate downloads" "$HOME/.cargo/registry/cache" \
+    'rm -rf "$HOME/.cargo/registry/cache/"*'
+  target "Other tools" go "Go build cache" "$L/Caches/go-build" 'go clean -cache' go
+  target "Other tools" docker "Docker unused data" "" 'docker system prune -f' docker \
+    "stopped containers, dangling images (needs Docker running)"
+
+  # Apps
+  target Apps vscode-update "VS Code downloaded update" "$L/Caches/com.microsoft.VSCode.ShipIt" \
+    'rm -rf "$L/Caches/com.microsoft.VSCode.ShipIt/"update.*' "" "or use Restart to Update in VS Code"
+
+  # System
+  target System logs "Logs older than 7 days" "" \
+    'find "$L/Logs" -type f -mtime +7 -delete 2>/dev/null' "" "" \
+    'find "$L/Logs" -type f -mtime +7 -exec stat -f %b {} + 2>/dev/null | awk "{s+=\$1} END{print int(s/2)}"'
+  target System trash "Empty the Trash" "$HOME/.Trash" \
+    'rm -rf "$HOME/.Trash/"* "$HOME/.Trash/".[!.]* 2>/dev/null' "" "permanent"
+
+  [[ -f $EXTRA_TARGETS ]] && source "$EXTRA_TARGETS"
+}
+
+# -------------------------------------------------------------- leftovers --
+# Folders in ~/Library whose name matches no installed app, bundle ID,
+# Homebrew package or command-line tool. These are guesses, so they are only
+# ever moved to the Trash, never deleted.
+LEFTOVER_GROUP="Leftovers (best guess)"
+SKIP_RE='^(com\.apple\.|group\.com\.apple\.|apple|mobilesync|addressbook|clouddocs|crashreporter|knowledge|callhistory|icdd|cloudkit|familycircle|syncservices|dock|fileprovider|metadata|homeenergyd|accounts|animoji|geoservices|passkit|networkserviceproxy|com\.crashlytics|sentrycrash|org\.swift|swiftpm|cocoapods|yarn|homebrew|pip|typescript|node-gyp|ms-playwright|go-build|jetbrains|google|microsoft|com\.microsoft|com\.google|adobe|ubiquity|reactnative|dotslash|sentry-react-native|bun|\.)'
+TEAM_RE='^[a-z0-9]{10}\.(.+)$'   # Group Containers start with a 10-character team ID
+
+find_leftovers() {
+  local -a known
+  local app id d f
+  for app in /Applications/*.app /Applications/*/*.app ~/Applications/*.app ~/Applications/*/*.app \
+             /System/Applications/*.app /System/Applications/Utilities/*.app; do
+    f=${${app:t:r}:l}; known+=("${f//[^a-z0-9]/}")
+    id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)
+    if [[ -n $id ]]; then
+      id=${id:l}; known+=("$id")
+      f=${${id##*.}//[^a-z0-9]/}; (( ${#f} >= 5 )) && known+=("$f")   # com.github.copilot-desktop -> copilotdesktop
+    fi
+  done
+  (( $+commands[brew] )) && known+=(${(f)"$(brew list -1 2>/dev/null)":l})
+  # Command-line tools only count on an exact name match: short names like
+  # "test" or "make" would otherwise hide real leftovers.
+  local -a cmds
+  for d in ${(s.:.)PATH}; do for f in $d/*(N-*:t); do cmds+=("${f:l}"); done; done
+  [[ -f $KEEP_FILE ]] && cmds+=(${${(f)"$(<$KEEP_FILE)":l}:#\#*})
+  known=(${(u)known}); cmds=(${(u)cmds})
+
+  local dir p base e ek k hit
+  for dir in "$L/Application Support" "$L/Containers" "$L/Group Containers" "$L/Caches" "$L/Saved Application State"; do
+    for p in "$dir"/*(N/); do
+      e=${p:t:l}; e=${e%.savedstate}
+      [[ $e =~ $TEAM_RE ]] && e=${match[1]}
+      [[ $e =~ $SKIP_RE ]] && continue
+      ek=${e//[^a-z0-9]/}; hit=0
+      (( ${cmds[(Ie)$e]} || ${cmds[(Ie)$ek]} )) && continue
+      for k in $known; do
+        (( ${#k} < 3 )) && continue
+        if [[ $e == $k || $e == $k.* || $k == $e.* ]] \
+           || { (( ${#ek} >= 4 )) && [[ $k == *$ek* ]]; } \
+           || { (( ${#k} >= 5 )) && [[ $ek == *$k* ]]; }; then
+          hit=1; break
+        fi
+      done
+      (( hit )) && continue
+      T_GROUP+=("$LEFTOVER_GROUP"); T_ID+=("leftover"); T_LABEL+=("${p#$L/}"); T_PATHS+=("$p")
+      T_CMD+=(""); T_NEED+=(""); T_NOTE+=("moves to Trash"); T_SIZE+=(""); T_KIND+=(leftover); T_KB+=(0); T_SEL+=(0)
+    done
+  done
+}
+
+# ---------------------------------------------------------------- helpers --
+human() {
+  (( $1 < 0 )) && { print -n -- "-"; return; }
+  awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else if(k>=1024) printf "%.0f MB",k/1024; else printf "%d KB",k }'
+}
+free_kb() { df -k "$HOME" | awk 'NR==2{print $4}'; }
+available() { [[ -z ${T_NEED[$1]} ]] || (( $+commands[${T_NEED[$1]}] )); }
+idx_of() { local i; for i in {1..$#T_ID}; do [[ ${T_ID[$i]} == $1 && ${T_KIND[$i]} == cache ]] && { print $i; return; }; done; }
+fit() { local s=$1 w=$2; (( ${#s} > w )) && s="${s[1,w-1]}…"; print -rn -- "${(r:w:)s}"; }
+log() { mkdir -p "$CONFIG_DIR" 2>/dev/null && print -r -- "$(date '+%Y-%m-%d %H:%M')	$*" >> "$HISTORY_FILE"; }
+
+size_one() {
+  local i=$1 p s total=0
+  [[ -n ${T_SIZE[$i]} ]] && { eval "${T_SIZE[$i]}"; return; }
+  [[ -z ${T_PATHS[$i]} ]] && { print -- -1; return; }
+  for p in ${(s:|:)T_PATHS[$i]}; do
+    [[ -e $p ]] || continue
+    s=$(du -sk "$p" 2>/dev/null | awk '{print $1}')
+    (( total += ${s:-0} ))
+  done
+  print $total
+}
+
+# Measure every target in parallel, with a spinner on stderr.
+measure() {
+  local tmp=$(mktemp -d -t maclean) i n=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0
+  for i in "$@"; do
+    available $i || continue
+    { size_one $i > $tmp/$i 2>/dev/null; : > $tmp/$i.done } &
+    (( n++ ))
+  done
+  while true; do
+    done_n=(${tmp}/*.done(N)); (( ${#done_n} >= n )) && break
+    [[ -t 2 ]] && printf "\r  ${C}%s${N} Measuring… %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
+    (( tick++ )); sleep 0.08
+  done
+  wait 2>/dev/null
+  [[ -t 2 ]] && printf "\r\e[K" >&2
+  for i in "$@"; do
+    if [[ -f $tmp/$i ]]; then T_KB[$i]=$(<$tmp/$i); T_KB[$i]=${T_KB[$i]:-0}; else T_KB[$i]=0; fi
+  done
+  rm -rf $tmp
+}
+
+safe() { [[ ${T_KIND[$1]} == cache ]] && (( ! ${CAREFUL[(Ie)${T_ID[$1]}]} )); }
+
+visible() {
+  local i=$1
+  available $i || return 1
+  (( T_KB[i] == 0 )) && return 1
+  [[ ${T_KIND[$i]} == leftover ]] && (( T_KB[i] < MIN_LEFTOVER_KB )) && return 1
+  return 0
+}
+
+# Display order: groups in the order they were defined, biggest first inside.
+typeset -a ITEMS ROWS ROW_OF_ITEM
+build_rows() {
+  ITEMS=() ROWS=() ROW_OF_ITEM=()
+  local -a groups; local g i k
+  for g in $T_GROUP; do (( ${groups[(Ie)$g]} )) || groups+=("$g"); done
+  for g in $groups; do
+    local -a members=()
+    for i in {1..$#T_ID}; do [[ ${T_GROUP[$i]} == $g ]] && visible $i && members+=("$(printf '%012d' $(( T_KB[i] < 0 ? 0 : T_KB[i] ))):$i"); done
+    (( ${#members} )) || continue
+    ROWS+=("h:$g")
+    for k in ${(On)members}; do
+      i=${k#*:}; ITEMS+=($i); ROWS+=("i:$i"); ROW_OF_ITEM+=(${#ROWS})
+    done
+  done
+}
+
+total_kb() { local i t=0; for i in $ITEMS; do [[ ${T_KIND[$i]} == cache ]] && (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
+selected_kb() { local i t=0; for i in $ITEMS; do (( T_SEL[i] && T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
+selected_n() { local i n=0; for i in $ITEMS; do (( T_SEL[i] )) && (( n++ )); done; print $n; }
+max_kb() { local i m=1; for i in $ITEMS; do (( T_KB[i] > m )) && m=${T_KB[i]}; done; print $m; }
+
+bar() {  # kb max width
+  local kb=$1 max=$2 w=$3 n rest
+  (( kb <= 0 )) && { print -rn -- "${(l:w:: :)}"; return; }
+  n=$(( (kb * w + max - 1) / max )); (( n < 1 )) && n=1; (( n > w )) && n=$w
+  rest=$(( w - n ))
+  print -rn -- "${C}${(l:n::█:)}${N}${(l:rest:: :)}"
+}
+
+# One table row (used by both scan and the picker).
+row_text() {  # idx width cursor(0/1)
+  local i=$1 W=$2 cur=$3 label id note box mark
+  local idw=14 szw=9 barw=12
+  local lw=$(( W - 2 - 4 - idw - szw - barw - 3 )); (( lw > 40 )) && lw=40; (( lw < 22 )) && lw=22
+  local notew=$(( W - 2 - 4 - idw - lw - szw - barw - 4 ))
+  if [[ ${T_KIND[$i]} == leftover ]]; then id=""; label=${T_LABEL[$i]}; idw=0; lw=$(( lw + 14 )); else id=${T_ID[$i]}; label=${T_LABEL[$i]}; fi
+  (( ${CAREFUL[(Ie)${T_ID[$i]}]} )) && [[ ${T_KIND[$i]} == cache ]] && label="! $label"
+  (( T_SEL[i] )) && box="[${G}x${N}]" || box="[ ]"
+  (( cur )) && mark="${C}›${N} " || mark="  "
+  local line="$mark$box "
+  (( idw )) && line+="${D}$(fit "$id" $idw)${N}"
+  (( cur )) && line+="${B}$(fit "$label" $lw)${N}" || line+="$(fit "$label" $lw)"
+  line+=" ${(l:szw:)$(human ${T_KB[$i]})} $(bar ${T_KB[$i]} $MAXKB $barw)"
+  note=${T_NOTE[$i]}
+  (( notew > 8 )) && [[ -n $note ]] && line+=" ${D}$(fit "$note" $notew)${N}"
+  print -rn -- "$line"
+}
+
+# ------------------------------------------------------------- run/clean --
+run_one() {
+  local i=$1
+  if [[ ${T_KIND[$i]} == leftover ]]; then
+    local p=${T_PATHS[$i]}
+    mv "$p" "$HOME/.Trash/${p:t} $(date +%Y%m%d-%H%M%S)" 2>&1 \
+      || { print "macOS protects this folder. Delete it in Finder instead."; return 1; }
+  else
+    eval "${T_CMD[$i]}" 2>&1
+  fi
+}
+
+run_targets() {
+  local i before after freed out start=$(free_kb) label
+  print ""
+  (( DRY )) && print "  ${Y}Dry run${N} ${D}- nothing will change${N}\n"
+  for i in "$@"; do
+    label=${T_LABEL[$i]}
+    if (( DRY )); then
+      if [[ ${T_KIND[$i]} == leftover ]]; then print "  ${D}would move to Trash${N}  $label"
+      else print "  ${D}would run${N}  ${B}${T_ID[$i]}${N}  ${D}${T_CMD[$i]}${N}"; fi
+      continue
+    fi
+    printf "  ${C}…${N} %s" "$label"
+    before=$(free_kb)
+    if out=$(run_one $i); then
+      after=$(free_kb); freed=$(( after - before )); (( freed < 0 )) && freed=0
+      printf "\r\e[K  ${G}✓${N} %-40s ${D}%s${N}\n" "$(fit "$label" 40)" "$(human $freed)"
+      log "${T_ID[$i]}	$label	$(human $freed)"
+    else
+      printf "\r\e[K  ${Y}!${N} %-40s ${Y}%s${N}\n" "$(fit "$label" 40)" "${${(f)out}[-1]}"
+      log "${T_ID[$i]}	$label	failed"
+    fi
+  done
+  (( DRY )) && return
+  after=$(free_kb)
+  print "\n  ${G}${B}Freed about $(human $(( after - start > 0 ? after - start : 0 )))${N}. Free on disk: ${B}$(human $after)${N}."
+  print "  ${D}macOS can take a minute to report all of the freed space.${N}"
+  (( ${T_KIND[(Ie)leftover]} )) && for i in "$@"; do [[ ${T_KIND[$i]} == leftover ]] && { print "  ${D}Moved folders stay in the Trash until you empty it.${N}"; break; }; done
+}
+
+# ------------------------------------------------------------------- scan --
+cmd_scan() {
+  define_targets
+  measure {1..$#T_ID}
+  build_rows
+  if (( JSON )); then
+    local i first=1
+    print -n '{"free_kb":'$(free_kb)',"targets":['
+    for i in $ITEMS; do
+      (( first )) || print -n ','; first=0
+      printf '{"id":"%s","group":"%s","label":"%s","kb":%d,"note":"%s"}' \
+        "${T_ID[$i]}" "${T_GROUP[$i]}" "${T_LABEL[$i]//\"/\\\"}" "${T_KB[$i]}" "${T_NOTE[$i]//\"/\\\"}"
+    done
+    print ']}'
+    return
+  fi
+  local W r; W=$(term_width)
+  MAXKB=$(max_kb)
+  print "\n  ${B}maclean${N}  ${B}$(human $(total_kb))${N} can be cleaned  ${D}·${N}  $(human $(free_kb)) free on disk"
+  for r in $ROWS; do
+    if [[ $r == h:* ]]; then print "\n  ${C}${B}${(U)${r#h:}}${N}"
+    else
+      local i=${r#i:}; local line=$(row_text $i $W 0); print -r -- "${line#  \[ \] }" | sed 's/^/    /'
+    fi
+  done
+  print "\n  ${D}Clean with: maclean clean ID...   Pick interactively: maclean${N}"
+}
+
+cmd_list() {
+  define_targets
+  local i g=
+  for i in {1..$#T_ID}; do
+    [[ ${T_GROUP[$i]} != $g ]] && { g=${T_GROUP[$i]}; print "\n${C}${B}${(U)g}${N}"; }
+    printf "  %-14s %-32s %s\n" "${T_ID[$i]}" "${T_LABEL[$i]}" "${D}${T_NOTE[$i]}${N}$(available $i || print " ${Y}(${T_NEED[$i]} not installed)${N}")"
+  done
+}
+
+cmd_clean() {
+  (( ${#ARGS} )) || die "name at least one target, e.g. maclean clean derived npm. See maclean list."
+  define_targets
+  local -a idx; local id i
+  for id in $ARGS; do
+    i=$(idx_of $id); [[ -z $i ]] && die "unknown target '$id'. See maclean list."
+    available $i || { print "  ${Y}skip${N} $id: ${T_NEED[$i]} is not installed"; continue; }
+    idx+=($i)
+  done
+  (( ${#idx} )) || return 0
+  measure $idx
+  local t=0; for i in $idx; do (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done
+  if (( ! YES && ! DRY )); then
+    for i in $idx; do printf "  %-14s %-32s %9s\n" "${T_ID[$i]}" "${T_LABEL[$i]}" "$(human ${T_KB[$i]})"; done
+    printf "\n  Clean these (about %s)? [y/N] " "$(human $t)"; read -r ok
+    [[ $ok == [yY]* ]] || { print "  Nothing changed."; return; }
+  fi
+  run_targets $idx
+}
+
+cmd_leftovers() {
+  find_leftovers
+  local -a lo; local i
+  for i in {1..$#T_ID}; do [[ ${T_KIND[$i]} == leftover ]] && lo+=($i); done
+  measure $lo
+  ITEMS=(); for i in $lo; do visible $i && ITEMS+=($i); done
+  (( ${#ITEMS} )) || { print "  ${G}No leftovers over 1 MB found.${N}"; return; }
+  local -a keyed; for i in $ITEMS; do keyed+=("$(printf '%012d' ${T_KB[$i]}):$i"); done
+  ITEMS=(${${(On)keyed}#*:})
+  print "\n  ${B}Folders that match no installed app${N} ${D}(best guess - check before removing)${N}\n"
+  for i in $ITEMS; do printf "  %9s  %s\n" "$(human ${T_KB[$i]})" "${T_LABEL[$i]}"; done
+  print "\n  ${D}Keep one off this list: echo NAME >> $KEEP_FILE${N}"
+  (( TRASH )) || { print "  ${D}Move chosen ones to the Trash: maclean leftovers -t${N}"; return; }
+  local -a chosen
+  print ""
+  for i in $ITEMS; do
+    printf "  Move ${B}%s${N} (%s) to the Trash? [y/N/q] " "${T_LABEL[$i]}" "$(human ${T_KB[$i]})"; read -r ok
+    [[ $ok == [qQ]* ]] && break
+    [[ $ok == [yY]* ]] && chosen+=($i)
+  done
+  (( ${#chosen} )) && run_targets $chosen
+}
+
+cmd_history() {
+  [[ -s $HISTORY_FILE ]] || { print "  Nothing cleaned yet."; return; }
+  tail -n 40 "$HISTORY_FILE" | awk -F'\t' '{printf "  %s  %-14s %-40s %s\n", $1, $2, substr($3,1,40), $4}'
+}
+
+# ----------------------------------------------------------------- picker --
+read_key() {
+  local k rest; KEY=
+  read -rs -k 1 k <$TTY || { KEY=q; return; }
+  case $k in
+    $'\e')
+      read -rs -k 2 -t 0.03 rest <$TTY
+      case $rest in
+        '[A'|OA) KEY=up ;; '[B'|OB) KEY=down ;;
+        '[5') read -rs -k 1 -t 0.03 _ <$TTY; KEY=pgup ;;
+        '[6') read -rs -k 1 -t 0.03 _ <$TTY; KEY=pgdn ;;
+        '[H'|OH) KEY=home ;; '[F'|OF) KEY=end ;;
+        '') KEY=esc ;; *) KEY= ;;
+      esac ;;
+    ' ') KEY=space ;;
+    $'\n'|$'\r') KEY=enter ;;
+    *) KEY=$k ;;
+  esac
+}
+
+term_width() {
+  local -a s=(${=$(stty size <$TTY 2>/dev/null)})
+  (( ${s[2]:-0} > 0 )) && print ${s[2]} || print ${COLUMNS:-100}
+}
+screen_size() {
+  local -a s=(${=$(stty size <$TTY 2>/dev/null)})
+  H=${s[1]:-0} W=${s[2]:-0}
+  (( H > 0 )) || H=${LINES:-24}; (( W > 0 )) || W=${COLUMNS:-100}
+}
+paint() { print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'; }
+
+header_line() {
+  local l="  ${B}maclean${N} ${D}$VERSION${N}   ${B}$(human $(total_kb))${N} can be cleaned ${D}·${N} $(human $FREE) free"
+  (( DRY )) && l+="   ${Y}${B}DRY RUN${N}"
+  print -rn -- "$l"
+}
+
+tui_render() {
+  screen_size
+  local body=$(( H - 6 )); (( body < 3 )) && body=3
+  local r=${ROW_OF_ITEM[CUR]}
+  (( r - 1 <= OFF )) && OFF=$(( r - 2 > 0 ? r - 2 : 0 ))
+  (( r > OFF + body )) && OFF=$(( r - body ))
+  local -a out; out=("$(header_line)" "")
+  local n row i
+  for n in {$(( OFF + 1 ))..$(( OFF + body ))}; do
+    (( n > ${#ROWS} )) && { out+=(""); continue; }
+    row=${ROWS[$n]}
+    if [[ $row == h:* ]]; then out+=("  ${C}${B}${(U)${row#h:}}${N}")
+    else i=${row#i:}; out+=("$(row_text $i $W $(( ITEMS[CUR] == i )))"); fi
+  done
+  local sel=$(selected_n)
+  out+=("")
+  if [[ -n $MSG ]]; then out+=("  ${Y}$MSG${N}"); MSG=
+  else out+=("  Selected: ${B}$sel${N} $( (( sel == 1 )) && print item || print items ) ${D}·${N} ${B}$(human $(selected_kb))${N}"); fi
+  out+=("  ${D}$(fit "↑↓ move  space select  a all safe  n none  d dry run  enter clean  ? help  q quit" $(( W - 3 )))${N}")
+  paint $out
+}
+
+tui_help() {
+  paint "$(header_line)" "" \
+    "  ${B}Keys${N}" \
+    "    ↑ ↓  or  k j       move" \
+    "    PgUp PgDn Home End jump" \
+    "    space              select or unselect the current line" \
+    "    a                  select every cache (not leftovers, not lines marked !)" \
+    "    n                  select nothing" \
+    "    d                  turn dry run on or off" \
+    "    enter              review your selection, then clean" \
+    "    q  or  Esc         quit without changing anything" \
+    "" \
+    "  ${B}What happens${N}" \
+    "    Caches are deleted with each tool's own clean command where there is one." \
+    "    They come back on their own the next time a build or install needs them." \
+    "    Lines marked ! remove data, not just caches. Pick them one at a time." \
+    "    Leftovers are guesses, so they are only moved to the Trash." \
+    "    Everything maclean does is logged in $HISTORY_FILE" \
+    "" "  ${D}Press any key to go back${N}"
+  read_key
+}
+
+tui_confirm() {
+  local -a out; local i
+  out=("$(header_line)" "" "  ${B}$( (( DRY )) && print "Dry run - show what would happen to:" || print "About to clean:")${N}" "")
+  for i in $ITEMS; do
+    (( T_SEL[i] )) || continue
+    out+=("    ${(l:9:)$(human ${T_KB[$i]})}  $(fit "${T_LABEL[$i]}" 44)  ${D}$([[ ${T_KIND[$i]} == leftover ]] && print "→ Trash" || print "${T_ID[$i]}")${N}")
+    (( ${#out} > H - 6 )) && { out+=("    ${D}…and more${N}"); break; }
+  done
+  out+=("" "  Total: ${B}$(human $(selected_kb))${N}" "" "  ${G}${B}y${N} clean now    ${D}any other key: go back${N}")
+  paint $out
+  read_key
+  [[ $KEY == [yY] ]]
+}
+
+tui_restore() { print -n -- $'\e[?25h'; tput rmcup 2>/dev/null; stty echo 2>/dev/null <$TTY; }
+
+cmd_picker() {
+  define_targets
+  print "  ${D}Looking for caches and leftovers…${N}" >&2
+  find_leftovers
+  measure {1..$#T_ID}
+  build_rows
+  (( ${#ITEMS} )) || { print "  ${G}Nothing to clean.${N}"; return; }
+  FREE=$(free_kb); MAXKB=$(max_kb); CUR=1; OFF=0; MSG=; RUN=0
+  tput smcup 2>/dev/null; print -n -- $'\e[?25l'
+  trap 'tui_restore; exit 130' INT TERM
+  local i all
+  while true; do
+    tui_render
+    read_key
+    case $KEY in
+      up|k)    (( CUR > 1 )) && (( CUR-- )) ;;
+      down|j)  (( CUR < ${#ITEMS} )) && (( CUR++ )) ;;
+      pgup)    CUR=$(( CUR - 10 < 1 ? 1 : CUR - 10 )) ;;
+      pgdn)    CUR=$(( CUR + 10 > ${#ITEMS} ? ${#ITEMS} : CUR + 10 )) ;;
+      home|g)  CUR=1 ;;
+      end|G)   CUR=${#ITEMS} ;;
+      space)   i=${ITEMS[CUR]}; T_SEL[i]=$(( 1 - T_SEL[i] )); (( CUR < ${#ITEMS} )) && (( CUR++ )) ;;
+      a)       all=1; for i in $ITEMS; do safe $i && (( ! T_SEL[i] )) && all=0; done
+               for i in $ITEMS; do safe $i && T_SEL[i]=$(( 1 - all )); done ;;
+      n)       for i in $ITEMS; do T_SEL[i]=0; done ;;
+      d)       DRY=$(( 1 - DRY )) ;;
+      '?'|h)   tui_help ;;
+      enter)   if (( $(selected_n) == 0 )); then MSG="Select something first (space), or press q to quit."
+               elif tui_confirm; then RUN=1; break; fi ;;
+      q|Q|esc) break ;;
+    esac
+  done
+  tui_restore
+  trap - INT TERM
+  if (( RUN )); then
+    local -a chosen; for i in $ITEMS; do (( T_SEL[i] )) && chosen+=($i); done
+    run_targets $chosen
+  else
+    print "  Nothing changed."
+  fi
+}
+
+# ------------------------------------------------------------------- main --
+case ${CMD:-} in
+  "")         if [[ -t 0 && -t 1 ]]; then cmd_picker; else cmd_scan; fi ;;
+  ui|pick)    cmd_picker ;;
+  scan)       cmd_scan ;;
+  list|ls)    cmd_list ;;
+  clean)      cmd_clean ;;
+  leftovers)  cmd_leftovers ;;
+  history)    cmd_history ;;
+  version)    print "maclean $VERSION" ;;
+  help)       usage ;;
+  *)          die "unknown command '$CMD'. See maclean help." ;;
+esac

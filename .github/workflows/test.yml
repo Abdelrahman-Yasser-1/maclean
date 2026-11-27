@@ -1,0 +1,17 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke tests
+        run: zsh tests/smoke.sh
+      - name: Install script
+        run: |
+          PREFIX="$RUNNER_TEMP/bin" MANDIR="$RUNNER_TEMP/man" zsh install.sh
+          "$RUNNER_TEMP/bin/maclean" version

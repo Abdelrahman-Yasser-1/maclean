@@ -1,0 +1,100 @@
+.TH MACLEAN 1 "November 2026" "maclean 1.0.0" "User Commands"
+.SH NAME
+maclean \- reclaim disk space on macOS
+.SH SYNOPSIS
+.B maclean
+.RI [ command ]
+.RI [ options ]
+.SH DESCRIPTION
+.B maclean
+finds caches that developer tools pile up (Xcode, simulators, npm, Yarn,
+Gradle, Homebrew, uv and others) and folders that uninstalled apps leave in
+.IR ~/Library .
+It shows how much space each one takes and cleans the ones you choose.
+Caches are removed with each tool's own clean command where one exists.
+Leftover folders are only moved to the Trash.
+.SH COMMANDS
+.TP
+.B (none)
+Open the interactive picker when run in a terminal. Otherwise, the same as
+.BR scan .
+.TP
+.B scan
+Measure every target and print a table. With
+.BR \-\-json ,
+print JSON instead.
+.TP
+.B list
+List every target ID, without measuring.
+.TP
+.BI clean " ID..."
+Clean the named targets after one confirmation.
+.TP
+.B leftovers
+List folders in ~/Library that match no installed app. With
+.BR \-t ,
+ask about each one and move it to the Trash.
+.TP
+.B history
+Show what maclean cleaned before.
+.TP
+.B version
+Print the version.
+.TP
+.B help
+Print usage.
+.SH OPTIONS
+.TP
+.BR \-n ", " \-\-dry\-run
+Show what would happen and change nothing.
+.TP
+.BR \-y ", " \-\-yes
+Don't ask for confirmation (clean only).
+.TP
+.B \-\-json
+Machine-readable output (scan only).
+.TP
+.B \-\-no\-color
+Plain output. Setting NO_COLOR has the same effect.
+.SH PICKER KEYS
+.TP
+.B Up/Down, k/j
+Move.
+.TP
+.B space
+Select or unselect the current line.
+.TP
+.B a
+Select every safe cache. Leftovers and targets marked ! are not selected.
+.TP
+.B n
+Select nothing.
+.TP
+.B d
+Turn dry run on or off.
+.TP
+.B enter
+Review the selection, then press y to clean.
+.TP
+.B q, Esc
+Quit without changing anything.
+.SH FILES
+.TP
+.I ~/.config/maclean/keep
+Folder names never flagged as leftovers, one per line.
+.TP
+.I ~/.config/maclean/targets.zsh
+Extra cleanup targets. See docs/extending.md.
+.TP
+.I ~/.config/maclean/history.log
+Log of everything maclean cleaned.
+.SH EXIT STATUS
+0 on success, 1 on an error such as an unknown target, 2 on an unknown option.
+.SH NOTES
+maclean refuses to run as root. It only touches folders in your home directory.
+.SH SEE ALSO
+.BR xcrun (1),
+.BR brew (1),
+.BR npm (1)
+.PP
+https://github.com/Abdelrahman-Yasser-1/maclean
