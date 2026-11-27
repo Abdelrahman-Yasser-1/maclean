@@ -1,4 +1,4 @@
-.TH MACLEAN 1 "November 2026" "maclean 1.0.0" "User Commands"
+.TH MACLEAN 1 "November 2026" "maclean 1.1.0" "User Commands"
 .SH NAME
 maclean \- reclaim disk space on macOS
 .SH SYNOPSIS
@@ -35,6 +35,24 @@ List folders in ~/Library that match no installed app. With
 .BR \-t ,
 ask about each one and move it to the Trash.
 .TP
+.BI clean " -p PROFILE"
+Clean a profile: light, ios, android, web, python, all-safe or your own.
+.TP
+.B doctor
+Report disk use: biggest folders, Xcode archives, device backups, old
+downloads, big files and Time Machine local snapshots.
+.TP
+.B profiles
+List profiles.
+.TP
+.BR schedule " weekly|daily|monthly|off|status|run"
+Clean a profile automatically with a LaunchAgent (default profile: light).
+.TP
+.B update
+Update to the latest release. With
+.BR \-\-check ,
+only report whether there is one.
+.TP
 .B history
 Show what maclean cleaned before.
 .TP
@@ -50,6 +68,18 @@ Show what would happen and change nothing.
 .TP
 .BR \-y ", " \-\-yes
 Don't ask for confirmation (clean only).
+.TP
+.BR \-o ", " \-\-older\-than " DAYS"
+Age for the "not used in N days" targets (default 30).
+.TP
+.BR \-p ", " \-\-profile " NAME"
+Use a profile (clean, schedule).
+.TP
+.BR \-f ", " \-\-fresh
+Measure again instead of using sizes from the last 10 minutes.
+.TP
+.B \-\-notify
+Show a macOS notification when cleaning finishes.
 .TP
 .B \-\-json
 Machine-readable output (scan only).
@@ -67,8 +97,14 @@ Select or unselect the current line.
 .B a
 Select every safe cache. Leftovers and targets marked ! are not selected.
 .TP
+.B p
+Select a profile.
+.TP
 .B n
 Select nothing.
+.TP
+.B r
+Measure everything again.
 .TP
 .B d
 Turn dry run on or off.
@@ -79,6 +115,9 @@ Review the selection, then press y to clean.
 .B q, Esc
 Quit without changing anything.
 .SH FILES
+.TP
+.I ~/.config/maclean/config.zsh
+Settings (AGE_DAYS, CACHE_TTL, SCHEDULE_PROFILE) and your own profiles.
 .TP
 .I ~/.config/maclean/keep
 Folder names never flagged as leftovers, one per line.

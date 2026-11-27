@@ -8,61 +8,114 @@
 
 emulate -R zsh
 setopt null_glob extended_glob pipe_fail
+zmodload zsh/datetime 2>/dev/null
 
-VERSION=1.0.0
+VERSION=1.1.0
+REPO=Abdelrahman-Yasser-1/maclean
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/maclean
+CONFIG_FILE=$CONFIG_DIR/config.zsh
 KEEP_FILE=$CONFIG_DIR/keep
 EXTRA_TARGETS=$CONFIG_DIR/targets.zsh
 HISTORY_FILE=$CONFIG_DIR/history.log
-MIN_LEFTOVER_KB=1024          # leftovers smaller than 1 MB are not worth showing
-CAREFUL=(sim-erase docker trash)   # removes your data, not just caches: never picked by "a"
+SCHEDULE_LOG=$CONFIG_DIR/schedule.log
 L=$HOME/Library
 DEV=$L/Developer
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$L/Android/sdk}}
+SIZE_CACHE=${XDG_CACHE_HOME:-$L/Caches}/maclean/sizes.tsv
+LAUNCH_LABEL=io.github.abdelrahman-yasser-1.maclean
+LAUNCH_PLIST=$L/LaunchAgents/$LAUNCH_LABEL.plist
 TTY=/dev/tty
+PY=/usr/bin/python3
+DEMO=${MACLEAN_DEMO:-0}
+
+# Settings you can change in ~/.config/maclean/config.zsh
+AGE_DAYS=30                  # "not used in N days" for the age-based targets
+CACHE_TTL=600                # reuse measured sizes for this many seconds
+MIN_LEFTOVER_KB=1024         # leftovers smaller than 1 MB are not worth showing
+SCHEDULE_PROFILE=light       # profile that scheduled runs clean
+CAREFUL=(sim-erase sim-stale docker trash android-images android-ndk-old)  # remove data, not just caches
+
+# Profiles: named sets of targets. Add your own with `profile NAME id id ...`.
+typeset -A PROFILES PROFILE_DESC
+profile() { local n=$1; shift; PROFILES[$n]="$*"; PROFILE_DESC[$n]=${PROFILE_DESC[$n]:-custom}; }
+PROFILE_DESC=(light "old builds, logs and leftovers of updates; good for a weekly schedule"
+              ios "Xcode builds, package caches and unused simulators"
+              android "Gradle caches and old Android build tools"
+              web "npm, Yarn, pnpm, Bun and test browsers"
+              python "uv and pip caches"
+              all-safe "every target that only removes caches")
+profile light derived-old devsupport-old previews sim-old logs brew vscode-update android-build-tools-old
+profile ios derived devsupport-old previews swiftpm pods sim-old
+profile android gradle android-build-tools-old
+profile web npm yarn pnpm bun browsers react-native
+profile python uv pip
+profile all-safe @safe
 
 usage() {
   cat <<EOF
 ${B}maclean${N} $VERSION - reclaim disk space on macOS
 
 ${B}Usage${N}
-  maclean                      interactive picker (when run in a terminal)
-  maclean scan [--json]        show what can be cleaned and how big it is
-  maclean list                 list every target ID, without measuring
-  maclean clean ID... [-n] [-y]
-                               clean the given targets
-  maclean leftovers [-t]       list folders of apps you no longer have;
-                               with -t, ask about each and move it to the Trash
-  maclean history              show what maclean cleaned before
+  maclean                        interactive picker (when run in a terminal)
+  maclean scan [--json]          show what can be cleaned and how big it is
+  maclean list                   list every target ID, without measuring
+  maclean clean ID|PROFILE...    clean targets, e.g. maclean clean derived npm
+  maclean clean -p PROFILE       clean a profile, e.g. maclean clean -p web
+  maclean leftovers [-t]         folders of apps you no longer have (-t: move to Trash)
+  maclean doctor                 disk report: biggest folders, backups, snapshots
+  maclean profiles               list profiles
+  maclean schedule weekly|daily|monthly|off|status|run
+                                 clean a profile automatically (default: $SCHEDULE_PROFILE)
+  maclean update [--check]       update maclean to the latest release
+  maclean history                what maclean cleaned before
   maclean version | help
 
 ${B}Options${N}
-  -n, --dry-run   show what would happen, change nothing
-  -y, --yes       don't ask for confirmation (clean only)
-      --json      machine-readable output (scan only)
-      --no-color  plain output (NO_COLOR=1 works too)
+  -n, --dry-run          show what would happen, change nothing
+  -y, --yes              don't ask for confirmation
+  -o, --older-than DAYS  age for the "not used in N days" targets (now $AGE_DAYS)
+  -p, --profile NAME     use a profile (clean, schedule)
+  -f, --fresh            measure again instead of using sizes from the last $(( CACHE_TTL / 60 )) minutes
+      --notify           show a macOS notification when cleaning finishes
+      --json             machine-readable output (scan)
+      --no-color         plain output (NO_COLOR=1 works too)
 
-${B}Config${N}
-  $KEEP_FILE          folder names never flagged as leftovers
-  $EXTRA_TARGETS   your own cleanup targets
+${B}Config${N}  ($CONFIG_DIR)
+  config.zsh    settings and your own profiles
+  targets.zsh   your own cleanup targets
+  keep          folder names never flagged as leftovers
 EOF
 }
 
 # ---------------------------------------------------------------- options --
-DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0
-CMD= ; typeset -a ARGS
-for a in "$@"; do
-  case $a in
-    -n|--dry-run) DRY=1 ;;
-    -y|--yes)     YES=1 ;;
-    -t|--trash)   TRASH=1 ;;
-    --json)       JSON=1 ;;
-    --no-color)   PLAIN=1 ;;
-    -h|--help)    CMD=help ;;
-    -v|--version) CMD=version ;;
-    -*)           print -u2 "maclean: unknown option $a (see maclean help)"; exit 2 ;;
-    *)            if [[ -z $CMD ]]; then CMD=$a; else ARGS+=("$a"); fi ;;
+DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0 FRESH=0 NOTIFY=0 CHECK=0
+CMD= AGE_OPT= PROFILE_OPT=
+typeset -a ARGS
+bad_opt() { print -u2 "maclean: $*"; exit 2; }
+while (( $# )); do
+  case $1 in
+    -n|--dry-run)  DRY=1 ;;
+    -y|--yes)      YES=1 ;;
+    -t|--trash)    TRASH=1 ;;
+    -f|--fresh)    FRESH=1 ;;
+    --notify)      NOTIFY=1 ;;
+    --check)       CHECK=1 ;;
+    --json)        JSON=1 ;;
+    --no-color)    PLAIN=1 ;;
+    -o|--older-than) shift; [[ $1 == <-> ]] || bad_opt "--older-than needs a number of days"; AGE_OPT=$1 ;;
+    --older-than=*)  AGE_OPT=${1#*=}; [[ $AGE_OPT == <-> ]] || bad_opt "--older-than needs a number of days" ;;
+    -p|--profile)  shift; [[ -n $1 ]] || bad_opt "--profile needs a name"; PROFILE_OPT=$1 ;;
+    --profile=*)   PROFILE_OPT=${1#*=} ;;
+    -h|--help)     CMD=help ;;
+    -v|--version)  CMD=version ;;
+    -*)            bad_opt "unknown option $1 (see maclean help)" ;;
+    *)             if [[ -z $CMD ]]; then CMD=$1; else ARGS+=("$1"); fi ;;
   esac
+  shift
 done
+
+[[ -f $CONFIG_FILE ]] && source "$CONFIG_FILE"
+[[ -n $AGE_OPT ]] && AGE_DAYS=$AGE_OPT
 
 if [[ -t 1 && -z $NO_COLOR && $PLAIN == 0 ]]; then
   B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'
@@ -73,6 +126,68 @@ fi
 die() { print -u2 -- "${R}maclean:${N} $*"; exit 1; }
 [[ $OSTYPE == darwin* ]] || die "this tool only works on macOS."
 (( EUID == 0 )) && die "don't run maclean with sudo. It only cleans your own user folders."
+
+# ---------------------------------------------------------------- helpers --
+human() {
+  (( $1 < 0 )) && { print -n -- "-"; return; }
+  awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else if(k>=1024) printf "%.0f MB",k/1024; else printf "%d KB",k }'
+}
+free_kb() { (( DEMO )) && { print 120586240; return; }; df -k "$HOME" | awk 'NR==2{print $4}'; }
+fit() { local s=$1 w=$2; (( ${#s} > w )) && s="${s[1,w-1]}…"; print -rn -- "${(r:w:)s}"; }
+log() { (( DEMO )) && return 0; mkdir -p "$CONFIG_DIR" 2>/dev/null && print -r -- "$(date '+%Y-%m-%d %H:%M')	$*" >> "$HISTORY_FILE"; }
+notify() { (( NOTIFY )) && osascript -e "display notification \"$1\" with title \"maclean\"" >/dev/null 2>&1; return 0; }
+kb_paths() {  # total KB of the given paths
+  local p s t=0
+  for p in "$@"; do [[ -e $p ]] || continue; s=$(du -sk "$p" 2>/dev/null | awk '{print $1}'); (( t += ${s:-0} )); done
+  print $t
+}
+older_than_age() {  # true when the newest of the given paths was modified more than AGE_DAYS ago
+  local t=$(stat -f %m "$@" 2>/dev/null | sort -n | tail -1)
+  [[ -n $t ]] && (( EPOCHSECONDS - t > AGE_DAYS * 86400 ))
+}
+ago() { (( $1 < 0 )) && { print -n "never used"; return; }; (( $1 == 0 )) && { print -n "used today"; return; }; print -n "last used $1 days ago"; }
+
+# Things the age-based and Android targets act on (one path per line)
+stale_derived() {
+  local d
+  for d in "$DEV/Xcode/DerivedData"/*(N/); do
+    older_than_age "$d" "$d/info.plist" "$d/Logs/Build" && print -r -- "$d"
+  done
+}
+stale_devsupport() {
+  local d
+  for d in "$DEV/Xcode/"*" DeviceSupport"/*(N/); do older_than_age "$d" && print -r -- "$d"; done
+}
+stale_sims() {  # udid<TAB>bytes for simulators not used in AGE_DAYS (booted ones are skipped)
+  [[ -x $PY ]] || return
+  xcrun simctl list -j devices 2>/dev/null | $PY -I -c '
+import json, sys, time, datetime
+age = int(sys.argv[1]) * 86400
+for devs in json.load(sys.stdin)["devices"].values():
+    for x in devs:
+        if x.get("state") == "Booted":
+            continue
+        t = x.get("lastUsedAt")
+        ts = datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp() if t else 0
+        if time.time() - ts > age:
+            print(x["udid"], x.get("dataPathSize", 0), sep="\t")
+' $AGE_DAYS 2>/dev/null
+}
+android_unused_images() {
+  local -a used; local f img
+  for f in $HOME/.android/avd/*.avd/config.ini(N); do
+    used+=(${${(M)${(f)"$(<$f)"}:#image.sysdir.1=*}#image.sysdir.1=})
+  done
+  for img in "$SDK"/system-images/*/*/*(N/); do
+    (( ${used[(Ie)${img#$SDK/}/]} )) || print -r -- "$img"
+  done
+}
+old_versions() {  # every version folder in $1 except the newest
+  local -a v=("$1"/*(N/:t)); local x
+  (( ${#v} > 1 )) || return
+  v=(${(On)v})
+  for x in ${v[2,-1]}; do print -r -- "$1/$x"; done
+}
 
 # ---------------------------------------------------------------- targets --
 # Each target: group, id, label, paths to measure (|-separated), clean command,
@@ -86,24 +201,35 @@ target() {
 }
 
 define_targets() {
+  local age="not used in $AGE_DAYS days"
+
   # Xcode
-  target Xcode derived "DerivedData" "$DEV/Xcode/DerivedData" \
+  target Xcode derived "DerivedData (all projects)" "$DEV/Xcode/DerivedData" \
     'rm -rf "$DEV/Xcode/DerivedData/"*' "" "next build starts from scratch"
+  target Xcode derived-old "DerivedData, projects $age" "" \
+    'rm -rf ${(f)"$(stale_derived)"}' "" "projects you are working on stay" \
+    'kb_paths ${(f)"$(stale_derived)"}'
   target Xcode previews "SwiftUI Previews" "$DEV/Xcode/UserData/Previews" \
     'rm -rf "$DEV/Xcode/UserData/Previews/"*'
-  target Xcode devsupport "Device support files" "$DEV/Xcode/iOS DeviceSupport|$DEV/Xcode/watchOS DeviceSupport|$DEV/Xcode/tvOS DeviceSupport" \
+  target Xcode devsupport "Device support files (all)" "$DEV/Xcode/iOS DeviceSupport|$DEV/Xcode/watchOS DeviceSupport|$DEV/Xcode/tvOS DeviceSupport" \
     'rm -rf "$DEV/Xcode/"*" DeviceSupport/"*' "" "re-created when you plug a device in"
+  target Xcode devsupport-old "Device support, $age" "" \
+    'rm -rf ${(f)"$(stale_devsupport)"}' "" "for iOS versions you no longer plug in" \
+    'kb_paths ${(f)"$(stale_devsupport)"}'
   target Xcode swiftpm "Swift Package cache" "$L/Caches/org.swift.swiftpm" \
     'rm -rf "$L/Caches/org.swift.swiftpm/"*' "" "packages download again"
-  target Xcode pods "CocoaPods cache" "$L/Caches/CocoaPods" \
-    'pod cache clean --all' pod
+  target Xcode pods "CocoaPods cache" "$L/Caches/CocoaPods" 'pod cache clean --all' pod
 
   # Simulators
   target Simulators sim-old "Unavailable simulators" "" \
     'xcrun simctl delete unavailable' xcrun "for iOS versions you no longer have"
+  target Simulators sim-stale "Simulators $age" "" \
+    'xcrun simctl delete ${(f)"$(stale_sims | cut -f1)"}' xcrun "deletes the devices and their apps" \
+    'stale_sims | awk "{s+=\$2} END{print int(s/1024)}"'
   target Simulators sim-erase "Erase all simulators" "$DEV/CoreSimulator/Devices" \
     'xcrun simctl shutdown all 2>/dev/null; xcrun simctl erase all' xcrun \
     "keeps devices, wipes their apps (frees less than shown)"
+  define_runtimes
 
   # JavaScript
   target JavaScript npm "npm cache" "$HOME/.npm/_cacache" 'npm cache clean --force' npm
@@ -121,6 +247,16 @@ define_targets() {
   target "Android & Java" gradle "Gradle caches" "$HOME/.gradle/caches|$HOME/.gradle/wrapper/dists" \
     'pkill -f GradleDaemon 2>/dev/null; rm -rf "$HOME/.gradle/caches" "$HOME/.gradle/wrapper/dists"' "" \
     "next Android build downloads again"
+  target "Android & Java" android-build-tools-old "Old Android build-tools" "" \
+    'rm -rf ${(f)"$(old_versions "$SDK/build-tools")"}' "" "keeps the newest version" \
+    'kb_paths ${(f)"$(old_versions "$SDK/build-tools")"}'
+  target "Android & Java" android-ndk-old "Old Android NDK versions" "" \
+    'rm -rf ${(f)"$(old_versions "$SDK/ndk")"}' "" "keeps the newest; projects can pin a version" \
+    'kb_paths ${(f)"$(old_versions "$SDK/ndk")"}'
+  target "Android & Java" android-images "Android system images no emulator uses" "" \
+    'rm -rf ${(f)"$(android_unused_images)"}; find "$SDK/system-images" -type d -empty -delete 2>/dev/null' "" \
+    "download again in Android Studio if needed" \
+    'kb_paths ${(f)"$(android_unused_images)"}'
 
   # Python
   target Python uv "uv cache" "$HOME/.cache/uv" 'uv cache clean' uv
@@ -148,16 +284,56 @@ define_targets() {
   [[ -f $EXTRA_TARGETS ]] && source "$EXTRA_TARGETS"
 }
 
+# One target per installed simulator runtime (iOS 18.0, watchOS 11.0, …).
+define_runtimes() {
+  local line id plat; local -a f
+  if (( DEMO )); then
+    target Simulators runtime-ios-18.0 "iOS 18.0 runtime (22A3351)" "" 'sleep 0.4' "" "last used 61 days ago" 'print 8166000'
+    target Simulators runtime-ios-26.2 "iOS 26.2 runtime (23C54)" "" 'sleep 0.4' "" "last used 12 days ago" 'print 8184000'
+    CAREFUL+=(runtime-ios-18.0 runtime-ios-26.2); return
+  fi
+  (( $+commands[xcrun] )) && [[ -x $PY ]] || return
+  for line in ${(f)"$(xcrun simctl runtime list -j 2>/dev/null | $PY -I -c '
+import json, sys, time, datetime
+for v in json.load(sys.stdin).values():
+    if not v.get("deletable"):
+        continue
+    plat = v.get("runtimeIdentifier", "").rsplit(".", 1)[-1].split("-")[0] or "iOS"
+    t = v.get("lastUsedAt"); days = -1
+    if t:
+        ts = datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+        days = int((time.time() - ts) // 86400)
+    print(v["identifier"], plat, v.get("version", ""), v.get("build", ""), int(v.get("sizeBytes", 0)) // 1024, days, sep="\t")
+' 2>/dev/null)"}; do
+    f=("${(@ps:\t:)line}")
+    plat=${f[2]}; id="runtime-${plat:l}-${f[3]}"
+    target Simulators "$id" "$plat ${f[3]} runtime (${f[4]})" "" \
+      "xcrun simctl runtime delete ${f[1]}" xcrun "$(ago ${f[6]})" "print ${f[5]}"
+    CAREFUL+=("$id")
+  done
+}
+
 # -------------------------------------------------------------- leftovers --
 # Folders in ~/Library whose name matches no installed app, bundle ID,
 # Homebrew package or command-line tool. These are guesses, so they are only
 # ever moved to the Trash, never deleted.
 LEFTOVER_GROUP="Leftovers (best guess)"
-SKIP_RE='^(com\.apple\.|group\.com\.apple\.|apple|mobilesync|addressbook|clouddocs|crashreporter|knowledge|callhistory|icdd|cloudkit|familycircle|syncservices|dock|fileprovider|metadata|homeenergyd|accounts|animoji|geoservices|passkit|networkserviceproxy|com\.crashlytics|sentrycrash|org\.swift|swiftpm|cocoapods|yarn|homebrew|pip|typescript|node-gyp|ms-playwright|go-build|jetbrains|google|microsoft|com\.microsoft|com\.google|adobe|ubiquity|reactnative|dotslash|sentry-react-native|bun|\.)'
+SKIP_RE='^(com\.apple\.|group\.com\.apple\.|apple|mobilesync|addressbook|clouddocs|crashreporter|knowledge|callhistory|icdd|cloudkit|familycircle|syncservices|dock|fileprovider|metadata|homeenergyd|accounts|animoji|geoservices|passkit|networkserviceproxy|com\.crashlytics|sentrycrash|org\.swift|swiftpm|cocoapods|yarn|homebrew|pip|typescript|node-gyp|ms-playwright|go-build|jetbrains|google|microsoft|com\.microsoft|com\.google|adobe|ubiquity|reactnative|dotslash|sentry-react-native|bun|maclean|\.)'
 TEAM_RE='^[a-z0-9]{10}\.(.+)$'   # Group Containers start with a 10-character team ID
 
+add_leftover() {
+  T_GROUP+=("$LEFTOVER_GROUP"); T_ID+=("leftover"); T_LABEL+=("${1#$L/}"); T_PATHS+=("$1")
+  T_CMD+=(""); T_NEED+=(""); T_NOTE+=("moves to Trash"); T_SIZE+=("${2:-}"); T_KIND+=(leftover); T_KB+=(0); T_SEL+=(0)
+}
+
 find_leftovers() {
-  local -a known
+  if (( DEMO )); then
+    add_leftover "$L/Application Support/OldEditor" 'print 950000'
+    add_leftover "$L/Caches/com.example.retired-app" 'print 412000'
+    add_leftover "$L/Application Support/TrialTool" 'print 61000'
+    return
+  fi
+  local -a known cmds
   local app id d f
   for app in /Applications/*.app /Applications/*/*.app ~/Applications/*.app ~/Applications/*/*.app \
              /System/Applications/*.app /System/Applications/Utilities/*.app; do
@@ -171,12 +347,11 @@ find_leftovers() {
   (( $+commands[brew] )) && known+=(${(f)"$(brew list -1 2>/dev/null)":l})
   # Command-line tools only count on an exact name match: short names like
   # "test" or "make" would otherwise hide real leftovers.
-  local -a cmds
   for d in ${(s.:.)PATH}; do for f in $d/*(N-*:t); do cmds+=("${f:l}"); done; done
   [[ -f $KEEP_FILE ]] && cmds+=(${${(f)"$(<$KEEP_FILE)":l}:#\#*})
   known=(${(u)known}); cmds=(${(u)cmds})
 
-  local dir p base e ek k hit
+  local dir p e ek k hit
   for dir in "$L/Application Support" "$L/Containers" "$L/Group Containers" "$L/Caches" "$L/Saved Application State"; do
     for p in "$dir"/*(N/); do
       e=${p:t:l}; e=${e%.savedstate}
@@ -192,58 +367,83 @@ find_leftovers() {
           hit=1; break
         fi
       done
-      (( hit )) && continue
-      T_GROUP+=("$LEFTOVER_GROUP"); T_ID+=("leftover"); T_LABEL+=("${p#$L/}"); T_PATHS+=("$p")
-      T_CMD+=(""); T_NEED+=(""); T_NOTE+=("moves to Trash"); T_SIZE+=(""); T_KIND+=(leftover); T_KB+=(0); T_SEL+=(0)
+      (( hit )) || add_leftover "$p"
     done
   done
 }
 
-# ---------------------------------------------------------------- helpers --
-human() {
-  (( $1 < 0 )) && { print -n -- "-"; return; }
-  awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else if(k>=1024) printf "%.0f MB",k/1024; else printf "%d KB",k }'
-}
-free_kb() { df -k "$HOME" | awk 'NR==2{print $4}'; }
-available() { [[ -z ${T_NEED[$1]} ]] || (( $+commands[${T_NEED[$1]}] )); }
+# ------------------------------------------------------------- measuring --
+typeset -A DEMO_KB
+DEMO_KB=(derived 8074000 derived-old 5210000 previews 2411000 devsupport 3880000 devsupport-old 3150000
+         swiftpm 2726000 pods 1153000 sim-old -1 sim-stale 1840000 sim-erase 699000 npm 12793000
+         yarn 17091000 pnpm 900000 react-native 2726000 browsers 564000 gradle 17196000
+         android-build-tools-old 1260000 android-images 6120000 uv 7235000 pip 92000 brew 791000
+         vscode-update 1677000 logs 523000)
+
+available() { (( DEMO )) || [[ -z ${T_NEED[$1]} ]] || (( $+commands[${T_NEED[$1]}] )); }
 idx_of() { local i; for i in {1..$#T_ID}; do [[ ${T_ID[$i]} == $1 && ${T_KIND[$i]} == cache ]] && { print $i; return; }; done; }
-fit() { local s=$1 w=$2; (( ${#s} > w )) && s="${s[1,w-1]}…"; print -rn -- "${(r:w:)s}"; }
-log() { mkdir -p "$CONFIG_DIR" 2>/dev/null && print -r -- "$(date '+%Y-%m-%d %H:%M')	$*" >> "$HISTORY_FILE"; }
+safe() { [[ ${T_KIND[$1]} == cache ]] && (( ! ${CAREFUL[(Ie)${T_ID[$1]}]} )); }
 
 size_one() {
-  local i=$1 p s total=0
+  local i=$1
+  # Demo mode (for recording the README GIF) shows made-up sizes only.
+  if (( DEMO )) && [[ ${T_SIZE[$i]} != "print "* ]]; then print -- ${DEMO_KB[${T_ID[$i]}]:-0}; return; fi
   [[ -n ${T_SIZE[$i]} ]] && { eval "${T_SIZE[$i]}"; return; }
   [[ -z ${T_PATHS[$i]} ]] && { print -- -1; return; }
-  for p in ${(s:|:)T_PATHS[$i]}; do
-    [[ -e $p ]] || continue
-    s=$(du -sk "$p" 2>/dev/null | awk '{print $1}')
-    (( total += ${s:-0} ))
-  done
-  print $total
+  kb_paths ${(s:|:)T_PATHS[$i]}
 }
 
-# Measure every target in parallel, with a spinner on stderr.
+# Sizes measured in the last CACHE_TTL seconds are reused, so a second scan is instant.
+typeset -A CACHE_KB CACHE_T
+CACHE_AGE=0
+cache_key() { print -r -- "${T_ID[$1]}|${T_PATHS[$1]}|${T_SIZE[$1]}|$AGE_DAYS"; }
+load_cache() {
+  CACHE_KB=() CACHE_T=()
+  [[ -f $SIZE_CACHE ]] || return 0
+  local t k v
+  while IFS=$'\t' read -r t k v; do [[ -n $k ]] && { CACHE_T[$k]=$t; CACHE_KB[$k]=$v; }; done < "$SIZE_CACHE"
+}
+save_cache() {
+  mkdir -p "${SIZE_CACHE:h}" 2>/dev/null || return 0
+  local k
+  { for k in ${(k)CACHE_KB}; do
+      (( EPOCHSECONDS - CACHE_T[$k] < 86400 )) && print -r -- "${CACHE_T[$k]}	$k	${CACHE_KB[$k]}"
+    done } > "$SIZE_CACHE.tmp" 2>/dev/null && mv "$SIZE_CACHE.tmp" "$SIZE_CACHE"
+}
+forget_cache() { rm -f "$SIZE_CACHE" 2>/dev/null; }
+
+# Measure targets in parallel, with a spinner on stderr.
 measure() {
-  local tmp=$(mktemp -d -t maclean) i n=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0
+  local tmp=$(mktemp -d -t maclean) i k n=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0 age
+  local -a todo
+  (( DEMO )) || load_cache
+  CACHE_AGE=0
   for i in "$@"; do
-    available $i || continue
+    available $i || { T_KB[$i]=0; continue; }
+    k=$(cache_key $i)
+    if (( ! FRESH && ! DEMO )) && [[ -n ${CACHE_KB[$k]} ]] && (( EPOCHSECONDS - CACHE_T[$k] < CACHE_TTL )); then
+      T_KB[$i]=${CACHE_KB[$k]}; age=$(( EPOCHSECONDS - CACHE_T[$k] )); (( age > CACHE_AGE )) && CACHE_AGE=$age
+      continue
+    fi
+    todo+=($i)
     { size_one $i > $tmp/$i 2>/dev/null; : > $tmp/$i.done } &
     (( n++ ))
   done
-  while true; do
+  while (( n )); do
     done_n=(${tmp}/*.done(N)); (( ${#done_n} >= n )) && break
     [[ -t 2 ]] && printf "\r  ${C}%s${N} Measuring… %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
     (( tick++ )); sleep 0.08
   done
   wait 2>/dev/null
   [[ -t 2 ]] && printf "\r\e[K" >&2
-  for i in "$@"; do
-    if [[ -f $tmp/$i ]]; then T_KB[$i]=$(<$tmp/$i); T_KB[$i]=${T_KB[$i]:-0}; else T_KB[$i]=0; fi
+  for i in $todo; do
+    T_KB[$i]=0; [[ -f $tmp/$i ]] && T_KB[$i]=$(<$tmp/$i); T_KB[$i]=${T_KB[$i]:-0}
+    [[ ${T_KB[$i]} == (-|)<-> ]] || T_KB[$i]=0
+    k=$(cache_key $i); CACHE_KB[$k]=${T_KB[$i]}; CACHE_T[$k]=$EPOCHSECONDS
   done
   rm -rf $tmp
+  (( DEMO || ! ${#todo} )) || save_cache
 }
-
-safe() { [[ ${T_KIND[$1]} == cache ]] && (( ! ${CAREFUL[(Ie)${T_ID[$1]}]} )); }
 
 visible() {
   local i=$1
@@ -270,7 +470,7 @@ build_rows() {
   done
 }
 
-total_kb() { local i t=0; for i in $ITEMS; do [[ ${T_KIND[$i]} == cache ]] && (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
+total_kb() { local i t=0; for i in $ITEMS; do safe $i && (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
 selected_kb() { local i t=0; for i in $ITEMS; do (( T_SEL[i] && T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
 selected_n() { local i n=0; for i in $ITEMS; do (( T_SEL[i] )) && (( n++ )); done; print $n; }
 max_kb() { local i m=1; for i in $ITEMS; do (( T_KB[i] > m )) && m=${T_KB[i]}; done; print $m; }
@@ -286,10 +486,11 @@ bar() {  # kb max width
 # One table row (used by both scan and the picker).
 row_text() {  # idx width cursor(0/1)
   local i=$1 W=$2 cur=$3 label id note box mark
-  local idw=14 szw=9 barw=12
-  local lw=$(( W - 2 - 4 - idw - szw - barw - 3 )); (( lw > 40 )) && lw=40; (( lw < 22 )) && lw=22
+  local idw=24 szw=9 barw=12
+  local lw=$(( W - 2 - 4 - idw - szw - barw - 3 )); (( lw > 42 )) && lw=42; (( lw < 22 )) && lw=22
   local notew=$(( W - 2 - 4 - idw - lw - szw - barw - 4 ))
-  if [[ ${T_KIND[$i]} == leftover ]]; then id=""; label=${T_LABEL[$i]}; idw=0; lw=$(( lw + 14 )); else id=${T_ID[$i]}; label=${T_LABEL[$i]}; fi
+  if [[ ${T_KIND[$i]} == leftover ]]; then id=""; label=${T_LABEL[$i]}; lw=$(( lw + idw )); idw=0
+  else id=${T_ID[$i]}; label=${T_LABEL[$i]}; fi
   (( ${CAREFUL[(Ie)${T_ID[$i]}]} )) && [[ ${T_KIND[$i]} == cache ]] && label="! $label"
   (( T_SEL[i] )) && box="[${G}x${N}]" || box="[ ]"
   (( cur )) && mark="${C}›${N} " || mark="  "
@@ -305,6 +506,7 @@ row_text() {  # idx width cursor(0/1)
 # ------------------------------------------------------------- run/clean --
 run_one() {
   local i=$1
+  (( DEMO )) && { sleep 0.35; return 0; }
   if [[ ${T_KIND[$i]} == leftover ]]; then
     local p=${T_PATHS[$i]}
     mv "$p" "$HOME/.Trash/${p:t} $(date +%Y%m%d-%H%M%S)" 2>&1 \
@@ -315,7 +517,8 @@ run_one() {
 }
 
 run_targets() {
-  local i before after freed out start=$(free_kb) label
+  local i before after freed out start=$(free_kb) label total=0 cr=
+  [[ -t 1 ]] && cr=$'\r\e[K'
   print ""
   (( DRY )) && print "  ${Y}Dry run${N} ${D}- nothing will change${N}\n"
   for i in "$@"; do
@@ -325,50 +528,83 @@ run_targets() {
       else print "  ${D}would run${N}  ${B}${T_ID[$i]}${N}  ${D}${T_CMD[$i]}${N}"; fi
       continue
     fi
-    printf "  ${C}…${N} %s" "$label"
+    [[ -t 1 ]] && printf "  ${C}…${N} %s" "$label"
     before=$(free_kb)
     if out=$(run_one $i); then
-      after=$(free_kb); freed=$(( after - before )); (( freed < 0 )) && freed=0
-      printf "\r\e[K  ${G}✓${N} %-40s ${D}%s${N}\n" "$(fit "$label" 40)" "$(human $freed)"
+      after=$(free_kb); freed=$(( after - before )); (( DEMO )) && freed=${T_KB[$i]}; (( freed < 0 )) && freed=0
+      (( total += freed ))
+      printf "${cr}  ${G}✓${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
       log "${T_ID[$i]}	$label	$(human $freed)"
     else
-      printf "\r\e[K  ${Y}!${N} %-40s ${Y}%s${N}\n" "$(fit "$label" 40)" "${${(f)out}[-1]}"
+      printf "${cr}  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "${${(f)out}[-1]}"
       log "${T_ID[$i]}	$label	failed"
     fi
   done
   (( DRY )) && return
-  after=$(free_kb)
-  print "\n  ${G}${B}Freed about $(human $(( after - start > 0 ? after - start : 0 )))${N}. Free on disk: ${B}$(human $after)${N}."
+  forget_cache
+  after=$(free_kb); (( DEMO )) || total=$(( after - start > 0 ? after - start : 0 ))
+  print "\n  ${G}${B}Freed about $(human $total)${N}. Free on disk: ${B}$(human $(( after + (DEMO ? total : 0) )))${N}."
   print "  ${D}macOS can take a minute to report all of the freed space.${N}"
-  (( ${T_KIND[(Ie)leftover]} )) && for i in "$@"; do [[ ${T_KIND[$i]} == leftover ]] && { print "  ${D}Moved folders stay in the Trash until you empty it.${N}"; break; }; done
+  for i in "$@"; do [[ ${T_KIND[$i]} == leftover ]] && { print "  ${D}Moved folders stay in the Trash until you empty it.${N}"; break; }; done
+  notify "Freed about $(human $total). $(human $after) free on disk."
+}
+
+# Expand target IDs and profile names into target indexes.
+typeset -a RESOLVED
+resolve() {
+  RESOLVED=()
+  local name id i
+  for name in "$@"; do
+    if [[ -n ${PROFILES[$name]} ]]; then
+      for id in ${=PROFILES[$name]}; do
+        if [[ $id == @safe ]]; then
+          for i in {1..$#T_ID}; do safe $i && available $i && RESOLVED+=($i); done
+        else
+          i=$(idx_of $id); [[ -n $i ]] && available $i && RESOLVED+=($i)
+        fi
+      done
+    else
+      i=$(idx_of $name); [[ -z $i ]] && die "unknown target or profile '$name'. See maclean list and maclean profiles."
+      if available $i; then RESOLVED+=($i); else print "  ${Y}skip${N} $name: ${T_NEED[$i]} is not installed"; fi
+    fi
+  done
+  RESOLVED=(${(u)RESOLVED})
 }
 
 # ------------------------------------------------------------------- scan --
+term_width() {
+  local -a s=(${=$(stty size <$TTY 2>/dev/null)})
+  (( ${s[2]:-0} > 0 )) && print ${s[2]} || print ${COLUMNS:-100}
+}
+
+cached_note() { (( CACHE_AGE > 0 )) && print -rn -- "  ${D}sizes from $(( CACHE_AGE / 60 + 1 )) min ago${N}"; }
+
 cmd_scan() {
   define_targets
   measure {1..$#T_ID}
   build_rows
   if (( JSON )); then
     local i first=1
-    print -n '{"free_kb":'$(free_kb)',"targets":['
+    print -n '{"version":"'$VERSION'","free_kb":'$(free_kb)',"targets":['
     for i in $ITEMS; do
       (( first )) || print -n ','; first=0
-      printf '{"id":"%s","group":"%s","label":"%s","kb":%d,"note":"%s"}' \
-        "${T_ID[$i]}" "${T_GROUP[$i]}" "${T_LABEL[$i]//\"/\\\"}" "${T_KB[$i]}" "${T_NOTE[$i]//\"/\\\"}"
+      printf '{"id":"%s","group":"%s","label":"%s","kb":%d,"careful":%s,"note":"%s"}' \
+        "${T_ID[$i]}" "${T_GROUP[$i]}" "${T_LABEL[$i]//\"/\\\"}" "${T_KB[$i]}" \
+        "$(safe $i && print false || print true)" "${T_NOTE[$i]//\"/\\\"}"
     done
     print ']}'
     return
   fi
   local W r; W=$(term_width)
   MAXKB=$(max_kb)
-  print "\n  ${B}maclean${N}  ${B}$(human $(total_kb))${N} can be cleaned  ${D}·${N}  $(human $(free_kb)) free on disk"
+  print "\n  ${B}maclean${N}  ${B}$(human $(total_kb))${N} of caches can be cleaned  ${D}·${N}  $(human $(free_kb)) free on disk$(cached_note)"
   for r in $ROWS; do
     if [[ $r == h:* ]]; then print "\n  ${C}${B}${(U)${r#h:}}${N}"
     else
-      local i=${r#i:}; local line=$(row_text $i $W 0); print -r -- "${line#  \[ \] }" | sed 's/^/    /'
+      local i=${r#i:}; local line=$(row_text $i $W 0); print -r -- "    ${line#  \[ \] }"
     fi
   done
-  print "\n  ${D}Clean with: maclean clean ID...   Pick interactively: maclean${N}"
+  print "\n  ${D}Lines marked ! remove data, not just caches. Clean with: maclean clean ID...  or pick with: maclean${N}"
 }
 
 cmd_list() {
@@ -376,24 +612,34 @@ cmd_list() {
   local i g=
   for i in {1..$#T_ID}; do
     [[ ${T_GROUP[$i]} != $g ]] && { g=${T_GROUP[$i]}; print "\n${C}${B}${(U)g}${N}"; }
-    printf "  %-14s %-32s %s\n" "${T_ID[$i]}" "${T_LABEL[$i]}" "${D}${T_NOTE[$i]}${N}$(available $i || print " ${Y}(${T_NEED[$i]} not installed)${N}")"
+    printf "  %-26s %-44s %s\n" "${T_ID[$i]}$(safe $i || print ' !')" "${T_LABEL[$i]}" \
+      "${D}${T_NOTE[$i]}${N}$(available $i || print " ${Y}(${T_NEED[$i]} not installed)${N}")"
   done
+  print "\n${D}! = removes data, not just caches. Age-based targets use $AGE_DAYS days (change with -o DAYS).${N}"
+}
+
+cmd_profiles() {
+  local n
+  print ""
+  for n in ${(ko)PROFILES}; do
+    printf "  ${B}%-10s${N} %s\n             ${D}%s${N}\n" "$n" "${PROFILE_DESC[$n]}" "${${PROFILES[$n]}/@safe/(every safe target)}"
+  done
+  print "\n  ${D}Use one: maclean clean -p NAME.  Add your own in $CONFIG_FILE:  profile NAME id id ...${N}"
 }
 
 cmd_clean() {
-  (( ${#ARGS} )) || die "name at least one target, e.g. maclean clean derived npm. See maclean list."
+  [[ -n $PROFILE_OPT ]] && ARGS+=("$PROFILE_OPT")
+  (( ${#ARGS} )) || die "name targets or a profile, e.g. maclean clean derived npm, or maclean clean -p web."
   define_targets
-  local -a idx; local id i
-  for id in $ARGS; do
-    i=$(idx_of $id); [[ -z $i ]] && die "unknown target '$id'. See maclean list."
-    available $i || { print "  ${Y}skip${N} $id: ${T_NEED[$i]} is not installed"; continue; }
-    idx+=($i)
-  done
-  (( ${#idx} )) || return 0
-  measure $idx
-  local t=0; for i in $idx; do (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done
+  resolve $ARGS
+  (( ${#RESOLVED} )) || { print "  Nothing to clean."; return 0; }
+  measure $RESOLVED
+  local -a idx; local i t=0
+  for i in $RESOLVED; do (( T_KB[i] != 0 )) && idx+=($i); done
+  (( ${#idx} )) || { print "  ${G}Nothing to clean.${N} Those targets are already empty."; return 0; }
+  for i in $idx; do (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done
   if (( ! YES && ! DRY )); then
-    for i in $idx; do printf "  %-14s %-32s %9s\n" "${T_ID[$i]}" "${T_LABEL[$i]}" "$(human ${T_KB[$i]})"; done
+    for i in $idx; do printf "  %-26s %-44s %9s\n" "${T_ID[$i]}" "$(fit "${T_LABEL[$i]}" 44)" "$(human ${T_KB[$i]})"; done
     printf "\n  Clean these (about %s)? [y/N] " "$(human $t)"; read -r ok
     [[ $ok == [yY]* ]] || { print "  Nothing changed."; return; }
   fi
@@ -425,7 +671,164 @@ cmd_leftovers() {
 
 cmd_history() {
   [[ -s $HISTORY_FILE ]] || { print "  Nothing cleaned yet."; return; }
-  tail -n 40 "$HISTORY_FILE" | awk -F'\t' '{printf "  %s  %-14s %-40s %s\n", $1, $2, substr($3,1,40), $4}'
+  tail -n 40 "$HISTORY_FILE" | awk -F'\t' '{printf "  %s  %-26s %-44s %s\n", $1, $2, substr($3,1,44), $4}'
+}
+
+# ----------------------------------------------------------------- doctor --
+parallel_du() {  # prints "kb<TAB>path" for each path, biggest first
+  local tmp=$(mktemp -d -t maclean-du) p n=0 i=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0
+  for p in "$@"; do
+    (( i++ ))
+    { print -r -- "$(du -sk "$p" 2>/dev/null | awk '{print $1}')	$p" > $tmp/$i; : > $tmp/$i.done } &
+    (( n++ ))
+  done
+  while (( n )); do
+    done_n=(${tmp}/*.done(N)); (( ${#done_n} >= n )) && break
+    [[ -t 2 ]] && printf "\r  ${C}%s${N} Measuring your home folder… %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
+    (( tick++ )); sleep 0.1
+  done
+  wait 2>/dev/null
+  [[ -t 2 ]] && printf "\r\e[K" >&2
+  cat $tmp/<->(N) 2>/dev/null | awk -F'\t' '$1 ~ /^[0-9]+$/' | sort -t$'\t' -k1,1nr
+  rm -rf $tmp
+}
+
+cmd_doctor() {
+  print "\n  ${B}maclean doctor${N}  ${D}reading your disk; this can take a minute${N}"
+
+  local total used avail
+  read -r total used avail <<< "$(df -k "$HOME" | awk 'NR==2{print $2, $3, $4}')"
+  print "\n  ${C}${B}DISK${N}"
+  print "    $(human $avail) free of $(human $total) $( (( avail * 100 / total < 10 )) && print "${R}(under 10% free)${N}")"
+
+  define_targets
+  measure {1..$#T_ID}
+  build_rows
+  print "    ${B}$(human $(total_kb))${N} of caches can be cleaned with maclean ${D}(maclean scan for details)${N}"
+
+  local snaps=$(tmutil listlocalsnapshots / 2>/dev/null | grep -c 'com.apple')
+  (( snaps > 0 )) && print "    ${Y}$snaps Time Machine local snapshot(s)${N} hold space until macOS removes them. ${D}See: tmutil listlocalsnapshots /${N}"
+
+  print "\n  ${C}${B}BIGGEST FOLDERS${N}"
+  local -a paths=(${HOME}/*(N) ${HOME}/.[!.]*(N) $L/*(N/) "$L/Application Support"/*(N/) "$L/Containers"/*(N/) "$DEV"/*(N/))
+  paths=(${paths:#$L}); paths=(${paths:#$L/Application Support}); paths=(${paths:#$L/Containers}); paths=(${paths:#$DEV})
+  local line kb p
+  for line in ${(f)"$(parallel_du $paths | head -12)"}; do
+    kb=${line%%	*}; p=${line#*	}
+    printf "    %9s  %s\n" "$(human $kb)" "${p/#$HOME/~}"
+  done
+
+  print "\n  ${C}${B}THINGS TO CHECK${N}"
+  local found=0 s
+  s=$(kb_paths "$DEV/Xcode/Archives")
+  (( s > 1048576 )) && { print "    $(human $s) of Xcode archives. ${D}Delete old ones in Xcode → Window → Organizer.${N}"; found=1; }
+  local backups="$L/Application Support/MobileSync/Backup"
+  if [[ -d $backups ]]; then
+    if ls "$backups" >/dev/null 2>&1; then
+      s=$(kb_paths "$backups"); (( s > 1048576 )) && { print "    $(human $s) of iPhone/iPad backups. ${D}Manage them in Finder → your device → Manage Backups.${N}"; found=1; }
+    else
+      print "    ${D}Can't read iPhone/iPad backups. Give your terminal Full Disk Access to include them.${N}"; found=1
+    fi
+  fi
+  s=$(find "$HOME/Downloads" -type f -mtime +90 -exec stat -f %b {} + 2>/dev/null | awk '{s+=$1} END{print int(s/2)}')
+  (( s > 1048576 )) && { print "    $(human $s) in Downloads is older than 90 days."; found=1; }
+  local -a big=(${(f)"$(find "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents" "$HOME/Movies" -maxdepth 4 -type f -size +2G 2>/dev/null | head -8)"})
+  if (( ${#big} )); then
+    print "    Files over 2 GB:"; for p in $big; do printf "      %9s  %s\n" "$(human $(kb_paths "$p"))" "${p/#$HOME/~}"; done; found=1
+  fi
+  local -a copies=(${(u)$(whence -ap maclean 2>/dev/null)})
+  (( ${#copies} > 1 )) && { print "    ${Y}maclean is installed ${#copies} times:${N} ${copies/#$HOME/~}. ${D}The first one runs. Remove the others to avoid confusion.${N}"; found=1; }
+  (( found )) || print "    ${G}Nothing else stands out.${N}"
+  print ""
+}
+
+# ---------------------------------------------------------------- schedule --
+self_path() { local p=${commands[maclean]:-${0:a}}; print -r -- $p; }
+
+cmd_schedule() {
+  local what=${ARGS[1]:-status} prof=${PROFILE_OPT:-$SCHEDULE_PROFILE} cal when
+  case $what in
+    daily)   cal="<key>Hour</key><integer>11</integer><key>Minute</key><integer>0</integer>"; when="every day at 11:00" ;;
+    weekly)  cal="<key>Weekday</key><integer>1</integer><key>Hour</key><integer>11</integer><key>Minute</key><integer>0</integer>"; when="every Monday at 11:00" ;;
+    monthly) cal="<key>Day</key><integer>1</integer><key>Hour</key><integer>11</integer><key>Minute</key><integer>0</integer>"; when="on the 1st of every month at 11:00" ;;
+    off)
+      [[ -f $LAUNCH_PLIST ]] || { print "  No schedule is set."; return; }
+      [[ -n $MACLEAN_NO_LAUNCHCTL ]] || launchctl bootout gui/$UID/$LAUNCH_LABEL 2>/dev/null
+      rm -f "$LAUNCH_PLIST"; print "  ${G}Schedule removed.${N}"; return ;;
+    status)
+      if [[ -f $LAUNCH_PLIST ]]; then
+        print "  ${B}Scheduled:${N} $(grep -o '<!-- when: .* -->' "$LAUNCH_PLIST" | sed 's/<!-- when: //; s/ -->//')"
+        print "  ${D}Log: $SCHEDULE_LOG${N}"
+        [[ -s $SCHEDULE_LOG ]] && { print "  ${D}Last run:${N}"; grep -E 'Freed|!' "$SCHEDULE_LOG" | tail -3 | sed 's/^/  /'; }
+      else
+        print "  No schedule. Set one with: maclean schedule weekly  ${D}(cleans the '$prof' profile)${N}"
+      fi
+      return ;;
+    run)
+      [[ -f $LAUNCH_PLIST ]] || die "no schedule is set."
+      launchctl kickstart gui/$UID/$LAUNCH_LABEL && print "  Started. Watch it with: tail -f $SCHEDULE_LOG"; return ;;
+    *) die "use: maclean schedule weekly|daily|monthly|off|status|run" ;;
+  esac
+  [[ -n ${PROFILES[$prof]} ]] || die "unknown profile '$prof'. See maclean profiles."
+  mkdir -p "${LAUNCH_PLIST:h}" "$CONFIG_DIR"
+  cat > "$LAUNCH_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Created by maclean. Remove with: maclean schedule off -->
+<!-- when: $when, profile $prof -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LAUNCH_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(self_path)</string><string>clean</string><string>--profile</string><string>$prof</string>
+    <string>--yes</string><string>--notify</string><string>--no-color</string>
+  </array>
+  <key>StartCalendarInterval</key><dict>$cal</dict>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string></dict>
+  <key>StandardOutPath</key><string>$SCHEDULE_LOG</string>
+  <key>StandardErrorPath</key><string>$SCHEDULE_LOG</string>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+</dict>
+</plist>
+EOF
+  plutil -lint "$LAUNCH_PLIST" >/dev/null || die "could not write a valid schedule file."
+  if [[ -z $MACLEAN_NO_LAUNCHCTL ]]; then
+    launchctl bootout gui/$UID/$LAUNCH_LABEL 2>/dev/null
+    launchctl bootstrap gui/$UID "$LAUNCH_PLIST" || die "macOS refused to load the schedule."
+  fi
+  print "  ${G}Scheduled:${N} clean the ${B}$prof${N} profile $when."
+  print "  ${D}A notification shows what was freed. A Mac that is asleep runs it when it wakes up.${N}"
+  print "  ${D}Run it now: maclean schedule run · Stop: maclean schedule off${N}"
+}
+
+# ------------------------------------------------------------------ update --
+newer() {  # true when version $1 > $2
+  local -a a=(${(s:.:)1}) b=(${(s:.:)2}); local i
+  for i in 1 2 3; do (( ${a[i]:-0} > ${b[i]:-0} )) && return 0; (( ${a[i]:-0} < ${b[i]:-0} )) && return 1; done
+  return 1
+}
+
+cmd_update() {
+  local latest self=${0:A}
+  latest=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
+  [[ -z $latest ]] && latest=$(curl -fsSL "https://api.github.com/repos/$REPO/tags" 2>/dev/null | sed -n 's/.*"name": *"v\([0-9.]*\)".*/\1/p' | sort -t. -k1,1nr -k2,2nr -k3,3nr | head -1)
+  [[ -n $latest ]] || die "could not reach GitHub. Check your connection and try again."
+  if ! newer $latest $VERSION; then print "  ${G}maclean $VERSION is up to date.${N}"; return; fi
+  print "  maclean ${B}$latest${N} is available ${D}(you have $VERSION)${N}"
+  (( CHECK )) && return
+  if [[ $self == */Cellar/* ]]; then
+    print "  Installed with Homebrew, so updating with brew…"
+    brew update --quiet && brew upgrade maclean
+    return
+  fi
+  [[ -w $self ]] || die "can't write to $self. Reinstall with the install script instead."
+  local tmp=$(mktemp -t maclean)
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/v$latest/maclean" -o "$tmp" || die "download failed."
+  zsh -n "$tmp" && grep -q "^VERSION=$latest\$" "$tmp" || { rm -f "$tmp"; die "the download looks wrong, so nothing was changed."; }
+  chmod +x "$tmp" && mv "$tmp" "$self"
+  print "  ${G}Updated to $latest.${N} See what changed: https://github.com/$REPO/releases"
 }
 
 # ----------------------------------------------------------------- picker --
@@ -448,10 +851,6 @@ read_key() {
   esac
 }
 
-term_width() {
-  local -a s=(${=$(stty size <$TTY 2>/dev/null)})
-  (( ${s[2]:-0} > 0 )) && print ${s[2]} || print ${COLUMNS:-100}
-}
 screen_size() {
   local -a s=(${=$(stty size <$TTY 2>/dev/null)})
   H=${s[1]:-0} W=${s[2]:-0}
@@ -460,8 +859,9 @@ screen_size() {
 paint() { print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'; }
 
 header_line() {
-  local l="  ${B}maclean${N} ${D}$VERSION${N}   ${B}$(human $(total_kb))${N} can be cleaned ${D}·${N} $(human $FREE) free"
+  local l="  ${B}maclean${N} ${D}$VERSION${N}   ${B}$(human $(total_kb))${N} of caches ${D}·${N} $(human $FREE) free"
   (( DRY )) && l+="   ${Y}${B}DRY RUN${N}"
+  (( CACHE_AGE > 0 )) && l+="   ${D}sizes from $(( CACHE_AGE / 60 + 1 )) min ago · r refresh${N}"
   print -rn -- "$l"
 }
 
@@ -483,8 +883,8 @@ tui_render() {
   out+=("")
   if [[ -n $MSG ]]; then out+=("  ${Y}$MSG${N}"); MSG=
   else out+=("  Selected: ${B}$sel${N} $( (( sel == 1 )) && print item || print items ) ${D}·${N} ${B}$(human $(selected_kb))${N}"); fi
-  out+=("  ${D}$(fit "↑↓ move  space select  a all safe  n none  d dry run  enter clean  ? help  q quit" $(( W - 3 )))${N}")
-  paint $out
+  out+=("  ${D}$(fit "↑↓ move  space select  a all safe  p profile  n none  d dry run  r refresh  enter clean  ? help  q quit" $(( W - 3 )))${N}")
+  paint "${out[@]}"
 }
 
 tui_help() {
@@ -494,8 +894,10 @@ tui_help() {
     "    PgUp PgDn Home End jump" \
     "    space              select or unselect the current line" \
     "    a                  select every cache (not leftovers, not lines marked !)" \
+    "    p                  select a profile: web, ios, android, python, light…" \
     "    n                  select nothing" \
     "    d                  turn dry run on or off" \
+    "    r                  measure everything again" \
     "    enter              review your selection, then clean" \
     "    q  or  Esc         quit without changing anything" \
     "" \
@@ -504,9 +906,24 @@ tui_help() {
     "    They come back on their own the next time a build or install needs them." \
     "    Lines marked ! remove data, not just caches. Pick them one at a time." \
     "    Leftovers are guesses, so they are only moved to the Trash." \
-    "    Everything maclean does is logged in $HISTORY_FILE" \
+    "    \"Not used in $AGE_DAYS days\" lines keep what you use. Change the days with maclean -o DAYS." \
+    "    Everything maclean does is logged in ${HISTORY_FILE/#$HOME/~}" \
     "" "  ${D}Press any key to go back${N}"
   read_key
+}
+
+tui_profile() {
+  local -a names=(${(ko)PROFILES}) out; local n k=0
+  out=("$(header_line)" "" "  ${B}Select a profile${N}  ${D}(adds its targets to your selection)${N}" "")
+  for n in $names; do (( k++ )); out+=("    ${B}$k${N}  $(fit "$n" 10) ${D}${PROFILE_DESC[$n]}${N}"); done
+  out+=("" "  ${D}Press a number, or any other key to go back${N}")
+  paint "${out[@]}"
+  read_key
+  [[ $KEY == <1-9> ]] && (( KEY <= ${#names} )) || return
+  resolve ${names[KEY]}
+  local i sel=0
+  for i in $RESOLVED; do (( ${ITEMS[(Ie)$i]} )) && { T_SEL[i]=1; (( sel++ )); }; done
+  MSG="Profile ${names[KEY]}: selected $sel item(s)."
 }
 
 tui_confirm() {
@@ -514,28 +931,33 @@ tui_confirm() {
   out=("$(header_line)" "" "  ${B}$( (( DRY )) && print "Dry run - show what would happen to:" || print "About to clean:")${N}" "")
   for i in $ITEMS; do
     (( T_SEL[i] )) || continue
-    out+=("    ${(l:9:)$(human ${T_KB[$i]})}  $(fit "${T_LABEL[$i]}" 44)  ${D}$([[ ${T_KIND[$i]} == leftover ]] && print "→ Trash" || print "${T_ID[$i]}")${N}")
+    out+=("    ${(l:9:)$(human ${T_KB[$i]})}  $(fit "${T_LABEL[$i]}" 50)  ${D}$([[ ${T_KIND[$i]} == leftover ]] && print "→ Trash" || print "${T_ID[$i]}")${N}")
     (( ${#out} > H - 6 )) && { out+=("    ${D}…and more${N}"); break; }
   done
   out+=("" "  Total: ${B}$(human $(selected_kb))${N}" "" "  ${G}${B}y${N} clean now    ${D}any other key: go back${N}")
-  paint $out
+  paint "${out[@]}"
   read_key
   [[ $KEY == [yY] ]]
 }
 
 tui_restore() { print -n -- $'\e[?25h'; tput rmcup 2>/dev/null; stty echo 2>/dev/null <$TTY; }
 
-cmd_picker() {
-  define_targets
-  print "  ${D}Looking for caches and leftovers…${N}" >&2
+tui_measure() {
   find_leftovers
   measure {1..$#T_ID}
   build_rows
+  FREE=$(free_kb); MAXKB=$(max_kb)
+}
+
+cmd_picker() {
+  define_targets
+  print "  ${D}Looking for caches and leftovers…${N}" >&2
+  tui_measure
   (( ${#ITEMS} )) || { print "  ${G}Nothing to clean.${N}"; return; }
-  FREE=$(free_kb); MAXKB=$(max_kb); CUR=1; OFF=0; MSG=; RUN=0
+  CUR=1; OFF=0; MSG=; RUN=0
   tput smcup 2>/dev/null; print -n -- $'\e[?25l'
   trap 'tui_restore; exit 130' INT TERM
-  local i all
+  local i all n
   while true; do
     tui_render
     read_key
@@ -550,9 +972,17 @@ cmd_picker() {
       a)       all=1; for i in $ITEMS; do safe $i && (( ! T_SEL[i] )) && all=0; done
                for i in $ITEMS; do safe $i && T_SEL[i]=$(( 1 - all )); done ;;
       n)       for i in $ITEMS; do T_SEL[i]=0; done ;;
+      p)       tui_profile ;;
       d)       DRY=$(( 1 - DRY )) ;;
+      r)       paint "$(header_line)" "" "  Measuring again…"
+               # drop leftovers, they are found again
+               n=${T_KIND[(i)leftover]}
+               (( n <= ${#T_KIND} )) && { T_GROUP[n,-1]=() T_ID[n,-1]=() T_LABEL[n,-1]=() T_PATHS[n,-1]=() T_CMD[n,-1]=() T_NEED[n,-1]=() T_NOTE[n,-1]=() T_SIZE[n,-1]=() T_KIND[n,-1]=() T_KB[n,-1]=() T_SEL[n,-1]=(); }
+               FRESH=1; tui_measure; FRESH=0
+               (( CUR > ${#ITEMS} )) && CUR=${#ITEMS}; (( CUR < 1 )) && CUR=1
+               MSG="Measured again." ;;
       '?'|h)   tui_help ;;
-      enter)   if (( $(selected_n) == 0 )); then MSG="Select something first (space), or press q to quit."
+      enter)   if (( $(selected_n) == 0 )); then MSG="Select something first (space or p), or press q to quit."
                elif tui_confirm; then RUN=1; break; fi ;;
       q|Q|esc) break ;;
     esac
@@ -575,6 +1005,10 @@ case ${CMD:-} in
   list|ls)    cmd_list ;;
   clean)      cmd_clean ;;
   leftovers)  cmd_leftovers ;;
+  doctor)     cmd_doctor ;;
+  profiles)   cmd_profiles ;;
+  schedule)   cmd_schedule ;;
+  update)     cmd_update ;;
   history)    cmd_history ;;
   version)    print "maclean $VERSION" ;;
   help)       usage ;;

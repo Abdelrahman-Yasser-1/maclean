@@ -1,0 +1,49 @@
+# Records docs/demo.gif. Run from the repository root:  vhs docs/demo.tape
+# MACLEAN_DEMO=1 shows made-up sizes and cleans nothing.
+
+Output docs/demo.gif
+
+Set Shell "bash"
+Set FontSize 15
+Set Width 1180
+Set Height 720
+Set Padding 20
+Set TypingSpeed 60ms
+Set Theme "Builtin Dark"
+
+Env MACLEAN_DEMO "1"
+
+Hide
+Type "export PS1='$ ' PATH=$PWD:$PATH; clear"
+Enter
+Show
+
+Type "maclean"
+Sleep 400ms
+Enter
+Sleep 2.5s
+
+# select every safe cache, then look around
+Type "a"
+Sleep 1.5s
+Down@300ms 6
+Sleep 800ms
+
+# start over with a profile instead
+Type "n"
+Sleep 600ms
+Type "p"
+Sleep 1.8s
+Type "6"
+Sleep 1.8s
+
+# add one runtime by hand
+Down@300ms 2
+Space
+Sleep 1.2s
+
+# review, then clean
+Enter
+Sleep 2.5s
+Type "y"
+Sleep 4.5s

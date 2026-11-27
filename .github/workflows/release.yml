@@ -1,0 +1,46 @@
+# Push a tag like v1.2.0 and this workflow tests it and publishes a GitHub
+# release with the notes from CHANGELOG.md. The homebrew-tap repository picks
+# up the new release on its own (see its update workflow).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the version in the script matches the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -q "^VERSION=${version}\$" maclean; then
+            echo "The tag is ${GITHUB_REF_NAME} but maclean has $(grep '^VERSION=' maclean). Update VERSION first."
+            exit 1
+          fi
+          if ! grep -q "^## ${version} " CHANGELOG.md; then
+            echo "CHANGELOG.md has no section for ${version}."
+            exit 1
+          fi
+
+      - name: Smoke tests
+        run: zsh tests/smoke.sh
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" 'index($0, "## " v " ") == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "maclean ${GITHUB_REF_NAME#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md"

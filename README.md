@@ -1,29 +1,14 @@
 # maclean
 
-Reclaim disk space on your Mac. `maclean` finds the caches that developer tools pile up (Xcode, simulators, npm, Yarn, Gradle, Homebrew, uv and more) and the folders that apps leave in `~/Library` after you uninstall them. It shows how big each one is and lets you pick what to clean in an interactive list.
+Reclaim disk space on your Mac. `maclean` finds the caches that developer tools pile up (Xcode, simulators and their runtimes, npm, Yarn, Gradle, the Android SDK, Homebrew, uv and more) and the folders that apps leave in `~/Library` after you uninstall them. It shows how big each one is and lets you pick what to clean in an interactive list.
 
-```
-  maclean 1.0.0   63.2 GB can be cleaned · 115 GB free
-
-  XCODE
-› [x] swiftpm       Swift Package cache          2.6 GB ██           packages download again
-  [ ] derived       DerivedData                  104 KB █            next build starts from scratch
-  SIMULATORS
-  [ ] sim-erase     ! Erase all simulators       682 MB █            keeps devices, wipes their apps
-  JAVASCRIPT
-  [x] yarn          Yarn cache                  16.3 GB ████████████
-  [x] npm           npm cache                   12.2 GB █████████
-  LEFTOVERS (BEST GUESS)
-  [ ] Application Support/OldApp                 402 MB ███          moves to Trash
-
-  Selected: 3 items · 31.1 GB
-  ↑↓ move  space select  a all safe  n none  d dry run  enter clean  ? help  q quit
-```
+![maclean picker](docs/demo.gif)
 
 - **One file, no dependencies.** It's a zsh script, and zsh ships with every Mac.
-- **Safe by default.** You review everything before it runs, and dry run shows exactly what would happen. Leftover folders are only moved to the Trash, never deleted.
-- **Uses each tool's own cleaner** (`npm cache clean`, `brew cleanup`, `xcrun simctl`, `uv cache clean` and so on) wherever one exists.
-- **Keeps a log** of everything it cleaned.
+- **Safe by default.** You review everything before it runs, and dry run shows exactly what would happen. Targets that remove data, not just caches, are marked `!` and never picked for you. Leftover folders only go to the Trash.
+- **Keeps what you use.** Age-based targets only remove DerivedData, device support files and simulators you haven't used in 30 days.
+- **Fast.** Sizes are remembered for 10 minutes, so a second scan is instant.
+- **Hands-off if you want.** Schedule a weekly clean with a macOS notification of what was freed.
 
 ## Install
 
@@ -41,14 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/Abdelrahman-Yasser-1/maclean/main/i
 
 This puts `maclean` in `~/.local/bin`. Set `PREFIX=/some/dir` before `zsh` to install somewhere else.
 
-**From a clone**
-
-```sh
-git clone https://github.com/Abdelrahman-Yasser-1/maclean.git
-cd maclean && ./install.sh
-```
-
-To uninstall, run `./install.sh --uninstall` or `brew uninstall maclean`.
+To update, run `maclean update`, which uses Homebrew if that's how you installed it. To uninstall, run `brew uninstall maclean`, or `./install.sh --uninstall` from a clone.
 
 ## Use
 
@@ -56,12 +34,18 @@ To uninstall, run `./install.sh --uninstall` or `brew uninstall maclean`.
 |---|---|
 | `maclean` | Opens the interactive picker. |
 | `maclean scan` | Shows what can be cleaned and how big it is. Add `--json` for scripts. |
-| `maclean list` | Lists every target ID without measuring anything. |
 | `maclean clean npm gradle` | Cleans the targets you name, after one confirmation. |
-| `maclean clean derived -n` | Dry run: prints what would happen and changes nothing. |
-| `maclean leftovers` | Lists folders from apps that are no longer installed. |
-| `maclean leftovers -t` | Asks about each leftover and moves the ones you approve to the Trash. |
+| `maclean clean -p web` | Cleans a profile (a named set of targets). |
+| `maclean clean derived-old -o 14` | Uses 14 days instead of 30 for the age-based targets. |
+| `maclean leftovers -t` | Asks about each leftover folder and moves the ones you approve to the Trash. |
+| `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
+| `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
+| `maclean profiles` | Lists profiles. |
+| `maclean list` | Lists every target ID without measuring anything. |
 | `maclean history` | Shows what `maclean` cleaned before. |
+| `maclean update` | Updates to the latest release. `--check` only tells you if there is one. |
+
+Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to measure again instead of using sizes from the last 10 minutes.
 
 ### Picker keys
 
@@ -70,56 +54,60 @@ To uninstall, run `./install.sh --uninstall` or `brew uninstall maclean`.
 | `↑` `↓` or `k` `j` | Move |
 | `space` | Select or unselect the current line |
 | `a` | Select every safe cache (not leftovers, not lines marked `!`) |
+| `p` | Select a profile (web, ios, android, python, light, all-safe) |
 | `n` | Select nothing |
 | `d` | Turn dry run on or off |
+| `r` | Measure everything again |
 | `enter` | Review the selection, then press `y` to clean |
 | `?` | Help |
 | `q` or `Esc` | Quit without changing anything |
 
 ## What it cleans
 
-The full list, with the exact command each target runs, is in [docs/targets.md](docs/targets.md). In short:
+The full list, with the exact command each target runs, is in [docs/targets.md](docs/targets.md).
 
-- **Xcode:** DerivedData, SwiftUI Previews, device support files, Swift Package and CocoaPods caches.
-- **Simulators:** unavailable simulators. Erasing all simulators is a `!` target, because it wipes their apps and data.
-- **JavaScript:** npm, Yarn, pnpm, Bun, React Native downloads (Hermes, DotSlash, Sentry), and Playwright and Puppeteer browsers.
-- **Android and Java:** Gradle caches and wrapper downloads.
-- **Python:** uv and pip.
-- **Other tools:** Homebrew, Rust crates, Go build cache, and unused Docker data (a `!` target).
-- **Apps:** a VS Code update that has been downloaded but not installed.
-- **System:** logs older than 7 days, and emptying the Trash (a `!` target).
-- **Leftovers:** folders in `~/Library` that match no installed app. See [docs/leftovers.md](docs/leftovers.md).
+| Area | Targets |
+|---|---|
+| Xcode | DerivedData (all, or only projects not built in 30 days), SwiftUI Previews, device support files (all, or only old ones), Swift Package and CocoaPods caches |
+| Simulators | Unavailable simulators, simulators not used in 30 days `!`, each installed runtime (iOS 18, iOS 26…) `!`, erasing all simulators `!` |
+| JavaScript | npm, Yarn, pnpm, Bun, React Native downloads, Playwright and Puppeteer browsers |
+| Android and Java | Gradle caches, old build-tools, old NDK versions `!`, system images no emulator uses `!` |
+| Python | uv, pip |
+| Other tools | Homebrew, Rust crates, Go build cache, unused Docker data `!` |
+| Apps and system | A downloaded VS Code update, logs older than 7 days, emptying the Trash `!` |
+| Leftovers | Folders in `~/Library` that match no installed app ([how it works](docs/leftovers.md)) |
 
 Targets whose tool isn't installed are hidden.
 
-## Configure
+## Profiles
 
-| File | Purpose |
+| Profile | Cleans |
 |---|---|
-| `~/.config/maclean/keep` | Folder names that should never be flagged as leftovers, one per line. |
-| `~/.config/maclean/targets.zsh` | Your own cleanup targets. See [docs/extending.md](docs/extending.md). |
-| `~/.config/maclean/history.log` | Log of everything `maclean` cleaned. |
+| `light` | Old DerivedData and device support, Previews, unavailable simulators, old logs, Homebrew downloads, VS Code update, old Android build-tools. Good for a schedule. |
+| `ios` | DerivedData, old device support, Previews, Swift Package and CocoaPods caches, unavailable simulators |
+| `android` | Gradle caches, old build-tools |
+| `web` | npm, Yarn, pnpm, Bun, React Native downloads, test browsers |
+| `python` | uv, pip |
+| `all-safe` | Every target that only removes caches |
+
+Add your own in `~/.config/maclean/config.zsh`. See [docs/configuration.md](docs/configuration.md).
 
 ## Good to know
 
 - After cleaning, the next build or install is slower while caches download again. That's expected.
-- macOS can take a minute to report all of the freed space. Simulator sizes look larger than the space they really free, because simulators share files with the iOS runtime.
+- macOS can take a minute to report all of the freed space. "Erase all simulators" shows more than it really frees, because simulators share files with their runtime.
 - `maclean` refuses to run with `sudo`. It only touches folders in your home directory.
 - Some folders in `~/Library/Containers` are protected by macOS. If moving one fails, delete it in Finder.
 
 ## Docs
 
 - [Targets](docs/targets.md): every target and the command it runs
+- [Configuration](docs/configuration.md): settings, profiles, the keep file and your own targets
+- [Scheduling](docs/scheduling.md): automatic cleaning with notifications
 - [Leftovers](docs/leftovers.md): how leftover detection works, and its limits
-- [Extending](docs/extending.md): add your own targets
-- [Releasing](docs/releasing.md): tag a version and update the Homebrew tap
-- `man maclean` after a Homebrew install, or `man ./docs/maclean.1` from a clone
-
-## Develop
-
-```sh
-zsh tests/smoke.sh     # runs against a throwaway HOME, never touches your files
-```
+- [Releasing](docs/releasing.md): how a release reaches GitHub and Homebrew
+- [Contributing](CONTRIBUTING.md)
+- `man maclean` after installing
 
 ## License
 

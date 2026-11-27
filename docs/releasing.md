@@ -1,49 +1,49 @@
 # Releasing
 
-## 1. Bump the version
+A release is one tag. GitHub Actions does the rest.
+
+## 1. Prepare
 
 1. Set `VERSION=` near the top of `maclean`.
-2. Add a section to `CHANGELOG.md`.
+2. Add a `## X.Y.Z - YYYY-MM-DD` section to `CHANGELOG.md`. Its text becomes the release notes.
 3. Run `zsh tests/smoke.sh`.
+4. Commit.
 
-## 2. Tag and push
+## 2. Tag
 
 ```sh
-git commit -am "Release v1.0.1"
-git tag v1.0.1
+git tag v1.2.0
 git push origin main --tags
 ```
 
-GitHub then builds the source archive at
-`https://github.com/Abdelrahman-Yasser-1/maclean/archive/refs/tags/v1.0.1.tar.gz`.
+## 3. What happens next
 
-## 3. Update the Homebrew tap
+1. **`maclean` repo, `release` workflow.** It checks that the tag matches `VERSION` and that the changelog has a section for it, runs the tests, and publishes a GitHub release with the changelog section as notes.
+2. **`homebrew-tap` repo, `update formulae` workflow.** It runs every day at 06:17 UTC. When it sees a new release, it updates `Formula/maclean.rb` (URL and sha256), installs and tests the formula, and commits it.
 
-The formula lives in a separate repository named **`homebrew-tap`**, at `github.com/Abdelrahman-Yasser-1/homebrew-tap`. Homebrew finds it from the `brew install Abdelrahman-Yasser-1/tap/maclean` command.
-
-First time only:
+To publish to Homebrew right away instead of waiting for the daily run:
 
 ```sh
-gh repo create homebrew-tap --public
-git clone https://github.com/Abdelrahman-Yasser-1/homebrew-tap.git
-mkdir -p homebrew-tap/Formula
-cp packaging/homebrew/maclean.rb homebrew-tap/Formula/
+gh workflow run update.yml -R Abdelrahman-Yasser-1/homebrew-tap
 ```
 
-For every release:
+People then get the new version with `brew upgrade maclean` or `maclean update`.
 
-```sh
-./packaging/homebrew/update-formula.sh 1.0.1      # fills in the URL and sha256
-cp packaging/homebrew/maclean.rb ../homebrew-tap/Formula/
-cd ../homebrew-tap
-git commit -am "maclean 1.0.1" && git push
-```
+## If something fails
 
-## 4. Check it
+- **The release workflow fails on the version check.** Fix `VERSION` or the changelog, then move the tag:
 
-```sh
-brew update
-brew upgrade maclean || brew install Abdelrahman-Yasser-1/tap/maclean
-maclean version
-brew test maclean
-```
+  ```sh
+  git tag -f v1.2.0 && git push -f origin v1.2.0
+  ```
+
+- **The tap workflow fails.** Its log shows whether the download, install, test or audit step broke. You can always update the formula by hand:
+
+  ```sh
+  ./packaging/homebrew/update-formula.sh 1.2.0
+  cp packaging/homebrew/maclean.rb ../homebrew-tap/Formula/
+  ```
+
+  Then commit and push in `homebrew-tap`.
+
+- **GitHub stops running the daily workflow.** It does this after 60 days without any activity in the tap repo. Re-enable it in the Actions tab, or just push to the tap.

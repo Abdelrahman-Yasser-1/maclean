@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 - 2026-11-27
+
+### New
+- **Simulator runtimes:** each installed runtime (iOS 18, iOS 26…) is its own target, with its size and when it was last used. These are often 5 to 10 GB each.
+- **Age-based cleaning:** `derived-old`, `devsupport-old` and `sim-stale` only remove what you haven't used in 30 days. Change the days with `-o DAYS` or `AGE_DAYS` in the config.
+- **Android SDK:** old build-tools, old NDK versions and system images that no emulator uses.
+- **`maclean doctor`:** disk report with the biggest folders, Xcode archives, device backups, old and big downloads, Time Machine snapshots and duplicate installs.
+- **Profiles:** `light`, `ios`, `android`, `web`, `python` and `all-safe`, plus your own in `config.zsh`. Use them with `maclean clean -p NAME` or `p` in the picker.
+- **Scheduled cleaning:** `maclean schedule weekly|daily|monthly` sets up a LaunchAgent that cleans a profile and shows a notification.
+- **`maclean update`:** updates to the latest release, through Homebrew when that's how you installed it.
+- **Size cache:** sizes are reused for 10 minutes, so a second scan takes about a second instead of 30. Use `-f` or `r` in the picker to measure again.
+- **Settings file:** `~/.config/maclean/config.zsh`.
+- **Releases are automated:** pushing a tag publishes a GitHub release, and the Homebrew tap updates itself.
+- **Demo GIF** in the README, recorded in demo mode with made-up sizes.
+
+### Changed
+- `scan --json` includes `version` and a `careful` flag for each target.
+- The picker header shows when sizes came from the cache.
+
 ## 1.0.0 - 2026-11-27
 
 First release.
