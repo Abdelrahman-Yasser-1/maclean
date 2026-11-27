@@ -2,7 +2,7 @@ class Maclean < Formula
   desc "Reclaim disk space on macOS: developer caches, simulators and app leftovers"
   homepage "https://github.com/Abdelrahman-Yasser-1/maclean"
   url "https://github.com/Abdelrahman-Yasser-1/maclean/archive/refs/tags/v1.0.0.tar.gz"
-  sha256 "REPLACE_WITH_SHA256_FROM_update-formula.sh"
+  sha256 "9987b2731df77b8e57bb2b2e41fa8ca135566dcb882886ae2202aecec4dc122f"
   license "MIT"
 
   depends_on :macos
