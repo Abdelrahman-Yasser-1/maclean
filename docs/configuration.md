@@ -21,6 +21,7 @@ PROJECT_SCAN_ROOTS=("$HOME/Projects" "$HOME/Work")
 PROJECT_SCAN_MAX_DEPTH=6     # Maximum project discovery depth
 PROJECT_INACTIVE_DAYS=60    # Recent evidence blocks dependency cleanup
 PROJECT_PROTECTED_PATHS=("$HOME/Projects/production")
+UI_MOUSE=1               # Mouse reporting in interactive mode (0 disables it)
 UI_ICONS=ascii           # ASCII interface glyphs (default auto, uses locale)
 AGE_DAYS=14              # "not used in N days" targets (default 30)
 CACHE_TTL=1800           # reuse measured sizes for 30 minutes (default 600 seconds)

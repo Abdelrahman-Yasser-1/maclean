@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Click sidebar sections, target checkboxes and action buttons. Scroll with the mouse wheel.
+- Use arrow keys and Enter for navigation, back keys to return, and a selectable Projects list with details.
+
 - Responsive storage dashboard with live volume measurements, history and schedule status.
 - Search, filter, sort, collapse and inspect cleanup targets. Review the full selection across pages before confirming.
 

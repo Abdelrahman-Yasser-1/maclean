@@ -56,6 +56,14 @@ Press **Enter** on the dashboard to open Cleanup Targets, or **Tab** to browse t
 
 Disk capacity and usage come from the home volume. The largest measured safe cache gives one cleanup estimate without summing overlapping rules. Selected sizes are per-target estimates and can overlap. Project counts and storage trends require project scans and snapshots. The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII rendering.
 
+### Mouse and keyboard controls
+
+Click a sidebar section, a cleanup target, or a visible action button. Use the mouse wheel to scroll. In Projects, click a project to inspect its details.
+
+The arrow keys choose a section from the dashboard. Enter opens it. In Cleanup Targets, arrows move through targets, Space toggles selection, and Enter opens review. Left, Backspace, or Escape returns to the dashboard. Tab or Right opens navigation. Press q to quit.
+
+Cleanup review still requires typing y after reviewing every page. Set `UI_MOUSE=0` in config.zsh to disable mouse reporting and use the keyboard.
+
 ### Picker keys
 
 | Key | Action |
@@ -74,7 +82,8 @@ Disk capacity and usage come from the home volume. The largest measured safe cac
 | `Tab` | Open navigation |
 | `PgUp` / `PgDn` | Page through lists and cleanup review |
 | `?` | Help |
-| `q` or `Esc` | Quit without changing anything |
+| `Esc`, `Left`, or `Backspace` | Return to the dashboard |
+| `q` | Quit |
 
 ## What it cleans
 

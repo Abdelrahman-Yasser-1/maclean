@@ -65,3 +65,12 @@ Validation covers native discovery and process fixtures, all four package manage
 A 20-project fixture with one 4 KiB dependency file per project scanned in 1.749, 1.288 and 1.254 seconds, median 1.288. Legacy fresh scan times were 0.785, 0.656 and 0.658 seconds, median 0.658. Cached scans took 0.623, 0.622 and 0.633 seconds, median 0.623. These short local measurements do not establish large-repository performance.
 
 Workspace roots/members and shared dependency stores remain discovery-only while ownership cannot be established. Yarn, pnpm and Bun lockfile syntax is not fully parsed. Their existence, manager conflicts and symlink ownership are checked. Activity uses available modification and Git evidence. Git metadata inspection disables fsmonitor hooks. Shell path operations retain race limitations documented in projects.md.
+
+
+## Mouse and keyboard usability refinement
+
+The interactive UI supports SGR mouse reporting, clickable sidebar sections, cleanup rows, project details, profile choices and visible action buttons. Frame-specific hitboxes are invalidated on screen changes and resize. Wheel events scroll without selecting. Modal Back/Previous/Next actions are clickable. Cleanup confirmation requires a typed y after all review pages. Malformed and delayed packets remain separate from keyboard approval input.
+
+Arrow keys open navigation from the dashboard. Enter opens the chosen section. Projects has a selectable list and a read-only details view. Left/Backspace/Escape returns from Cleanup Targets, and q quits. Existing single-key actions remain available. UI_MOUSE defaults to 1 and can be set to 0 for keyboard use. Terminal exit paths disable mouse reporting and restore the saved tty state. Formatted target sizes are cached during measurement for interactive rendering.
+
+Local macOS pseudo-terminal validation passed 13 mouse tests, 3 keyboard navigation tests, 9 dashboard tests, 2 picker tests and the native picker/mouse-packet fixtures. The mouse tests cover stale hitboxes, malformed/delayed packets, resize, wheel scrolling, clickable project/profile details, no click approval and restoration after quit/interruption. These tests exercise terminal input protocols. Manual mouse behavior in each terminal application remains unverified. The final compatibility run also passed all 13 project cleanup integration tests, project/process fixtures and 36 legacy smoke checks. The existing VHS workflow regenerated docs/demo.gif with the visible action buttons and keyboard hints.

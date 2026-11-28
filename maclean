@@ -1040,10 +1040,13 @@ dashboard_render() {
   local title="Maclean  $VERSION"
   (( DEMO )) && title+="  Demo"
   (( DRY )) && title+="  Dry run"
-  local divider="│" rule="${(l:W::─:)}" tint
-  if (( UI_ASCII )); then divider='|'; rule="${(l:W::-:)}"; fi
+  local divider="│" tint guidance="Click or arrows choose  Enter opens  Esc back"
+  (( UI_ASCII )) && divider='|'
+  (( W<60 )) && guidance="Arrows move  Enter open  Esc back"
+  (( NAV_PAGE == 4 && PROJECT_LOADED && ! NAV_OPEN )) &&
+    guidance="Click project  Arrows choose  Enter details  Esc back"
   (( W >= 80 )) && title+="    Developer Storage Toolkit"
-  out+=("${B}${title[1,W]}${N}" "${D}$rule${N}")
+  out+=("${B}${title[1,W]}${N}" "${D}${guidance[1,W]}${N}")
   for (( row=1; row<=height; row++ )); do
     idx=$((navstart+row-1)); col=
     if (( sidebar || NAV_OPEN )); then
@@ -1328,7 +1331,7 @@ tui_render() {
     else i=${row#i:}; out+=("$(row_text $i $W $(( n == r )) picker)"); fi
   done
   (( $#P_STOPS )) || out+=("No matching targets")
-  out+=("Selected: $(selected_n)  |  ~$(human $(selected_kb)) known  |  $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS")
+  out+=("Selected: $(selected_n) | ~$(human $(selected_kb)) | $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS | Space select")
   # Prioritize review in compact terminals; render only complete buttons.
   if (( W < 45 )); then
     mouse_buttons $(( ${#out}+1 )) tab Back enter Review / Search p Profile
