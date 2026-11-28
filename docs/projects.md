@@ -1,0 +1,128 @@
+# Project dependency discovery
+
+`maclean projects` and `maclean projects scan` discover Node projects under
+`PROJECT_SCAN_ROOTS` (default `($HOME/Projects)`). Scanning reads metadata and
+filesystem/process/Git evidence. Git inspection disables fsmonitor hooks. It never installs packages, executes project
+scripts, moves dependencies, or persists scan records.
+
+```zsh
+maclean projects scan
+maclean projects scan --root "$HOME/Projects" --type node --json
+maclean projects scan --path "$HOME/Projects/my-app" --older-than 90
+```
+
+In scan mode, `--path` selects a scan root, including nested projects. `--root` also overrides the configured scan roots. In clean mode, `--path` selects an exact project under the configured roots or an explicitly supplied `--root`. Paths must be absolute; roots with symlink components are
+rejected. Project and dependency symlinks are never cleanup candidates. A missing
+or inaccessible root produces an explicit error rather than an empty success.
+
+Configure these values in maclean's existing config file:
+
+```zsh
+PROJECT_SCAN_ROOTS=("$HOME/Projects")
+PROJECT_SCAN_MAX_DEPTH=6
+PROJECT_INACTIVE_DAYS=60
+PROJECT_PROTECTED_PATHS=("$HOME/Projects/important-app")
+```
+
+Depth zero examines the root itself; six also examines directories six levels
+below it. Depth must be an integer from 0 through 64; day thresholds must be
+integers from 0 through 365000. `--older-than` tightens the inactivity threshold;
+it cannot lower the configured minimum. Protected paths block overlapping
+ancestors and descendants, including resolved symlink aliases.
+
+Discovery stays on each root's filesystem, skips symlink directories, and prunes
+`.git`, `node_modules`, `vendor`, and common package store directories. Overlapping
+roots do not duplicate projects. Package metadata is retained when dependencies
+are missing. A directory with `node_modules` but no valid package metadata appears
+as an uncertain orphan. Dependencies below an outer `node_modules` are included
+in that outer measurement, never emitted as additional targets. Shared store,
+vendor, or dependency ancestry is blocked even with an explicit root.
+
+Names and `packageManager` come from native `plutil` JSON extraction. Lockfiles
+identify npm, Yarn, pnpm, or Bun; conflicting locks or declarations block
+eligibility. npm JSON lockfiles are parsed as well. Yarn/pnpm/Bun lockfile
+contents are not interpreted. Restoration instructions are advisory; package
+installation may run lifecycle scripts and is never performed by maclean.
+Native `plutil -lint` does not accept JSON on every macOS release; the scanner
+validates JSON with `plutil -convert json -o /dev/null`.
+
+Workspace ancestry is detected through `package.json` `workspaces` and
+`pnpm-workspace.yaml`, including ancestors outside the scan root. Workspace roots
+and members are reported but blocked because shared installation ownership needs
+review. The scanner conservatively treats every descendant of a workspace root
+as a member; it does not interpret workspace glob expressions.
+
+The activity timestamp is the latest source-file mtime, Git commit timestamp,
+the dependency-directory mtime, and selected Git metadata mtimes (including checkout/index/fetch evidence).
+Dependency file contents and vendored/store directories do not count as source activity. Source symlinks make activity uncertain.
+Unknown activity, future timestamps, recent activity, dirty or unknown Git state,
+protected paths, uncertain metadata, missing dependencies, tracked or hardlinked dependencies, filesystem boundaries, and unavailable size
+or process inspection block eligibility. Git status covers the complete enclosing
+repository, including untracked files, without printing file names or contents.
+A project outside Git is labeled `none` and may be eligible when other evidence
+is sufficient. Inactivity is an observation, never proof that a project is unused.
+
+One NUL-delimited `lsof` cwd snapshot is bracketed by `ps` snapshots per scan. An observed
+cwd in a project or dependency subtree blocks it. Failed or malformed snapshots and surviving PIDs without visible cwd records
+are unknown and block cleanup. Process visibility is limited by operating-system
+permissions; cwd-only inspection cannot detect every open dependency file or a
+process starting after the snapshot. The cleanup executor revalidates
+immediately before acting and checks filesystem identity again before removal.
+
+## Internal consumer interface
+
+`projects_scan` returns zero for a completed scan, nonzero for invalid config or
+roots, and fills parallel one-based arrays:
+
+| Array | Meaning |
+| --- | --- |
+| `P_PATH`, `P_NAME` | Absolute project path and metadata name (directory fallback) |
+| `P_MANAGER` | `npm`, `yarn`, `pnpm`, `bun`, or `unknown` |
+| `P_DEP` | Exact absolute `node_modules` path; empty if missing |
+| `P_KB` | Allocated KiB estimate; `-1` unknown, `0` when missing |
+| `P_ACTIVITY` | Latest observed Unix timestamp; `0` unknown |
+| `P_GIT` | `clean`, `dirty`, `none`, or `unknown` |
+| `P_WORKSPACE` | `root`, `member`, `none`, or `unknown` |
+| `P_PROCESS` | `active`, `clear`, or `unknown` |
+| `P_PROTECTED` | `yes`, `no`, or `unknown` |
+| `P_RESTORE` | Restoration instructions only |
+| `P_ELIGIBLE` | Numeric `1` or `0`; eligibility still requires explicit review |
+| `P_REASON` | First conservative blocking reason, or review reminder |
+| `P_IDENTITY` | Dependency directory `device:inode`; empty when unavailable |
+
+`P_ROOT` records each row's scan root; `P_ROOT_IDENTITY` records its device/inode. `projects_validate INDEX` compares the
+original dependency/root identities and root containment, rejects symlink components and
+filesystem changes, refreshes process/Git/activity/protection evidence, and returns
+zero only for a currently eligible candidate. Consumers must check its return
+status; it can refresh row metadata. It performs no cleanup. No path is passed
+through `eval`.
+
+`projects_output` prints a control-sanitized human summary or, when `JSON=1`, an
+object with `schema_version: 1` and a `projects` array. JSON keys are `path`,
+`name`, `manager`, `dep`, `kb`, `activity`, `git`, `workspace`, `process`,
+`protected`, `restore`, `eligible`, `reason`, and `identity`. `kb`, `activity`,
+and `eligible` are numbers. All other fields are JSON-escaped strings.
+
+`cmd_projects` accepts empty `ARGS` or `scan`; `clean` performs a fresh scan then
+calls `projects_clean`. The CLI owns option parsing, routing,
+interactive review, locking, final filesystem safety checks, and execution.
+
+
+## Reviewed dependency cleanup
+
+Preview one project before approving removal.
+
+```zsh
+maclean projects clean --path "$HOME/Projects/my-app" --dry-run
+maclean projects clean --path "$HOME/Projects/my-app"
+```
+
+Eligible projects require valid metadata and lock ownership, sufficient inactive activity evidence, a clean or absent Git repository, complete process visibility, and an unprotected dependency path. Workspace roots and members remain blocked while shared ownership cannot be established. Shared hard links, tracked dependencies, source symlinks and nested filesystems block cleanup. Inactivity alone never approves removal.
+
+Real cleanup requires a terminal and typing `DELETE` for the displayed exact dependency directory. `--yes` still requires this approval. JSON cleanup is rejected because execution requires human review. Dry runs preserve the filesystem and create no cleanup records. Restoration commands are instructions and are never executed.
+
+The executor locks `$CONFIG_DIR/locks/project-clean.lock` before approval, validates again after approval, moves the dependency directory into a private temporary directory within its project, verifies identity, and removes that exact directory. Package manifests, lockfiles, source and shared package stores stay outside the removal scope. Successful cleanup appends to the existing history. Reported free-space changes are observed volume changes and may include unrelated activity.
+
+A failed move or removal reports an error and attempts to return remaining dependencies to the original path when it is free. Permanent removals cannot be undone. An interrupted partial removal can require reinstalling dependencies. A forced termination can leave a `.maclean-cleanup.*` directory and a stale lock. Inspect them and confirm no cleanup process remains before manually recovering remaining dependencies or removing the lock. The tool does not automatically break locks or overwrite recovery destinations.
+
+Shell filesystem operations have a gap between validation and execution. Identity checks and private staging constrain ordinary replacement races, while hostile concurrent ancestor renaming cannot be fully prevented with native shell path operations. Missing safety evidence blocks cleanup.

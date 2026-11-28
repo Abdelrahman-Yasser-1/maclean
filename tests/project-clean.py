@@ -288,6 +288,16 @@ class ProjectCleanTests(unittest.TestCase):
         self.assert_blocked(reason=r"lock|another|progress")
         self.assertTrue(lock.is_dir(), "A competing cleaner must not release the owner's lock")
 
+    def test_scan_does_not_execute_git_fsmonitor_hook(self):
+        marker = self.home / "HOOK_EXECUTED"
+        hook = self.home / "fsmonitor-hook"
+        hook.write_text("#!/bin/sh\ntouch " + shlex.quote(str(marker)) + "\nprintf token\n")
+        hook.chmod(0o700)
+        self.git(self.project, "config", "core.fsmonitor", str(hook))
+        result = self.cli("projects", "scan", "--path", self.project, "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(marker.exists(), "project Git hook executed during scan")
+
     def test_json_round_trips_special_project_path(self):
         project = self.fixture('quote " slash \\ tab\t newline\n café $(touch INJECTED)')
         result = self.cli("projects", "scan", "--path", self.projects, "--json")

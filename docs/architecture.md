@@ -50,3 +50,18 @@ Local verification on macOS 27.0.1 passed 36 legacy smoke checks, 21 picker fixt
 The existing VHS workflow regenerated docs/demo.gif. Other terminal applications and light-background rendering have not received manual verification. GitHub-hosted CI and network update checks have not been run in this delivery.
 
 The same isolated 2 MiB fixture produced fresh scan times of 1.00, 0.65 and 0.67 seconds (median 0.67), and cached times of 0.63, 0.64 and 0.64 seconds (median 0.64). Baseline medians were 0.66 and 0.62 seconds. These short runs include process scheduling noise and do not establish large-filesystem performance.
+
+
+## Feature 2 delivery status
+
+Node project discovery, package-manager identification, configured roots, depth limits, volume boundaries, metadata-only records, uncertain orphan records, workspace ancestry and dependency estimates are implemented in the single zsh executable. The Projects dashboard section scans configured roots on demand. JSON has schema version 1. Existing scan JSON and tab-separated history remain compatible.
+
+Dependency cleanup requires one exact project path, complete validation and literal terminal DELETE approval. A private lock serializes project cleanup. Root and dependency identities are retained and rechecked after approval. Tracked dependencies, shared hard links, protected aliases, source symlinks, unknown or active processes, recent activity, uncertain metadata, workspace ownership and filesystem boundary changes block eligibility.
+
+Foundational protection, activity, process visibility, overlap deduplication and locking checks were introduced for this consumer. The full standalone features remain scheduled for their own delivery gates. Protection currently uses PROJECT_PROTECTED_PATHS in trusted local configuration.
+
+Validation covers native discovery and process fixtures, all four package managers, 13 cleanup integration tests, terminal navigation, previous picker/dashboard regressions and 36 legacy smoke checks. Destructive tests use temporary homes. Process-boundary fixtures supply deterministic ps/lsof snapshots. Real host process visibility may be incomplete and therefore block cleanup. Mount-device checks were inspected and fixture-tested through identity changes. No mount was created for testing.
+
+A 20-project fixture with one 4 KiB dependency file per project scanned in 1.749, 1.288 and 1.254 seconds, median 1.288. Legacy fresh scan times were 0.785, 0.656 and 0.658 seconds, median 0.658. Cached scans took 0.623, 0.622 and 0.633 seconds, median 0.623. These short local measurements do not establish large-repository performance.
+
+Workspace roots/members and shared dependency stores remain discovery-only while ownership cannot be established. Yarn, pnpm and Bun lockfile syntax is not fully parsed. Their existence, manager conflicts and symlink ownership are checked. Activity uses available modification and Git evidence. Git metadata inspection disables fsmonitor hooks. Shell path operations retain race limitations documented in projects.md.

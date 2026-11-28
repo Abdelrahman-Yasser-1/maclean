@@ -17,4 +17,10 @@ _projects_process /fixture/app
 PROJECT_PROTECTED_PATHS=(/)
 _projects_protection /fixture/app
 [[ $REPLY == yes ]] || { print -u2 'FAIL protected root bypass'; exit 1; }
+fixture=$(mktemp -d -t maclean-protection)
+trap 'rm -rf -- "$fixture"' EXIT
+ln -s / "$fixture/root-alias"
+PROJECT_PROTECTED_PATHS=("$fixture/root-alias")
+_projects_protection /fixture/app
+[[ $REPLY == yes ]] || { print -u2 'FAIL root alias bypass'; exit 1; }
 print 'process visibility and root protection passed'

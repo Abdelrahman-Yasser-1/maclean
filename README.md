@@ -41,6 +41,8 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean leftovers -t` | Asks about each leftover folder and moves the ones you approve to the Trash. |
 | `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
+| `maclean projects scan --json` | Discover project dependencies under configured roots. |
+| `maclean projects clean --path ~/Projects/app --dry-run` | Validate dependency cleanup for one selected project. |
 | `maclean profiles` | Lists profiles. |
 | `maclean list` | Lists every target ID without measuring anything. |
 | `maclean history` | Shows what `maclean` cleaned before. |
@@ -115,6 +117,7 @@ Add your own in `~/.config/maclean/config.zsh`. See [docs/configuration.md](docs
 
 - [Targets](docs/targets.md): every target and the command it runs
 - [Configuration](docs/configuration.md): settings, profiles, the keep file and your own targets
+- [Projects](docs/projects.md) for dependency scans and reviewed cleanup
 - [Scheduling](docs/scheduling.md): automatic cleaning with notifications
 - [Leftovers](docs/leftovers.md): how leftover detection works, and its limits
 - [Releasing](docs/releasing.md): how a release reaches GitHub and Homebrew

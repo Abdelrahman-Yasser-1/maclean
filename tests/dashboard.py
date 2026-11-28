@@ -164,6 +164,25 @@ class DashboardTests(unittest.TestCase):
         terminal.send(b"\r")
         self.assert_picker(terminal.frame())
 
+    def test_projects_navigation_scans_configured_roots(self):
+        def seed(home, config):
+            project = home / "Projects" / "fixture-app"
+            project.mkdir(parents=True)
+            (project / "package.json").write_text('{"name":"fixture-app"}')
+            (config / "config.zsh").write_text(f'PROJECT_SCAN_ROOTS=("{project.parent.resolve()}")\n')
+        terminal = Terminal(self, 120, [], fixture=seed)
+        terminal.frame()
+        for key in (b"\t", b"j", b"j", b"j"):
+            terminal.send(key)
+            terminal.frame()
+        terminal.send(b"\r")
+        for _ in range(3):
+            screen = terminal.frame()
+            if "fixture-app" in screen:
+                break
+        self.assertIn("fixture-app", screen)
+        self.assertIn("missing", screen)
+
     def test_smart_scan_lists_measured_targets(self):
         terminal = Terminal(self, 80, [])
         terminal.frame()

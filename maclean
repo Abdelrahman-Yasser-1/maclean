@@ -1461,26 +1461,6 @@ cmd_picker() {
   fi
 }
 
-# Central execution vetoes also apply to a candidate that was eligible at scan.
-projects_dependency_safety() {
-  local i=$1 project=${P_PATH[$1]} dep=${P_DEP[$1]} tracked devices device
-  if [[ ${P_GIT[i]} != none ]]; then
-    tracked=$(git -C "$project" ls-files -z -- node_modules 2>&1) || {
-      P_REASON[i]='tracked dependency inspection unavailable'; return 1
-    }
-    [[ -z $tracked ]] || { P_REASON[i]='Git-tracked dependencies are protected'; return 1; }
-  fi
-  devices=$(find -x "$dep" -exec stat -f '%d' {} + 2>&1) || {
-    P_REASON[i]='dependency filesystem inspection unavailable'; return 1
-  }
-  for device in "${(@f)devices}"; do
-    [[ $device == "${P_IDENTITY[i]%%:*}" ]] || {
-      P_REASON[i]='dependency subtree crosses a filesystem boundary'; return 1
-    }
-  done
-  return 0
-}
-
 # Project cleanup is limited to the dependency owner selected by an exact path.
 # A plan cannot inherit the legacy -y approval used by scheduled cache cleanup.
 projects_clean() {
@@ -1564,7 +1544,7 @@ projects_clean() {
 }
 
 # ----------------------------------------------------------- projects --
-# Read-only discovery. Cleanup is deliberately supplied by the parent router.
+# Discovery and validation provide the same metadata to CLI and TUI consumers.
 typeset -ga P_PATH P_NAME P_MANAGER P_DEP P_KB P_ACTIVITY P_GIT P_WORKSPACE
 typeset -ga P_PROCESS P_PROTECTED P_RESTORE P_ELIGIBLE P_REASON P_IDENTITY P_ROOT P_ROOT_IDENTITY
 typeset -ga _P_CWDS _P_ROOTS
@@ -1704,12 +1684,12 @@ _projects_activity() {
     (( epoch > latest )) && latest=$epoch
   fi
   if [[ -n $gitroot ]]; then
-    epoch=$(git -C "$project" log -1 --format=%ct 2>/dev/null) || return 1
+    epoch=$(git -c core.fsmonitor=false -C "$project" log -1 --format=%ct 2>/dev/null) || return 1
     [[ $epoch == <-> ]] || return 1
     (( epoch > latest )) && latest=$epoch
     # Include clone/checkout/fetch/index evidence without reading Git contents.
     local gitdir
-    gitdir=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    gitdir=$(git -c core.fsmonitor=false -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || return 1
     for file in HEAD index FETCH_HEAD ORIG_HEAD packed-refs logs/HEAD; do
       if [[ -e $gitdir/$file ]]; then
         epoch=$(stat -f '%m' "$gitdir/$file" 2>/dev/null) || return 1
@@ -1805,8 +1785,8 @@ _projects_inspect() {
   [[ $REPLY == no ]] || reason=${reason:-'protected project path'}
   _projects_process "$project"; P_PROCESS[i]=$REPLY
   [[ $REPLY == clear ]] || reason=${reason:-"process cwd $REPLY"}
-  if gitroot=$(git -C "$project" rev-parse --show-toplevel 2>/dev/null); then
-    if evidence=$(GIT_OPTIONAL_LOCKS=0 git -C "$project" status --porcelain=v1 -z --untracked-files=normal --ignore-submodules=none 2>/dev/null); then
+  if gitroot=$(git -c core.fsmonitor=false -C "$project" rev-parse --show-toplevel 2>/dev/null); then
+    if evidence=$(GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -C "$project" status --porcelain=v1 -z --untracked-files=normal --ignore-submodules=none 2>/dev/null); then
       [[ -n $evidence ]] && P_GIT[i]=dirty || P_GIT[i]=clean
     fi
   else
@@ -1820,7 +1800,7 @@ _projects_inspect() {
   fi
   if [[ -n $gitroot && -n $P_DEP[i] ]]; then
     local tracked
-    if tracked=$(git -C "$project" ls-files --cached -z -- node_modules 2>/dev/null); then
+    if tracked=$(git -c core.fsmonitor=false -C "$project" ls-files --cached -z -- node_modules 2>/dev/null); then
       [[ -z $tracked ]] || reason=${reason:-'dependencies contain tracked Git files'}
     else reason=${reason:-'tracked dependency inspection unknown'}; fi
   fi
@@ -1932,8 +1912,7 @@ projects_validate() {
   done
   _projects_process_snapshot
   _projects_inspect "$i"
-  [[ $P_IDENTITY[i] == "$original" && $P_ELIGIBLE[i] == 1 ]] &&
-    projects_dependency_safety "$i"
+  [[ $P_IDENTITY[i] == "$original" && $P_ELIGIBLE[i] == 1 ]]
 }
 
 projects_output() {
@@ -1966,7 +1945,9 @@ projects_output() {
     for (( i=1; i <= $#P_PATH; i++ )); do
       value="$P_NAME[i] | $P_MANAGER[i] | $P_KB[i] KB | $P_PATH[i]"
       print -r -- "${value//[[:cntrl:]]/ }"
-      value="  $P_REASON[i]; Git=$P_GIT[i], process=$P_PROCESS[i], workspace=$P_WORKSPACE[i]"
+      value="  $P_REASON[i]; Git=$P_GIT[i], process=$P_PROCESS[i], workspace=$P_WORKSPACE[i], protected=$P_PROTECTED[i]"
+      print -r -- "${value//[[:cntrl:]]/ }"
+      value="  Last observed activity (Unix seconds)   $P_ACTIVITY[i]; dependencies ${P_DEP[i]:-missing}"
       print -r -- "${value//[[:cntrl:]]/ }"
       value="  Restore: $P_RESTORE[i]"
       print -r -- "${value//[[:cntrl:]]/ }"

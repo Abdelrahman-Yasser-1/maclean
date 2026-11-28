@@ -65,6 +65,13 @@ Print the version.
 .TP
 .B help
 Print usage.
+.TP
+.B projects [scan] [--path ROOT] [--type node] [--older-than DAYS] [--json]
+Discover Node project manifests and dependency ownership under configured roots.
+.TP
+.B projects clean --path PROJECT [--root ROOT] [--dry-run]
+Validate dependency cleanup for an exact project. Actual removal requires
+interactive DELETE approval. Restoration commands are displayed as instructions.
 .SH OPTIONS
 .TP
 .BR \-n ", " \-\-dry\-run

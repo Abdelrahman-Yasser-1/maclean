@@ -5,6 +5,11 @@
 - Responsive storage dashboard with live volume measurements, history and schedule status.
 - Search, filter, sort, collapse and inspect cleanup targets. Review the full selection across pages before confirming.
 
+### Project dependencies
+
+- Discover Node projects and dependency directories with native metadata inspection.
+- Preview or explicitly approve cleanup for a selected eligible project.
+
 
 ## 1.1.0 - 2026-11-27
 

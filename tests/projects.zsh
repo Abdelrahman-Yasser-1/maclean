@@ -133,6 +133,24 @@ projects_scan || fail 'tracked dependencies scan'
 ps() { return 1; }
 projects_scan 2>/dev/null || fail 'unknown process scan'
 [[ $P_PROCESS[1] == unknown && $P_ELIGIBLE[1] == 0 ]] || fail 'unknown process eligible'
+# Every supported manager is identified without invoking its runtime.
+PROOT_OPT="$fixture/managers" PPATH_OPT=
+mkdir -p "$PROOT_OPT"
+for manager in npm yarn pnpm bun; do
+  mkdir -p "$PROOT_OPT/$manager/node_modules"
+  print -r -- "{\"name\":\"$manager\",\"packageManager\":\"$manager@1\"}" > "$PROOT_OPT/$manager/package.json"
+  case $manager in
+    npm) print '{}' > "$PROOT_OPT/$manager/package-lock.json" ;;
+    yarn) print '# yarn lock' > "$PROOT_OPT/$manager/yarn.lock" ;;
+    pnpm) print 'lockfileVersion: 9' > "$PROOT_OPT/$manager/pnpm-lock.yaml" ;;
+    bun) print '{}' > "$PROOT_OPT/$manager/bun.lock" ;;
+  esac
+done
+projects_scan 2>/dev/null || fail 'manager discovery'
+for manager in npm yarn pnpm bun; do
+  i=${P_PATH[(Ie)$PROOT_OPT/$manager]}
+  [[ $i != 0 && $P_MANAGER[i] == $manager ]] || fail "$manager not identified"
+done
 PROJECT_SCAN_MAX_DEPTH=invalid
 projects_scan 2>/dev/null && fail 'invalid depth accepted'
 print 'projects fixtures passed'
