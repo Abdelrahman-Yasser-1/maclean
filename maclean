@@ -958,12 +958,12 @@ dashboard_lines() {
         "Projects / protected   ${PROJECT_COUNTS:-Unmeasured}" "Storage growth   No snapshot series")
       ;;
     'Smart Scan')
-      PANEL+=("Last scan   $SCANNED_AT" "" "Measured targets" "${SCAN_TABLE[@]}")
+      PANEL+=("Last scan   $SCANNED_AT" "Project dependencies   Open Projects" "Measured targets (tool caches)" "${SCAN_TABLE[@]}")
       (( ${#SCAN_TABLE} )) || PANEL+=("No targets detected")
       ;;
     Projects)
       if (( PROJECT_LOADED )); then
-        PANEL+=("Click a project or press Enter for details" "")
+        PANEL+=("Folders   $PROJECT_SCOPE" "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped")
         local project_index project_mark
         for (( project_index=1; project_index<=${#PROJECT_SUMMARY}; project_index++ )); do
           project_mark='  '; (( project_index == PROJECT_CUR )) && project_mark='> '
@@ -1000,7 +1000,15 @@ tui_projects_scan() {
     for entry in "${P_PROTECTED[@]}"; do [[ $entry == yes ]] && (( protected++ )); done
     PROJECT_COUNTS="${#P_PATH} / $protected"
   else
+    PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS="Scan failed"
     PROJECT_VIEW=("Project scan failed. Check configured roots and permissions.")
+  fi
+  local scan_root
+  local -a displayed_roots
+  for scan_root in "${_P_ROOTS[@]}"; do displayed_roots+=("${scan_root/#$HOME/~}"); done
+  PROJECT_SCOPE="${(j:, :)displayed_roots}"
+  if (( ! PROJECT_LOADED )); then
+    PROJECT_VIEW+=("Folders   $PROJECT_SCOPE" "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem")
   fi
 }
 
@@ -1521,7 +1529,7 @@ cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local VIEW=dashboard NAV_CURSOR=1 NAV_PAGE=1 NAV_OPEN=0 PANEL_OFF=0
   local -a SCAN_TABLE PROJECT_VIEW PROJECT_SUMMARY
-  local PROJECT_LOADED=0 PROJECT_CUR=1
+  local PROJECT_LOADED=0 PROJECT_CUR=1 PROJECT_SCOPE
   local PROJECT_COUNTS
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0
   local CAPACITY USED AVAILABLE USAGE_PERCENT LARGEST_CACHE RECENT_ACTIVITY SCANNED_AT SCHEDULE_STATE
@@ -2124,7 +2132,14 @@ projects_validate() {
 projects_output() {
   local i key value first=1
   if (( ${JSON:-0} )); then
-    print -rn -- '{"schema_version":1,"projects":['
+    print -rn -- '{"schema_version":1,"scan":{"roots":['
+    local scan_root root_first=1
+    for scan_root in "${_P_ROOTS[@]}"; do
+      (( root_first )) || print -rn -- ','
+      root_first=0
+      projects_json_string "${scan_root:a}"; print -rn -- "$REPLY"
+    done
+    printf '%s%d%s' '],"max_depth":' "$PROJECT_SCAN_MAX_DEPTH" ',"cross_volumes":false,"follow_directory_symlinks":false},"projects":['
     for (( i=1; i <= $#P_PATH; i++ )); do
       (( first )) || print -rn -- ','
       first=0
@@ -2147,6 +2162,9 @@ projects_output() {
     done
     print -r -- ']}'
   else
+    value="Folders   ${(j:, :)_P_ROOTS}"
+    print -r -- "${value//[[:cntrl:]]/ }"
+    print -r -- "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped"
     print -r -- "Projects: $#P_PATH (inactivity is observed evidence, never proof of disuse)"
     for (( i=1; i <= $#P_PATH; i++ )); do
       value="$P_NAME[i] | $P_MANAGER[i] | $P_KB[i] KB | $P_PATH[i]"

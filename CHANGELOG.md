@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show project scan roots and depth, include scope in project JSON, and clear stale results after a failed rescan.
+
 - Click sidebar sections, target checkboxes and action buttons. Scroll with the mouse wheel.
 - Use arrow keys and Enter for navigation, back keys to return, and a selectable Projects list with details.
 

@@ -1,5 +1,7 @@
 # Project dependency discovery
 
+The default scan covers `~/Projects` through six directory levels. Projects stored elsewhere or deeper need an explicit root or a configuration change. The Projects screen and CLI report the scanned folders and depth. Each root stays on its own filesystem, and directory symlinks are skipped.
+
 `maclean projects` and `maclean projects scan` discover Node projects under
 `PROJECT_SCAN_ROOTS` (default `($HOME/Projects)`). Scanning reads metadata and
 filesystem/process/Git evidence. Git inspection disables fsmonitor hooks. It never installs packages, executes project
@@ -98,7 +100,7 @@ status; it can refresh row metadata. It performs no cleanup. No path is passed
 through `eval`.
 
 `projects_output` prints a control-sanitized human summary or, when `JSON=1`, an
-object with `schema_version: 1` and a `projects` array. JSON keys are `path`,
+object with `schema_version: 1`, a `scan` scope object and a `projects` array. The `scan` object contains `roots`, `max_depth`, `cross_volumes` and `follow_directory_symlinks`. JSON keys are `path`,
 `name`, `manager`, `dep`, `kb`, `activity`, `git`, `workspace`, `process`,
 `protected`, `restore`, `eligible`, `reason`, and `identity`. `kb`, `activity`,
 and `eligible` are numbers. All other fields are JSON-escaped strings.
