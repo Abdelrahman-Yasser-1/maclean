@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add cancellable whole-device dependency discovery with mounted-volume enumeration and permission reports.
+- Include node_modules in the TUI Smart Scan and offer preview and confirmed selected-project cleanup.
+- Refresh the terminal palette, navigation icons and seven-section menu, with ASCII and NO_COLOR support.
+- Protect application-managed dependencies and APFS aliases during cleanup review.
+
 - Show project scan roots and depth, include scope in project JSON, and clear stale results after a failed rescan.
 
 - Click sidebar sections, target checkboxes and action buttons. Scroll with the mouse wheel.

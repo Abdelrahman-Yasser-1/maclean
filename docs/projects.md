@@ -128,3 +128,29 @@ The executor locks `$CONFIG_DIR/locks/project-clean.lock` before approval, valid
 A failed move or removal reports an error and attempts to return remaining dependencies to the original path when it is free. Permanent removals cannot be undone. An interrupted partial removal can require reinstalling dependencies. A forced termination can leave a `.maclean-cleanup.*` directory and a stale lock. Inspect them and confirm no cleanup process remains before manually recovering remaining dependencies or removing the lock. The tool does not automatically break locks or overwrite recovery destinations.
 
 Shell filesystem operations have a gap between validation and execution. Identity checks and private staging constrain ordinary replacement races, while hostile concurrent ancestor renaming cannot be fully prevented with native shell path operations. Missing safety evidence blocks cleanup.
+
+
+## Scan entire Mac
+
+```zsh
+maclean projects scan --all
+maclean projects scan --all --json
+```
+
+The Projects and Smart Scan sections provide **Scan entire Mac**. Press **m** or click its button. A worker scans the accessible mounted filesystems, including the system/data volumes, external volumes and custom mount locations. Each root is traversed on its own filesystem. This mode searches for outer dependency directories with no depth limit, while configured scans also retain metadata-only projects.
+
+Directory symlinks, Git internals, vendor trees and package stores are excluded. Nested dependency trees are measured under their outer owner. Device/inode identities deduplicate candidates reached through mount aliases. These measurements are allocated-space estimates, including the filesystem limitations described above.
+
+The progress view displays the current root, completed roots/projects and elapsed time. Escape, Cancel or q cancels the scan and discards partial measurements. The report lists roots and diagnostics for paths the filesystem could not read. Permission or measurement failures produce a partial status. Up to 100 diagnostics plus a truncation notice are retained, and the total count includes omitted diagnostics. Mounted-volume inventory failures are reported as coverage limitations. Network or unavailable filesystems can take additional time to respond to operating-system requests.
+
+New JSON scan fields include `mode`, `status`, `limited_locations` and `warnings`. Whole-device scans use `mode: "all"` and `max_depth: null`. The limitation count is a diagnostic count, including repeated errors. The existing project records remain under `projects`.
+
+## Selected cleanup from scan results
+
+Whole-device discovery grants no deletion approval. In Smart Scan or Projects, Space selects a single dependency owner. Clicking a row or opening its details also selects it. **Review cleanup** (`x`) starts a fresh exact-project scan using the same validator and cleanup executor as the CLI. **Preview** (`b`) forces a dry run.
+
+Review temporarily returns to the ordinary terminal so you can read the complete result and type `DELETE`. `--yes` cannot bypass dependency approval. The TUI resumes after acknowledgement. Interruption restores the original terminal state. A real cleanup attempt marks that row for refresh and preserves other discovered rows.
+
+Application bundles and application-support/container locations are protected from project dependency cleanup. Configured protection also compares device/inode ancestry so APFS firmlink aliases cannot bypass it. Existing activity, process visibility, Git, lockfile, hardlink, symlink and workspace checks still apply. Source, manifests, lockfiles and shared stores stay outside the selected removal scope.
+
+The standalone command `projects clean --all` is rejected. Explicit selected-project review is the cleanup entry point for device-wide discoveries. CLI JSON for the legacy `maclean scan --json` remains compatible. The TUI Smart Scan combines cache and dependency results.

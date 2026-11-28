@@ -13,6 +13,13 @@ Gradle, Homebrew, uv and others) and folders that uninstalled apps leave in
 It shows how much space each one takes and cleans the ones you choose.
 Caches are removed with each tool's own clean command where one exists.
 Leftover folders are only moved to the Trash.
+.SH WHOLE DEVICE DISCOVERY
+.B maclean projects scan --all [--json]
+searches accessible mounted filesystems for dependency directories without a depth limit.
+In Smart Scan or Projects, click Scan entire Mac or press m. Escape cancels.
+v opens the scan report with roots and permission diagnostics.
+Space selects a project, x reviews cleanup, and b previews it.
+Selected dependency cleanup requires a fresh validation and typed DELETE approval.
 .SH INTERACTIVE CONTROLS
 Click sidebar sections, cleanup target rows, project rows and action buttons.
 Use the mouse wheel to scroll. Arrow keys choose sections and Enter opens them.

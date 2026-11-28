@@ -956,7 +956,7 @@ project_panel_section() {
         "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped")
     fi
     project_panel_rows
-    PANEL+=("" "Sizes are estimated; review revalidates selected paths."
+    PANEL+=("" "Estimated sizes. Cleanup review revalidates each selected path."
       "Space selects dependencies | x Review cleanup | b Preview")
   else PANEL+=("${PROJECT_VIEW[@]}"); fi
 }
@@ -1053,7 +1053,7 @@ dashboard_lines() {
         done < <(tail -n 40 "$HISTORY_FILE")
       else PANEL+=("No recorded cleanup"); fi ;;
     Automation) PANEL+=("Schedule   $SCHEDULE_STATE" "" "maclean schedule status");;
-    Settings) PANEL+=("Colors   Terminal palette; NO_COLOR / --no-color supported" "Icons   $UI_ICONS (ascii supported)" "Mouse   $UI_MOUSE (click buttons or use keys)" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
+    Settings) PANEL+=("Colors   Terminal palette (NO_COLOR / --no-color)" "Icons   $UI_ICONS (ascii supported)" "Mouse   $UI_MOUSE (click buttons or use keys)" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
     *) PANEL+=("Unavailable in this version.");;
   esac
 }
@@ -1361,6 +1361,11 @@ dashboard_render() {
       [[ $current == *"] Selected "* ]] && panel_style=$G
       [[ $current == *"] Protected "* || $current == *"] Blocked "* ]] && panel_style=$Y
       (( project_hit == PROJECT_CUR )) && panel_style=$B$G
+      if [[ ${P_PROTECTED[project_hit]} == yes || ${P_PROCESS[project_hit]} == active ||
+            ${P_PROCESS[project_hit]} == unknown || ${P_ELIGIBLE[project_hit]} != 1 ]]; then
+        panel_style=$Y
+        (( project_hit == PROJECT_CUR )) && panel_style=$B$Y
+      fi
     elif [[ $current == Limitations* || $current == *overlap* || $current == *unavailable* ]]; then panel_style=$Y
     elif [[ $current == 'Recent cleanup' || $current == 'Measured targets'* ]]; then panel_style=$UI_BLUE$B; fi
     if (( sidebar )); then
@@ -1370,11 +1375,13 @@ dashboard_render() {
     else ui_line $W "$current" "$panel_style"; out+=("$REPLY"); fi
   done
   if (( NAV_PAGE==4 || NAV_PAGE==2 )); then
-    mouse_buttons $((height+3)) x 'x Review cleanup' m 'm Scan entire Mac' r 'r Scan' b 'b Preview' tab 'Tab Menu' q 'q Quit'
+    if (( W<80 )); then
+      mouse_buttons $((height+3)) x Review m 'Scan entire Mac' tab Menu b Preview q Quit
+    else mouse_buttons $((height+3)) x 'x Review cleanup' m 'm Scan entire Mac' r 'r Scan' b 'b Preview' tab 'Tab Menu' q 'q Quit'; fi
   else mouse_buttons $((height+3)) tab 'Tab Menu' nav:2 Scan nav:3 Targets r 'r Refresh' '?' Help q 'q Quit'; fi
   local buttons=$REPLY
   buttons=${buttons//Review cleanup/${R}Review cleanup${UI_BLUE}}
-  out+=("${UI_BLUE}$buttons${N}")
+  out+=("${B}${UI_BLUE}$buttons${N}")
   paint "${out[@]}"
 }
 

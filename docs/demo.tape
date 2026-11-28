@@ -1,5 +1,6 @@
 # Records docs/demo.gif. Run from the repository root:  vhs docs/demo.tape
-# MACLEAN_DEMO=1 shows made-up sizes and cleans nothing.
+# Source demo-env.sh to isolate project fixtures and history.
+# MACLEAN_DEMO=1 shows made-up cache sizes and cleans nothing.
 
 Output docs/demo.gif
 
@@ -14,7 +15,7 @@ Set Theme "Builtin Dark"
 Env MACLEAN_DEMO "1"
 
 Hide
-Type "export PS1='$ ' PATH=$PWD:$PATH; clear"
+Type "source docs/demo-env.sh; export PS1='$ '; clear"
 Enter
 Show
 
@@ -23,7 +24,19 @@ Sleep 400ms
 Enter
 Sleep 2.5s
 
-# Open the target list from the storage dashboard
+# Smart Scan combines project dependencies with cache targets.
+Type "s"
+Sleep 2.5s
+Space
+Sleep 800ms
+Enter
+Sleep 1.5s
+Escape
+Sleep 800ms
+Escape
+Sleep 500ms
+
+# Open cache targets from the dashboard.
 Enter
 Sleep 800ms
 

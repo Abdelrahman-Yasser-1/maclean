@@ -42,6 +42,7 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
 | `maclean projects scan --json` | Discover project dependencies under configured roots. |
+| `maclean projects scan --all --json` | Search accessible mounted volumes for dependency directories. |
 | `maclean projects clean --path ~/Projects/app --dry-run` | Validate dependency cleanup for one selected project. |
 | `maclean profiles` | Lists profiles. |
 | `maclean list` | Lists every target ID without measuring anything. |
@@ -56,9 +57,15 @@ Press **Enter** on the dashboard to open Cleanup Targets, or **Tab** to browse t
 
 Disk capacity and usage come from the home volume. The largest measured safe cache gives one cleanup estimate without summing overlapping rules. Selected sizes are per-target estimates and can overlap. Project counts and storage trends require project scans and snapshots. The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII rendering.
 
+### Smart Scan and dependency cleanup
+
+Open **Smart Scan** to see cache targets and project `node_modules` together. The quick scan uses your configured folders. Click **Scan entire Mac** or press **m** to search accessible mounted filesystems without a depth limit. The progress view shows the current root and elapsed time. Escape or Cancel stops it. Open the scan report with **v** to inspect roots and permission diagnostics.
+
+Select a project with Space or click its row, then choose **Review cleanup** or press **x**. **Preview** or **b** performs a dry run. Review performs a fresh check of the exact project and asks you to type **DELETE** before removing its `node_modules`. Dependencies must be reinstalled afterward. Protected, active, uncertain, shared-store and application-managed dependencies remain blocked by validation.
+
 ### Mouse and keyboard controls
 
-Click a sidebar section, a cleanup target, or a visible action button. Use the mouse wheel to scroll. In Projects, click a project to inspect its details.
+The menu contains Dashboard, Smart Scan, Cleanup Targets, Projects, Cleanup History, Automation and Settings. Click a sidebar section, a cleanup target, or a visible action button. Use the mouse wheel to scroll. In Projects, click a project to inspect its details.
 
 The arrow keys choose a section from the dashboard. Enter opens it. In Cleanup Targets, arrows move through targets, Space toggles selection, and Enter opens review. Left, Backspace, or Escape returns to the dashboard. Tab or Right opens navigation. Press q to quit.
 

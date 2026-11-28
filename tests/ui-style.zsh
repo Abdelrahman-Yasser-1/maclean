@@ -53,6 +53,11 @@ expect 'focused project carries green' '[[ ${(F)frame} == *$G*Selected* ]]'
 expect 'blocked/protected state carries yellow' '[[ ${(F)frame} == *$Y*Protected* ]]'
 expect 'mouse rows use project IDs' '[[ ${(F)UI_MOUSE_HITS} == *"project:1"* && ${(F)UI_MOUSE_HITS} == *"project:3"* ]]'
 expect 'hitbox uses exact rendered project row' '[[ ${UI_MOUSE_HITS[(r)*project:1]} == "24 7 100 7 project:1" ]]'
+PROJECT_CUR=2; dashboard_render
+protected_line=''
+for line in "${frame[@]}"; do [[ $line == *Protected* ]] && protected_line=$line; done
+expect 'focused protected project keeps warning color' '[[ $protected_line == *$B$Y*Protected* ]]'
+PROJECT_CUR=1; dashboard_render
 expect 'review cleanup is visible' '[[ ${(F)frame} == *"x Review cleanup"* ]]'
 expect 'mouse never approves deletion' '[[ ${(F)UI_MOUSE_HITS} != *" DELETE"* && ${(F)UI_MOUSE_HITS} != *" y"* ]]'
 NAV_PAGE=2; dashboard_render
@@ -62,5 +67,9 @@ NAV_PAGE=4
 NO_COLOR=1; ui_colors; dashboard_render
 expect 'plain frame carries no color escapes' '[[ ${(F)frame} != *$'"'"'\e'"'"'* ]]'
 expect 'ASCII frame carries no unicode' '[[ ${(F)frame} != *[^[:ascii:]]* ]]'
+screen_size() { W=50; H=24; }
+dashboard_render
+expect 'narrow project view has a clickable menu' '[[ ${(F)frame} == *Menu* && ${(F)UI_MOUSE_HITS} == *" tab"* ]]'
+expect 'narrow project view keeps full scan visible' '[[ ${(F)frame} == *"Scan entire Mac"* ]]'
 print "$((checks-fail)) UI style checks passed; $fail failed"
 (( fail == 0 ))
