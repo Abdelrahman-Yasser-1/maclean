@@ -38,3 +38,15 @@ Each numbered item requires its own implementation, controlled fixture coverage,
 24. Build and test a separate native menu bar client using structured CLI arguments.
 
 Keep the current CLI JSON contract and history readable throughout. Use versioned output for new commands. Dependent features may ship read-only until their safety dependencies have passed their own gates.
+
+## Feature 1 delivery status
+
+The dashboard, navigation, Smart Scan target table, history and settings views are implemented. Wide layouts use a sidebar. Compact layouts use a separate navigation menu. Cleanup Targets supports search, filters, sorting, group collapse, inspection and persistent selection across filtering and refresh. The paged review shows all selected warnings before accepting approval. Terminal settings are restored through an always block and signal traps. The interface uses the terminal palette and supports NO_COLOR and ASCII glyphs.
+
+Project counts, protected-project counts, recommendations, snapshots and growth metrics depend on later features. Their navigation entries show availability. The dashboard uses the largest measured safe cache as an interim estimate because aggregate overlap detection belongs to Feature 5. Selection estimates explicitly disclose overlap.
+
+Local verification on macOS 27.0.1 passed 36 legacy smoke checks, 21 picker fixture checks, 2 picker PTY tests and 8 dashboard PTY tests. PTY coverage includes widths 120, 80, 50 and 49, resize without a keypress, all navigation entries, refresh, ASCII, NO_COLOR, quit, Ctrl-D and Ctrl-C. Tests use disposable homes. Native PTYs required execution outside the sandbox. Darwin's transient PENDIN driver flag is normalized by the restoration assertion.
+
+The existing VHS workflow regenerated docs/demo.gif. Other terminal applications and light-background rendering have not received manual verification. GitHub-hosted CI and network update checks have not been run in this delivery.
+
+The same isolated 2 MiB fixture produced fresh scan times of 1.00, 0.65 and 0.67 seconds (median 0.67), and cached times of 0.63, 0.64 and 0.64 seconds (median 0.64). Baseline medians were 0.66 and 0.62 seconds. These short runs include process scheduling noise and do not establish large-filesystem performance.

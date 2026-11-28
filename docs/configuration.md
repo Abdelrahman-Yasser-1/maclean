@@ -17,6 +17,7 @@ It's a zsh file that `maclean` loads on start. Options on the command line overr
 ```zsh
 # ~/.config/maclean/config.zsh
 
+UI_ICONS=ascii           # ASCII interface glyphs (default auto, uses locale)
 AGE_DAYS=14              # "not used in N days" targets (default 30)
 CACHE_TTL=1800           # reuse measured sizes for 30 minutes (default 600 seconds)
 MIN_LEFTOVER_KB=10240    # only show leftovers over 10 MB (default 1 MB)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Responsive storage dashboard with live volume measurements, history and schedule status.
+- Search, filter, sort, collapse and inspect cleanup targets. Review the full selection across pages before confirming.
+
+
 ## 1.1.0 - 2026-11-27
 
 ### New

@@ -164,6 +164,15 @@ class DashboardTests(unittest.TestCase):
         terminal.send(b"\r")
         self.assert_picker(terminal.frame())
 
+    def test_smart_scan_lists_measured_targets(self):
+        terminal = Terminal(self, 80, [])
+        terminal.frame()
+        for key in (b"\t", b"j", b"\r"):
+            terminal.send(key)
+            frame = terminal.frame()
+        self.assertIn("Measured targets", frame)
+        self.assertIn("Yarn cache", frame)
+
     def test_resize_repaints_at_each_breakpoint(self):
         terminal = Terminal(self, 120, [], ascii_icons=True)
         bars = []

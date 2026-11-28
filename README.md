@@ -2,7 +2,7 @@
 
 Reclaim disk space on your Mac. `maclean` finds the caches that developer tools pile up (Xcode, simulators and their runtimes, npm, Yarn, Gradle, the Android SDK, Homebrew, uv and more) and the folders that apps leave in `~/Library` after you uninstall them. It shows how big each one is and lets you pick what to clean in an interactive list.
 
-![maclean picker](docs/demo.gif)
+![Maclean dashboard and cleanup review](docs/demo.gif)
 
 - **One file, no dependencies.** It's a zsh script, and zsh ships with every Mac.
 - **Safe by default.** You review everything before it runs, and dry run shows exactly what would happen. Targets that remove data, not just caches, are marked `!` and never picked for you. Leftover folders only go to the Trash.
@@ -32,7 +32,8 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 
 | Command | What it does |
 |---|---|
-| `maclean` | Opens the interactive picker. |
+| `maclean` or `maclean ui` | Opens the storage dashboard. |
+| `maclean pick` | Opens Cleanup Targets directly. |
 | `maclean scan` | Shows what can be cleaned and how big it is. Add `--json` for scripts. |
 | `maclean clean npm gradle` | Cleans the targets you name, after one confirmation. |
 | `maclean clean -p web` | Cleans a profile (a named set of targets). |
@@ -47,6 +48,12 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 
 Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to measure again instead of using sizes from the last 10 minutes.
 
+### Dashboard and cleanup review
+
+Press **Enter** on the dashboard to open Cleanup Targets, or **Tab** to browse the menu. Use the arrow keys or j/k to move and Enter to open a view. The sidebar becomes a separate menu below 80 columns. Scroll the dashboard to see recent activity, schedule status and the measurement timestamp. Smart Scan lists measured targets by size and **r** measures again. Cleanup History reads the existing history file. Settings shows the active configuration. Sections that depend on future features display their availability.
+
+Disk capacity and usage come from the home volume. The largest measured safe cache gives one cleanup estimate without summing overlapping rules. Selected sizes are per-target estimates and can overlap. Project counts and storage trends require project scans and snapshots. The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII rendering.
+
 ### Picker keys
 
 | Key | Action |
@@ -59,6 +66,11 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 | `d` | Turn dry run on or off |
 | `r` | Measure everything again |
 | `enter` | Review the selection, then press `y` to clean |
+| `/` | Search target names, IDs, paths, groups and notes |
+| `f` / `s` | Cycle filters / sort order within groups |
+| `c` / `i` | Collapse a group / inspect a target |
+| `Tab` | Open navigation |
+| `PgUp` / `PgDn` | Page through lists and cleanup review |
 | `?` | Help |
 | `q` or `Esc` | Quit without changing anything |
 

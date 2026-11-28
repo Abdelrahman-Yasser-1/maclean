@@ -23,6 +23,10 @@ Sleep 400ms
 Enter
 Sleep 2.5s
 
+# Open the target list from the storage dashboard
+Enter
+Sleep 800ms
+
 # select every safe cache, then look around
 Type "a"
 Sleep 1.5s
@@ -45,5 +49,6 @@ Sleep 1.2s
 # review, then clean
 Enter
 Sleep 2.5s
+PageDown@350ms 5
 Type "y"
 Sleep 4.5s
