@@ -18,6 +18,12 @@ jobs:
         run: python3 -IB tests/picker.py
       - name: Dashboard PTY tests
         run: python3 -I tests/dashboard.py
+      - name: Mouse packet fixtures
+        run: zsh tests/mouse-parser.zsh
+      - name: Keyboard navigation PTY tests
+        run: python3 -IB tests/navigation.py
+      - name: Mouse PTY tests
+        run: python3 -IB tests/mouse.py
       - name: Project discovery fixtures
         run: zsh tests/projects.zsh
       - name: Process visibility fixtures

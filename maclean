@@ -34,6 +34,7 @@ PROJECT_SCAN_MAX_DEPTH=6
 PROJECT_INACTIVE_DAYS=60
 PROJECT_PROTECTED_PATHS=()
 AGE_DAYS=30                  # "not used in N days" for the age-based targets
+UI_MOUSE=1                  # set to 0 to keep native terminal mouse behavior
 UI_ICONS=auto                # set to ascii for plain terminal glyphs
 CACHE_TTL=600                # reuse measured sizes for this many seconds
 MIN_LEFTOVER_KB=1024         # leftovers smaller than 1 MB are not worth showing
@@ -151,7 +152,9 @@ die() { print -u2 -- "${R}maclean:${N} $*"; exit 1; }
 (( EUID == 0 )) && die "don't run maclean with sudo. It only cleans your own user folders."
 
 # ---------------------------------------------------------------- helpers --
+typeset -A UI_HUMAN
 human() {
+  [[ -n ${UI_HUMAN[$1]} ]] && { print -rn -- "${UI_HUMAN[$1]}"; return; }
   (( $1 < 0 )) && { print -n -- "-"; return; }
   awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else if(k>=1024) printf "%.0f MB",k/1024; else printf "%d KB",k }'
 }
@@ -959,8 +962,15 @@ dashboard_lines() {
       (( ${#SCAN_TABLE} )) || PANEL+=("No targets detected")
       ;;
     Projects)
-      PANEL+=("${PROJECT_VIEW[@]}")
-      (( ${#PROJECT_VIEW} )) || PANEL+=("Enter to scan configured project roots")
+      if (( PROJECT_LOADED )); then
+        PANEL+=("Click a project or press Enter for details" "")
+        local project_index project_mark
+        for (( project_index=1; project_index<=${#PROJECT_SUMMARY}; project_index++ )); do
+          project_mark='  '; (( project_index == PROJECT_CUR )) && project_mark='> '
+          PANEL+=("$project_mark${PROJECT_SUMMARY[project_index]}")
+        done
+        (( ${#PROJECT_SUMMARY} )) || PANEL+=("No projects found")
+      else PANEL+=("${PROJECT_VIEW[@]}"); fi
       ;;
     'Cleanup History')
       if [[ -s $HISTORY_FILE ]]; then
@@ -978,7 +988,14 @@ dashboard_lines() {
 tui_projects_scan() {
   paint "Scanning configured project roots..."
   if projects_scan; then
-    PROJECT_VIEW=("${(@f)$(projects_output)}")
+    PROJECT_SUMMARY=()
+    local project_index dependency_size
+    for (( project_index=1; project_index<=${#P_PATH}; project_index++ )); do
+      dependency_size=$(human ${P_KB[project_index]})
+      [[ -n ${P_DEP[project_index]} ]] || dependency_size=missing
+      PROJECT_SUMMARY+=("${P_NAME[project_index]}  $dependency_size  ${P_MANAGER[project_index]}")
+    done
+    PROJECT_LOADED=1; PROJECT_CUR=1; PANEL_OFF=0
     local protected=0 entry
     for entry in "${P_PROTECTED[@]}"; do [[ $entry == yes ]] && (( protected++ )); done
     PROJECT_COUNTS="${#P_PATH} / $protected"
@@ -987,8 +1004,30 @@ tui_projects_scan() {
   fi
 }
 
+tui_project_detail() {
+  local i=$1
+  (( i>=1 && i<=${#P_PATH} )) || return
+  picker_pages detail "Project details" "${P_NAME[i]}" "${P_PATH[i]}" \
+    "Dependencies   ${P_DEP[i]:-missing}" "Package manager   ${P_MANAGER[i]}" \
+    "Estimated size   $(human ${P_KB[i]})" "Git state   ${P_GIT[i]}" \
+    "Process status   ${P_PROCESS[i]}" "Protection   ${P_PROTECTED[i]}" \
+    "Workspace   ${P_WORKSPACE[i]}" "${P_REASON[i]}" \
+    "Restoration instruction   ${P_RESTORE[i]}"
+}
+
+tui_open_section() {
+  NAV_PAGE=$1; NAV_CURSOR=$1; NAV_OPEN=0; PANEL_OFF=0
+  VIEW=dashboard
+  (( NAV_PAGE == 3 )) && VIEW=picker
+  (( NAV_PAGE == 4 )) && tui_projects_scan
+  return 0
+}
+
 dashboard_render() {
   screen_size
+  local UI_MOUSE_FRAME=1
+  mouse_frame_begin
+  if (( H < 4 )); then paint 'Enlarge terminal'; return; fi
   local -a PANEL out
   dashboard_lines
   local sidebar=$(( W >= 80 ? (W >= 120 ? 26 : 21) : 0 ))
@@ -1011,7 +1050,13 @@ dashboard_render() {
       if (( idx <= ${#NAV_TITLES} )); then
         col="  $NAV_TITLES[idx]"
         (( idx == focus )) && col="> $NAV_TITLES[idx]"
+        mouse_hit 1 $((row+2)) $((sidebar ? sidebar : W)) $((row+2)) "nav:$idx"
       fi
+    fi
+    if (( NAV_PAGE == 4 && PROJECT_LOADED && (sidebar || ! NAV_OPEN) )); then
+      local project_hit=$((PANEL_OFF+row-4))
+      (( project_hit>=1 && project_hit<=${#P_PATH} )) &&
+        mouse_hit $((sidebar ? sidebar+2 : 1)) $((row+2)) $W $((row+2)) "project:$project_hit"
     fi
     if (( sidebar )); then
       current=${PANEL[PANEL_OFF+row]}
@@ -1022,34 +1067,121 @@ dashboard_render() {
     elif (( NAV_OPEN )); then out+=("${col[1,W]}")
     else ui_text "${PANEL[PANEL_OFF+row]}"; picker_clip $W "$REPLY"; out+=("$REPLY"); fi
   done
-  local footer='Tab Menu  Enter Targets  r Scan  ? Help  q Quit'
-  (( NAV_PAGE > 2 )) && footer='Tab Menu  j/k Scroll  ? Help  q Quit'
-  (( NAV_OPEN )) && footer='Enter Open  j/k Move  Tab Close  q Quit'
-  (( W < 50 )) && footer='Tab Menu  Enter Open  ?  q'
-  out+=("${D}${footer[1,W]}${N}")
+  mouse_buttons $((height+3)) tab Menu nav:3 Targets r Scan '?' Help q Quit
+  out+=("${D}$REPLY${N}")
   paint "${out[@]}"
 }
 
-read_key() {
-  local k rest; KEY=
-  while true; do
-    if (( UI_RESIZED )); then UI_RESIZED=0; KEY=resize; return; fi
-    if read -ru 0 -k 1 -t 1 k; then break; fi
-    local old_width=$W old_height=$H
-    screen_size
-    if (( old_width != W || old_height != H )); then KEY=resize; return; fi
-    [[ -t 0 ]] || { KEY=q; return; }
+# Hitboxes belong to exactly one rendered frame. Ordinary paint calls (loading,
+# help, review, profile) invalidate them before showing a different screen.
+typeset -a UI_MOUSE_HITS
+UI_MOUSE_W=0 UI_MOUSE_H=0 UI_MOUSE_DISCARD=0
+mouse_clear() { UI_MOUSE_HITS=(); UI_MOUSE_W=0; UI_MOUSE_H=0; }
+mouse_frame_begin() { mouse_clear; UI_MOUSE_W=$W; UI_MOUSE_H=$H; }
+mouse_hit() {
+  [[ ${UI_MOUSE:-0} == 1 ]] || return 0
+  local x1=$1 y1=$2 x2=$3 y2=$4 action=$5
+  (( x1 >= 1 && y1 >= 1 && x2 <= W && y2 <= H && x1 <= x2 && y1 <= y2 )) || return 0
+  # Destructive approval is always typed, even if a caller supplies a bad box.
+  [[ $action == y || $action == Y ]] && return 0
+  UI_MOUSE_HITS+=("$x1 $y1 $x2 $y2 $action")
+}
+mouse_buttons() {
+  local row=$1; shift
+  local action label button start result=''
+  while (( $# >= 2 )); do
+    action=$1; label=$2; shift 2
+    button="[ $label ]"
+    start=$(( ${#result} + 1 ))
+    (( start + ${#button} - 1 <= W )) || continue
+    result+=$button
+    mouse_hit $start $row $((start+${#button}-1)) $row "$action"
+    result+=' '
   done
+  REPLY=${result% }
+}
+
+# Consume a whole SGR packet before interpreting it. Both reads and buffers are
+# bounded; overlong packets stay in discard mode until their terminator arrives.
+mouse_read() {
+  local packet='' ch='' ended=0 count=0 timeout=0.03
+  (( UI_MOUSE_DISCARD )) && timeout=0.25
+  KEY=
+  while (( count++ < 64 )); do
+    if ! read -ru 0 -k 1 -t $timeout ch; then
+      # Keep incomplete packet tails out of keyboard confirmation input.
+      # Escape explicitly abandons the packet.
+      UI_MOUSE_DISCARD=1
+      return 0
+    fi
+    if [[ $ch == $'\e' ]]; then UI_MOUSE_DISCARD=0; KEY=esc; return 0; fi
+    if [[ $ch == M || $ch == m ]]; then ended=1; break; fi
+    (( ${#packet} < 32 )) && packet+=$ch
+  done
+  if (( ! ended )); then UI_MOUSE_DISCARD=1; return 0; fi
+  (( UI_MOUSE_DISCARD )) && { UI_MOUSE_DISCARD=0; return 0; }
+  [[ ${UI_MOUSE:-0} == 1 && $ch == M ]] && (( ${#packet} <= 23 )) || return 0
+  local pattern='^([0-9]{1,3});([0-9]{1,5});([0-9]{1,5})$'
+  [[ $packet =~ $pattern ]] || return 0
+  local button=$((10#${match[1]})) x=$((10#${match[2]})) y=$((10#${match[3]}))
+  (( button <= 255 && x >= 1 && x <= 32767 && y >= 1 && y <= 32767 )) || return 0
+  local before_w=$W before_h=$H
+  screen_size
+  if (( UI_RESIZED || before_w != W || before_h != H || UI_MOUSE_W != W || UI_MOUSE_H != H )); then
+    mouse_clear
+    (( UI_RESIZED || before_w != W || before_h != H )) && KEY=resize
+    UI_RESIZED=0
+    return 0
+  fi
+  (( x <= W && y <= H )) || return 0
+  case $button in
+    64) KEY=mousewheelup; return 0 ;;
+    65) KEY=mousewheeldown; return 0 ;;
+    0) ;; # Unmodified left-button press only: no motion, release, or right click.
+    *) return 0 ;;
+  esac
+  local box
+  local -a fields
+  for box in "${UI_MOUSE_HITS[@]}"; do
+    fields=(${=box})
+    if (( x >= fields[1] && x <= fields[3] && y >= fields[2] && y <= fields[4] )); then
+      KEY=${fields[5]}
+      [[ $KEY == y || $KEY == Y ]] && KEY=
+      return 0
+    fi
+  done
+}
+
+read_key() {
+  local k rest
+  while true; do
+    KEY=
+    if (( UI_MOUSE_DISCARD )); then
+      mouse_read
+      (( UI_MOUSE_DISCARD )) && continue
+      return
+    fi
+    if (( UI_RESIZED )); then mouse_clear; UI_RESIZED=0; KEY=resize; return; fi
+    if ! read -ru 0 -k 1 -t 1 k; then
+      local old_width=$W old_height=$H
+      screen_size
+      if (( old_width != W || old_height != H )); then mouse_clear; KEY=resize; return; fi
+      [[ -t 0 ]] || { KEY=q; return; }
+      continue
+    fi
   case $k in
     $'\e')
       read -ru 0 -k 2 -t 0.03 rest
       case $rest in
+        '[<') mouse_read; (( UI_MOUSE_DISCARD )) && continue ;;
         '[A'|OA) KEY=up ;; '[B'|OB) KEY=down ;;
+        '[C'|OC) KEY=right ;; '[D'|OD) KEY=left ;;
         '[5') read -ru 0 -k 1 -t 0.03 _; KEY=pgup ;;
         '[6') read -ru 0 -k 1 -t 0.03 _; KEY=pgdn ;;
         '[H'|OH) KEY=home ;; '[F'|OF) KEY=end ;;
         '') KEY=esc ;; *) KEY= ;;
       esac ;;
+    $'\x7f'|$'\b') KEY=backspace ;;
     $'\t') KEY=tab ;;
     $'\x04') KEY=eof ;;
     $'\x03') exit 130 ;;
@@ -1057,6 +1189,8 @@ read_key() {
     $'\n'|$'\r') KEY=enter ;;
     *) KEY=$k ;;
   esac
+  return
+  done
 }
 
 screen_size() {
@@ -1064,7 +1198,10 @@ screen_size() {
   H=${s[1]:-0} W=${s[2]:-0}
   (( H > 0 )) || H=${LINES:-24}; (( W > 0 )) || W=${COLUMNS:-100}
 }
-paint() { print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'; }
+paint() {
+  (( ${UI_MOUSE_FRAME:-0} )) || mouse_clear
+  print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'
+}
 
 # ITEMS is also the cleanup engine's input. Keep view state separate so that
 # hiding a row cannot change what the review counts or what a confirmed run does.
@@ -1166,6 +1303,8 @@ picker_frame() {
 
 tui_render() {
   screen_size
+  local UI_MOUSE_FRAME=1
+  mouse_frame_begin
   picker_view
   local body=$(( H > 5 ? H - 4 : 1 )) r=${P_STOPS[CUR]:-1} row n i group mark
   local -a out
@@ -1181,6 +1320,8 @@ tui_render() {
        "Filter: $P_FILTER  Sort: $P_SORT  / ${P_QUERY:-search}")
   for (( n=OFF+1; n <= OFF+body && n <= $#P_ROWS; n++ )); do
     row=${P_ROWS[n]}
+    local stop=${P_STOPS[(Ie)$n]}
+    (( stop )) && mouse_hit 1 $(( ${#out}+1 )) $W $(( ${#out}+1 )) "row:$stop"
     if [[ $row == h:* ]]; then
       group=${row#h:}; mark='-'; (( ${P_COLLAPSED[(Ie)$group]} )) && mark='+'
       if (( r == n )); then out+=("> $mark $group"); else out+=("  $mark $group"); fi
@@ -1188,8 +1329,15 @@ tui_render() {
   done
   (( $#P_STOPS )) || out+=("No matching targets")
   out+=("Selected: $(selected_n)  |  ~$(human $(selected_kb)) known  |  $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS")
-  if [[ -n $MSG ]]; then out+=("$MSG"); MSG=''
-  else out+=("Space select  / search  Enter review  ? help"); fi
+  # Prioritize review in compact terminals; render only complete buttons.
+  if (( W < 45 )); then
+    mouse_buttons $(( ${#out}+1 )) tab Back enter Review / Search p Profile
+  else
+    mouse_buttons $(( ${#out}+1 )) tab Back / Search p Profile enter Review r Refresh n Clear d Dry '?' Help
+  fi
+  out+=("$REPLY")
+  [[ -n $MSG ]] && out[1]+="  $MSG"
+  MSG=''
   picker_frame "${out[@]}"
 }
 
@@ -1226,7 +1374,8 @@ picker_wrap() {
 # have appeared. Reflow on width changes restarts the review at its first page.
 picker_pages() {
   local mode=$1 title=$2; shift 2
-  local offset=0 previous=0 body last hint text before_h before_w
+  local offset=0 previous=0 body last hint text before_h before_w shown
+  local UI_MOUSE_FRAME=1
   local -a lines
   while true; do
     screen_size
@@ -1240,17 +1389,25 @@ picker_pages() {
       for text in "$@"; do picker_wrap "$text" || return 1; done
     fi
     body=$(( H - 2 )); last=$(( offset + body ))
-    if [[ $mode == review ]]; then
-      if (( last >= $#lines )); then hint="y confirm  |  Esc back"; else hint="PgDn next  |  Esc back"; fi
-    else hint="PgUp/PgDn scroll  |  Esc back"; fi
+    shown=$(( last < ${#lines} ? body : ${#lines}-offset ))
+    mouse_frame_begin
+    if [[ $mode == review ]] && (( last >= ${#lines} )); then
+      mouse_buttons $((shown+2)) esc Back pgup Prev
+      hint="$REPLY  y confirm"
+    else
+      mouse_buttons $((shown+2)) esc Back pgup Prev pgdn Next
+      hint=$REPLY
+    fi
     picker_frame "$title" "${lines[@]:$offset:$body}" "$hint"
+    UI_MOUSE_W=$W; UI_MOUSE_H=$H
     before_w=$W; before_h=$H
     read_key
     screen_size
     (( W == before_w && H == before_h )) || continue
     case $KEY in
-      down|j|pgdn|space) (( last < $#lines )) && offset=$last ;;
-      up|k|pgup) offset=$(( offset > body ? offset - body : 0 )) ;;
+      down|j|pgdn|space|mousewheeldown) (( last < $#lines )) && offset=$last ;;
+      up|k|pgup|mousewheelup) offset=$(( offset > body ? offset - body : 0 )) ;;
+      '') continue ;;
       home|g) offset=0 ;;
       resize) ;;
       y|Y) [[ $mode == review ]] && (( last >= $#lines )); return ;;
@@ -1279,29 +1436,36 @@ tui_help() {
     "c: collapse or expand group" "i: inspect target" \
     "a: toggle all safe targets" "n: clear selection" "p: add a profile" \
     "d: toggle dry run" "r: measure again" "Enter: review all selected targets" \
-    "Tab: navigation" "q or Esc: quit" \
+    "Tab: navigation" "Left, Backspace or Esc: dashboard" "q: quit" \
     "Careful targets remove data. Leftovers move to Trash."
 }
 
 tui_profile() {
   local -a names=("${(@ko)PROFILES}") out
   local n i pos=1 offset body sel=0
+  local UI_MOUSE_FRAME=1
   while true; do
     screen_size
+    mouse_frame_begin
     body=$(( H > 2 ? H - 2 : 1 )); offset=$(( (pos-1) / body * body ))
     out=("Select a profile")
     for (( i=offset+1; i <= $#names && i <= offset+body; i++ )); do
       n=${names[i]}
       out+=("$( (( i == pos )) && print '>' || print ' ' ) $i  $n  ${PROFILE_DESC[$n]}")
+      mouse_hit 1 ${#out} $W ${#out} "profile:$i"
     done
-    picker_frame "${out[@]}" "Number or Enter applies  |  Esc back"
+    mouse_buttons $((${#out}+1)) esc Back enter Apply
+    picker_frame "${out[@]}" "$REPLY"
     read_key
     case $KEY in
-      up|k) (( pos > 1 )) && (( pos-- )) ;;
-      down|j) (( pos < $#names )) && (( pos++ )) ;;
+      profile:<->)
+        i=${KEY#profile:}; (( i>=1 && i<=${#names} )) || continue
+        pos=$i; break ;;
+      up|k|mousewheelup) (( pos > 1 )) && (( pos-- )) ;;
+      down|j|mousewheeldown) (( pos < $#names )) && (( pos++ )) ;;
       <1-9>) (( KEY <= $#names )) || return; pos=$KEY; break ;;
       enter) break ;;
-      resize) ;;
+      resize|'') ;;
       *) return ;;
     esac
   done
@@ -1335,7 +1499,7 @@ tui_confirm() {
     "Estimates can overlap." "${details[@]}"
 }
 
-tui_restore() { (( UI_ENTERED )) || return 0; UI_ENTERED=0; print -n -- $'\e[?25h'; tput rmcup 2>/dev/null; stty "$SAVED_STTY" 2>/dev/null <$TTY; }
+tui_restore() { mouse_clear; UI_MOUSE_DISCARD=0; (( UI_ENTERED )) || return 0; UI_ENTERED=0; print -n -- $'\e[?1000l\e[?1006l\e[?25h'; tput rmcup 2>/dev/null; stty "$SAVED_STTY" 2>/dev/null <$TTY; }
 
 tui_measure() {
   find_leftovers
@@ -1343,12 +1507,18 @@ tui_measure() {
   build_rows
   FREE=$(free_kb); MAXKB=$(max_kb)
   dashboard_sample
+  UI_HUMAN=()
+  local measured_size
+  for measured_size in "${T_KB[@]}" "$FREE"; do
+    UI_HUMAN[$measured_size]=$(human "$measured_size")
+  done
 }
 
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local VIEW=dashboard NAV_CURSOR=1 NAV_PAGE=1 NAV_OPEN=0 PANEL_OFF=0
-  local -a SCAN_TABLE PROJECT_VIEW
+  local -a SCAN_TABLE PROJECT_VIEW PROJECT_SUMMARY
+  local PROJECT_LOADED=0 PROJECT_CUR=1
   local PROJECT_COUNTS
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0
   local CAPACITY USED AVAILABLE USAGE_PERCENT LARGEST_CACHE RECENT_ACTIVITY SCANNED_AT SCHEDULE_STATE
@@ -1368,24 +1538,52 @@ cmd_picker() {
   {
     tput smcup 2>/dev/null; print -n -- $'\e[?25l'
     stty -echo -icanon min 1 time 0 <$TTY || return 1
-    local i all
+    (( UI_MOUSE )) && print -rn -- $'\e[?1000h\e[?1006h'
+    local i all CLICKED
     while true; do
       if [[ $VIEW == dashboard ]]; then
         dashboard_render
         read_key
+        if [[ $KEY == nav:<-> ]] && (( ${KEY#nav:}>=1 && ${KEY#nav:}<=${#NAV_TITLES} )); then
+          tui_open_section ${KEY#nav:}; continue
+        fi
+        if [[ $KEY == project:<-> ]]; then
+          PROJECT_CUR=${KEY#project:}; tui_project_detail $PROJECT_CUR; continue
+        fi
         case $KEY in
-          q|Q|esc|eof) break ;;
+          q|Q|eof) break ;;
+          esc|left|backspace)
+            if (( NAV_OPEN )); then NAV_OPEN=0
+            elif (( NAV_PAGE != 1 )); then tui_open_section 1
+            else break; fi
+            continue ;;
+          right) NAV_OPEN=1; NAV_CURSOR=$NAV_PAGE; continue ;;
+          mousewheelup) (( PANEL_OFF>0 )) && (( PANEL_OFF-- )); continue ;;
+          mousewheeldown) (( PANEL_OFF++ )); continue ;;
           tab) NAV_OPEN=$((1-NAV_OPEN)); NAV_CURSOR=$NAV_PAGE; continue ;;
           enter)
             if (( NAV_OPEN )); then
-              NAV_PAGE=$NAV_CURSOR; NAV_OPEN=0; PANEL_OFF=0
-              (( NAV_PAGE == 3 )) && VIEW=picker
-              (( NAV_PAGE == 4 )) && tui_projects_scan
+              tui_open_section $NAV_CURSOR
             elif (( NAV_PAGE == 1 || NAV_PAGE == 2 )); then VIEW=picker
-            elif (( NAV_PAGE == 4 )); then tui_projects_scan
+            elif (( NAV_PAGE == 4 )); then
+              if (( PROJECT_LOADED )); then tui_project_detail $PROJECT_CUR; else tui_projects_scan; fi
             else NAV_OPEN=1; fi
             continue ;;
           up|k|down|j|pgup|pgdn|home|end|g|G)
+            if (( NAV_PAGE == 4 && PROJECT_LOADED && ! NAV_OPEN )); then
+              case $KEY in
+                up|k) (( PROJECT_CUR>1 )) && (( PROJECT_CUR-- )) ;;
+                down|j) (( PROJECT_CUR<${#P_PATH} )) && (( PROJECT_CUR++ )) ;;
+                home|g|pgup) PROJECT_CUR=1 ;;
+                *) PROJECT_CUR=${#P_PATH} ;;
+              esac
+              (( PROJECT_CUR+3 < PANEL_OFF )) && PANEL_OFF=$(( PROJECT_CUR+3 ))
+              (( PROJECT_CUR+4 > PANEL_OFF+H-3 )) && PANEL_OFF=$((PROJECT_CUR+7-H))
+              continue
+            fi
+            if [[ $KEY == up || $KEY == down ]] && (( ! NAV_OPEN )); then
+              NAV_OPEN=1; NAV_CURSOR=$NAV_PAGE
+            fi
             if (( NAV_OPEN )); then
               case $KEY in
                 up|k) (( NAV_CURSOR > 1 )) && (( NAV_CURSOR-- ));;
@@ -1406,7 +1604,7 @@ cmd_picker() {
             if (( NAV_PAGE == 4 )); then tui_projects_scan; continue; fi
             ;; # Share the picker's refresh action.
           '?'|h)
-            picker_pages help "Dashboard keys" "Tab: browse sections" "Up/Down or j/k: browse or scroll" \
+            picker_pages help "Dashboard keys" "Click or Up/Down: choose section" "Enter: open selected section" "Tab or Right: navigation" "Left or Escape: back" "j/k or mouse wheel: scroll" \
               "Enter: open section or cleanup targets" "r: refresh scan" \
               "/: search cleanup targets" "q or Esc: quit"
             continue ;;
@@ -1417,10 +1615,15 @@ cmd_picker() {
         tui_render
         read_key
       fi
+      CLICKED=0
+      if [[ $KEY == row:<-> ]] && (( ${KEY#row:}>=1 && ${KEY#row:}<=${#P_STOPS} )); then
+        CUR=${KEY#row:}; KEY=space; CLICKED=1
+      fi
       case $KEY in
+        left|backspace|esc) tui_open_section 1 ;;
         tab) VIEW=dashboard; NAV_OPEN=1; NAV_PAGE=1; NAV_CURSOR=3; PANEL_OFF=0 ;;
-        up|k)    (( CUR > 1 )) && (( CUR-- )) ;;
-        down|j)  (( CUR < $#P_STOPS )) && (( CUR++ )) ;;
+        up|k|mousewheelup)    (( CUR > 1 )) && (( CUR-- )) ;;
+        down|j|mousewheeldown)  (( CUR < $#P_STOPS )) && (( CUR++ )) ;;
         pgup)    CUR=$(( CUR - (H > 5 ? H - 4 : 1) )); (( CUR < 1 )) && CUR=1 ;;
         pgdn)    CUR=$(( CUR + (H > 5 ? H - 4 : 1) )); (( CUR > $#P_STOPS )) && CUR=$#P_STOPS ;;
         home|g)  CUR=1 ;;
@@ -1428,7 +1631,7 @@ cmd_picker() {
         space)   i=${P_ROWS[${P_STOPS[CUR]:-0}]}
                  if [[ $i == i:* ]]; then
                    i=${i#i:}; T_SEL[i]=$(( 1 - T_SEL[i] ))
-                   [[ $P_FILTER != selected ]] && (( CUR < $#P_STOPS )) && (( CUR++ ))
+                   [[ $P_FILTER != selected ]] && (( ! CLICKED && CUR < $#P_STOPS )) && (( CUR++ ))
                  elif [[ $i == h:* ]]; then picker_collapse; fi ;;
         /)       picker_search ;;
         f)       case $P_FILTER in all) P_FILTER=safe ;; safe) P_FILTER=careful ;;
