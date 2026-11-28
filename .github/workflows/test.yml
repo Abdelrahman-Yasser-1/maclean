@@ -18,6 +18,10 @@ jobs:
         run: python3 -IB tests/picker.py
       - name: Dashboard PTY tests
         run: python3 -I tests/dashboard.py
+      - name: Project discovery fixtures
+        run: zsh tests/projects.zsh
+      - name: Project cleanup safety
+        run: python3 -IB tests/project-clean.py
       - name: Install script
         run: |
           PREFIX="$RUNNER_TEMP/bin" MANDIR="$RUNNER_TEMP/man" zsh install.sh

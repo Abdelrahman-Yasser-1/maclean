@@ -29,6 +29,10 @@ PY=/usr/bin/python3
 DEMO=${MACLEAN_DEMO:-0}
 
 # Settings you can change in ~/.config/maclean/config.zsh
+PROJECT_SCAN_ROOTS=("$HOME/Projects")
+PROJECT_SCAN_MAX_DEPTH=6
+PROJECT_INACTIVE_DAYS=60
+PROJECT_PROTECTED_PATHS=()
 AGE_DAYS=30                  # "not used in N days" for the age-based targets
 UI_ICONS=auto                # set to ascii for plain terminal glyphs
 CACHE_TTL=600                # reuse measured sizes for this many seconds
@@ -68,6 +72,9 @@ ${B}Usage${N}
   maclean schedule weekly|daily|monthly|off|status|run
                                  clean a profile automatically (default: $SCHEDULE_PROFILE)
   maclean update [--check]       update maclean to the latest release
+  maclean projects [scan]        discover project dependencies
+  maclean projects clean --path PROJECT
+                                 review dependency cleanup for one project
   maclean history                what maclean cleaned before
   maclean version | help
 
@@ -78,7 +85,10 @@ ${B}Options${N}
   -p, --profile NAME     use a profile (clean, schedule)
   -f, --fresh            measure again instead of using sizes from the last $(( CACHE_TTL / 60 )) minutes
       --notify           show a macOS notification when cleaning finishes
-      --json             machine-readable output (scan)
+      --path PATH        project scan location or exact cleanup project
+      --root PATH        approved project scan root override
+      --type node        project ecosystem filter
+      --json             machine-readable output (scan, projects)
       --no-color         plain output (NO_COLOR=1 works too)
 
 ${B}Config${N}  ($CONFIG_DIR)
@@ -91,6 +101,7 @@ EOF
 # ---------------------------------------------------------------- options --
 DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0 FRESH=0 NOTIFY=0 CHECK=0
 CMD= AGE_OPT= PROFILE_OPT=
+PROOT_OPT= PPATH_OPT= PTYPE_OPT=
 typeset -a ARGS
 bad_opt() { print -u2 "maclean: $*"; exit 2; }
 while (( $# )); do
@@ -99,6 +110,13 @@ while (( $# )); do
     -y|--yes)      YES=1 ;;
     -t|--trash)    TRASH=1 ;;
     -f|--fresh)    FRESH=1 ;;
+    --path|--root|--type)
+      flag=$1; shift
+      [[ -n $1 && $1 != -* ]] || bad_opt "$flag needs a value"
+      case $flag in --path) PPATH_OPT=$1 ;; --root) PROOT_OPT=$1 ;; --type) PTYPE_OPT=$1 ;; esac ;;
+    --path=*) PPATH_OPT=${1#*=} ;;
+    --root=*) PROOT_OPT=${1#*=} ;;
+    --type=*) PTYPE_OPT=${1#*=} ;;
     --notify)      NOTIFY=1 ;;
     --check)       CHECK=1 ;;
     --json)        JSON=1 ;;
@@ -114,6 +132,10 @@ while (( $# )); do
   esac
   shift
 done
+
+if [[ -n $PPATH_OPT$PROOT_OPT$PTYPE_OPT && $CMD != projects ]]; then
+  bad_opt "--path, --root and --type apply to projects"
+fi
 
 [[ -f $CONFIG_FILE ]] && source "$CONFIG_FILE"
 [[ -n $AGE_OPT ]] && AGE_DAYS=$AGE_OPT
@@ -930,11 +952,15 @@ dashboard_lines() {
         "Last scan   $SCANNED_AT")
       (( CACHE_AGE > 0 )) && PANEL+=("Cached sizes up to $(( (CACHE_AGE+59)/60 )) min old")
       PANEL+=("" "Recent cleanup" "$RECENT_ACTIVITY" "Schedules   $SCHEDULE_STATE"
-        "Projects / protected   Unmeasured" "Storage growth   No snapshot series")
+        "Projects / protected   ${PROJECT_COUNTS:-Unmeasured}" "Storage growth   No snapshot series")
       ;;
     'Smart Scan')
       PANEL+=("Last scan   $SCANNED_AT" "" "Measured targets" "${SCAN_TABLE[@]}")
       (( ${#SCAN_TABLE} )) || PANEL+=("No targets detected")
+      ;;
+    Projects)
+      PANEL+=("${PROJECT_VIEW[@]}")
+      (( ${#PROJECT_VIEW} )) || PANEL+=("Enter to scan configured project roots")
       ;;
     'Cleanup History')
       if [[ -s $HISTORY_FILE ]]; then
@@ -947,6 +973,18 @@ dashboard_lines() {
     Settings) PANEL+=("Theme   Terminal palette" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
     *) PANEL+=("Unavailable in this version.");;
   esac
+}
+
+tui_projects_scan() {
+  paint "Scanning configured project roots..."
+  if projects_scan; then
+    PROJECT_VIEW=("${(@f)$(projects_output)}")
+    local protected=0 entry
+    for entry in "${P_PROTECTED[@]}"; do [[ $entry == yes ]] && (( protected++ )); done
+    PROJECT_COUNTS="${#P_PATH} / $protected"
+  else
+    PROJECT_VIEW=("Project scan failed. Check configured roots and permissions.")
+  fi
 }
 
 dashboard_render() {
@@ -1310,7 +1348,8 @@ tui_measure() {
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local VIEW=dashboard NAV_CURSOR=1 NAV_PAGE=1 NAV_OPEN=0 PANEL_OFF=0
-  local -a SCAN_TABLE
+  local -a SCAN_TABLE PROJECT_VIEW
+  local PROJECT_COUNTS
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0
   local CAPACITY USED AVAILABLE USAGE_PERCENT LARGEST_CACHE RECENT_ACTIVITY SCANNED_AT SCHEDULE_STATE
   [[ $CMD == pick ]] && VIEW=picker
@@ -1341,7 +1380,9 @@ cmd_picker() {
             if (( NAV_OPEN )); then
               NAV_PAGE=$NAV_CURSOR; NAV_OPEN=0; PANEL_OFF=0
               (( NAV_PAGE == 3 )) && VIEW=picker
+              (( NAV_PAGE == 4 )) && tui_projects_scan
             elif (( NAV_PAGE == 1 || NAV_PAGE == 2 )); then VIEW=picker
+            elif (( NAV_PAGE == 4 )); then tui_projects_scan
             else NAV_OPEN=1; fi
             continue ;;
           up|k|down|j|pgup|pgdn|home|end|g|G)
@@ -1361,7 +1402,9 @@ cmd_picker() {
               esac
             fi
             continue ;;
-          r) ;; # Share the picker's refresh action.
+          r)
+            if (( NAV_PAGE == 4 )); then tui_projects_scan; continue; fi
+            ;; # Share the picker's refresh action.
           '?'|h)
             picker_pages help "Dashboard keys" "Tab: browse sections" "Up/Down or j/k: browse or scroll" \
               "Enter: open section or cleanup targets" "r: refresh scan" \
@@ -1418,10 +1461,536 @@ cmd_picker() {
   fi
 }
 
+# Central execution vetoes also apply to a candidate that was eligible at scan.
+projects_dependency_safety() {
+  local i=$1 project=${P_PATH[$1]} dep=${P_DEP[$1]} tracked devices device
+  if [[ ${P_GIT[i]} != none ]]; then
+    tracked=$(git -C "$project" ls-files -z -- node_modules 2>&1) || {
+      P_REASON[i]='tracked dependency inspection unavailable'; return 1
+    }
+    [[ -z $tracked ]] || { P_REASON[i]='Git-tracked dependencies are protected'; return 1; }
+  fi
+  devices=$(find -x "$dep" -exec stat -f '%d' {} + 2>&1) || {
+    P_REASON[i]='dependency filesystem inspection unavailable'; return 1
+  }
+  for device in "${(@f)devices}"; do
+    [[ $device == "${P_IDENTITY[i]%%:*}" ]] || {
+      P_REASON[i]='dependency subtree crosses a filesystem boundary'; return 1
+    }
+  done
+  return 0
+}
+
+# Project cleanup is limited to the dependency owner selected by an exact path.
+# A plan cannot inherit the legacy -y approval used by scheduled cache cleanup.
+projects_clean() {
+  [[ -n $PPATH_OPT ]] || { print -u2 'maclean: projects clean requires --path PROJECT'; return 2; }
+  (( JSON )) && { print -u2 'maclean: project cleanup review requires human-readable output'; return 2; }
+  local i found=0
+  for (( i=1; i<=${#P_PATH}; i++ )); do
+    [[ ${P_PATH[i]} == ${PPATH_OPT:A} ]] || continue
+    found=$i; break
+  done
+  (( found )) || { print -u2 'maclean: selected project was not discovered under an approved root'; return 1; }
+  i=$found
+  projects_output
+  if ! projects_validate $i; then
+    print -u2 -- "maclean: dependency cleanup blocked. ${P_REASON[i]}"
+    return 1
+  fi
+  if (( DRY || DEMO )); then
+    ui_text "${P_DEP[i]}"
+    print -r -- "Would remove only dependency directory $REPLY"
+    print -r -- "Restore instructions   ${P_RESTORE[i]}"
+    return 0
+  fi
+  [[ -t 0 && -t 1 ]] || { print -u2 'maclean: dependency cleanup requires interactive approval'; return 1; }
+  local dep=${P_DEP[i]} project=${P_PATH[i]} identity=${P_IDENTITY[i]} approved before after
+  local project_identity=$(stat -f '%d:%i' "$project")
+  setopt localtraps
+  trap 'print -u2 "maclean: interrupted project cleanup"; return 130' INT
+  trap 'print -u2 "maclean: interrupted project cleanup"; return 143' TERM HUP
+  local lock="$CONFIG_DIR/locks/project-clean.lock" stage= result=1
+  (
+    umask 077
+    mkdir -p -- "${lock:h}" && mkdir -- "$lock"
+  ) 2>/dev/null || { print -u2 'maclean: another project cleanup holds the lock'; return 1; }
+  {
+    ui_text "$dep"
+    print -r -- "Permanently remove $REPLY"
+    print -r -- "Dependencies must be reinstalled. Instruction   ${P_RESTORE[i]}"
+    print -r -- 'Type DELETE to approve this exact dependency directory'
+    IFS= read -r approved < "$TTY" || return 1
+    [[ $approved == DELETE ]] || { print 'Cancelled'; return 1; }
+
+    # Refresh every safety signal after approval and under the cleanup lock.
+    projects_validate $i || { print -u2 -- "maclean: validation changed. ${P_REASON[i]}"; return 1; }
+    [[ ! -L $dep && -d $dep && $(stat -f '%d:%i' "$dep") == $identity ]] || {
+      print -u2 'maclean: dependency identity changed'; return 1
+    }
+    before=$(free_kb)
+    stage=$(mktemp -d "$project/.maclean-cleanup.XXXXXXXX") || return 1
+    chmod 700 "$stage" || return 1
+    mv -n -- "$dep" "$stage/node_modules" || return 1
+    [[ ! -e $dep && ! -L $dep && -d $stage/node_modules &&
+       ! -L $stage/node_modules && $(stat -f '%d:%i' "$stage/node_modules") == $identity ]] || {
+      print -u2 -- "maclean: move verification failed. Inspect $stage"; return 1
+    }
+    [[ ! -L $project && ${project:A} == $project &&
+       $(stat -f '%d:%i' "$project") == $project_identity &&
+       ! -L $stage && ${stage:A} == $stage ]] || {
+      print -u2 'maclean: project path changed during cleanup'; return 1
+    }
+    # The original scope was one verified directory. The private staging name
+    # prevents a replacement at the original name from expanding that scope.
+    rm -rf -- "$stage/node_modules"
+    [[ ! -e $stage/node_modules && ! -L $stage/node_modules ]] || {
+      print -u2 -- "maclean: incomplete removal. Inspect $stage"; return 1
+    }
+    rmdir -- "$stage"; stage=
+    after=$(free_kb)
+    log "project-dependencies	${project//[[:cntrl:]]/?}	$(human $((after>before ? after-before : 0)))"
+    print -r -- "Dependencies removed. Observed free-space change   $(human $((after>before ? after-before : 0)))"
+    print -r -- "Restore instructions   ${P_RESTORE[i]}"
+    result=0
+  } always {
+    if [[ -n $stage && -d $stage/node_modules && ! -e $dep && ! -L $dep ]]; then
+      mv -n -- "$stage/node_modules" "$dep" 2>/dev/null
+    fi
+    [[ -n $stage ]] && rmdir -- "$stage" 2>/dev/null
+    rmdir -- "$lock" 2>/dev/null
+  }
+  return $result
+}
+
+# ----------------------------------------------------------- projects --
+# Read-only discovery. Cleanup is deliberately supplied by the parent router.
+typeset -ga P_PATH P_NAME P_MANAGER P_DEP P_KB P_ACTIVITY P_GIT P_WORKSPACE
+typeset -ga P_PROCESS P_PROTECTED P_RESTORE P_ELIGIBLE P_REASON P_IDENTITY P_ROOT P_ROOT_IDENTITY
+typeset -ga _P_CWDS _P_ROOTS
+_P_PROCESS_STATE=unknown _P_SCAN_UNCERTAIN=0
+
+projects_json_string() {
+  local value=$1 char code i
+  REPLY='"'
+  for (( i=1; i<=${#value}; i++ )); do
+    char=$value[i]
+    case $char in
+      '"') REPLY+='\"' ;;
+      '\') REPLY+='\\' ;;
+      *) printf -v code '%d' "'$char"
+         if (( code < 32 )); then printf -v char '\\u%04x' "$code"; fi
+         REPLY+=$char ;;
+    esac
+  done
+  REPLY+='"'
+}
+
+_projects_json_object() {
+  local parsed
+  parsed=$(plutil -convert json -o - "$1" 2>/dev/null) || return 1
+  [[ $parsed == \{* ]]
+}
+
+_projects_warning() { print -ru2 -- "maclean projects: $*"; }
+
+# Reject symlinks in every component, including the dependency directory.
+_projects_physical() {
+  local part=$1
+  [[ $part == /* && $part == ${part:a} ]] || return 1
+  while [[ $part != / ]]; do
+    [[ ! -L $part ]] || return 1
+    part=${part:h}
+  done
+}
+
+_projects_identity() { REPLY=$(stat -f '%d:%i' "$1" 2>/dev/null) && [[ $REPLY == <->:<-> ]]; }
+
+# One system process snapshot per scan (and a fresh one before validation).
+# lsof's NUL fields preserve whitespace/newlines; diagnostics make it unknown.
+_projects_process_snapshot() {
+  local listing processes survivors field pid='' cwd='' unknown=0 live
+  local -A observed
+  _P_CWDS=() _P_PROCESS_STATE=unknown
+  processes=$(ps -axo pid= 2>&1) || return
+  [[ -n $processes && $processes != *[^[:space:]0-9]* ]] || return
+  listing=$(lsof -nP -a -d cwd -Fpn0 2>&1) || return
+  [[ -n $listing ]] || return
+  for field in "${(@0)listing}"; do
+    field=${field#$'\n'}
+    [[ -n $field ]] || continue
+    case $field in
+      p<->) pid=${field#p} ;;
+      fcwd) ;;
+      n/*) [[ -n $pid ]] || { unknown=1; continue; }
+           cwd=${field#n}
+           [[ $cwd != *' (deleted)' && $cwd != *' (revoked)' ]] || unknown=1
+           _P_CWDS+=("$cwd"); observed[$pid]=1 ;;
+      *) unknown=1 ;;
+    esac
+  done
+  # Processes that exited during lsof do not leave a visibility gap. Every
+  # surviving PID from the first snapshot must have a readable cwd.
+  survivors=$(ps -axo pid= 2>&1) || return
+  [[ -n $survivors && $survivors != *[^[:space:]0-9]* ]] || return
+  local -A remaining
+  for live in ${=survivors}; do remaining[$live]=1; done
+  for live in ${=processes}; do
+    [[ -n ${remaining[$live]} && -z ${observed[$live]} ]] && unknown=1
+  done
+  (( $#_P_CWDS && ! unknown )) && _P_PROCESS_STATE=clear
+}
+
+_projects_process() {
+  local project=$1 cwd
+  REPLY=$_P_PROCESS_STATE
+  for cwd in "${_P_CWDS[@]}"; do
+    if [[ $cwd == "$project" || $cwd == "$project/"* ]]; then REPLY=active; return; fi
+  done
+}
+
+_projects_protection() {
+  local project=$1 protected resolved
+  REPLY=no
+  for protected in "${PROJECT_PROTECTED_PATHS[@]}"; do
+    [[ $protected == /* ]] || { REPLY=unknown; return; }
+    protected=${protected:a}
+    [[ $protected == / ]] && { REPLY=yes; return; }
+    resolved=${protected:A}
+    [[ $resolved == / ]] && { REPLY=yes; return; }
+    if [[ $project == "$resolved" || $project == "$resolved/"* || $resolved == "$project/"* ]]; then
+      REPLY=yes; return
+    fi
+    # Protect both ancestors and descendants: a parent node_modules may serve children.
+    if [[ $project == "$protected" || $project == "$protected/"* || $protected == "$project/"* ]]; then
+      REPLY=yes; return
+    fi
+  done
+}
+
+_projects_workspace() {
+  local project=$1 ancestor=$1
+  REPLY=none
+  while [[ $ancestor != / ]]; do
+    if [[ -e $ancestor/pnpm-workspace.yaml ]]; then
+      [[ $ancestor == "$project" ]] && REPLY=root || REPLY=member
+      return
+    fi
+    if [[ -f $ancestor/package.json ]]; then
+      if [[ -L $ancestor/package.json ]] || ! _projects_json_object "$ancestor/package.json"; then
+        REPLY=unknown; return
+      fi
+      if plutil -extract workspaces json -o - "$ancestor/package.json" >/dev/null 2>&1; then
+        [[ $ancestor == "$project" ]] && REPLY=root || REPLY=member
+        return
+      fi
+    fi
+    ancestor=${ancestor:h}
+  done
+}
+
+# Latest source and Git evidence. Directory/file mtimes are observations only.
+_projects_activity() {
+  local project=$1 evidence epoch latest=0 gitroot=$2 file
+  REPLY=0
+  evidence=$(find -x "$project" \( -type d \( -name node_modules -o -name .git -o -name vendor -o -name .pnpm -o -name .yarn -o -name .bun -o -name .npm \) -prune \) -o \( -type l -exec printf 'unknown\n' \; \) -o \( -type f -exec stat -f '%m' {} + \) 2>&1) || return 1
+  for epoch in "${(@f)evidence}"; do
+    [[ $epoch == <-> ]] || return 1
+    (( epoch > latest )) && latest=$epoch
+  done
+  if [[ -d $project/node_modules && ! -L $project/node_modules ]]; then
+    epoch=$(stat -f '%m' "$project/node_modules" 2>/dev/null) || return 1
+    [[ $epoch == <-> ]] || return 1
+    (( epoch > latest )) && latest=$epoch
+  fi
+  if [[ -n $gitroot ]]; then
+    epoch=$(git -C "$project" log -1 --format=%ct 2>/dev/null) || return 1
+    [[ $epoch == <-> ]] || return 1
+    (( epoch > latest )) && latest=$epoch
+    # Include clone/checkout/fetch/index evidence without reading Git contents.
+    local gitdir
+    gitdir=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    for file in HEAD index FETCH_HEAD ORIG_HEAD packed-refs logs/HEAD; do
+      if [[ -e $gitdir/$file ]]; then
+        epoch=$(stat -f '%m' "$gitdir/$file" 2>/dev/null) || return 1
+        [[ $epoch == <-> ]] || return 1
+        (( epoch > latest )) && latest=$epoch
+      fi
+    done
+  fi
+  REPLY=$latest
+  (( latest > 0 ))
+}
+
+_projects_inspect() {
+  local i=$1 project=${P_PATH[$1]} metadata=0 manager=unknown declared='' lock='' reason=''
+  local gitroot='' evidence='' size='' now=${EPOCHSECONDS:-$(date +%s)} age=$PROJECT_INACTIVE_DAYS
+  [[ -n ${AGE_OPT:-} ]] && (( AGE_OPT > age )) && age=$AGE_OPT
+  P_NAME[i]=${project:t} P_MANAGER[i]=unknown P_DEP[i]='' P_KB[i]=0 P_ACTIVITY[i]=0
+  P_GIT[i]=unknown P_WORKSPACE[i]=none P_PROCESS[i]=unknown P_PROTECTED[i]=no
+  P_RESTORE[i]='Unknown; inspect project documentation.' P_ELIGIBLE[i]=0 P_REASON[i]='' P_IDENTITY[i]=''
+  if [[ -f $project/package.json && ! -L $project/package.json ]] && _projects_json_object "$project/package.json"; then
+    metadata=1
+    local name
+    name=$(plutil -extract name raw -expect string -o - "$project/package.json" 2>/dev/null) && [[ -n $name ]] && P_NAME[i]=$name
+    declared=$(plutil -extract packageManager raw -expect string -o - "$project/package.json" 2>/dev/null)
+    case $declared in npm@*) manager=npm ;; yarn@*) manager=yarn ;; pnpm@*) manager=pnpm ;; bun@*) manager=bun ;; esac
+  else reason='missing or invalid package.json (uncertain orphan)'; fi
+  local count=0 candidate
+  for candidate in npm yarn pnpm bun; do
+    case $candidate in
+      npm) [[ -f $project/package-lock.json || -f $project/npm-shrinkwrap.json ]] || continue ;;
+      yarn) [[ -f $project/yarn.lock ]] || continue ;;
+      pnpm) [[ -f $project/pnpm-lock.yaml ]] || continue ;;
+      bun) [[ -f $project/bun.lock || -f $project/bun.lockb ]] || continue ;;
+    esac
+    (( count++ )); lock=$candidate
+  done
+  if (( count > 1 )); then reason=${reason:-'conflicting package manager locks'}
+  elif (( count == 1 )); then
+    if [[ $manager != unknown && $manager != $lock ]]; then reason=${reason:-'packageManager conflicts with lockfile'}
+    else manager=$lock; fi
+  else reason=${reason:-'no lockfile; restoration uncertain'}; fi
+  # Native plutil accepts JSON through conversion; -lint only accepts plist
+  # syntax on some macOS releases. Never execute or source package metadata.
+  local lockpath
+  for lockpath in "$project/package-lock.json" "$project/npm-shrinkwrap.json"; do
+    if [[ -e $lockpath || -L $lockpath ]]; then
+      if [[ -L $lockpath ]] || ! _projects_json_object "$lockpath"; then
+        reason=${reason:-'invalid or symlink lockfile; restoration uncertain'}
+      fi
+    fi
+  done
+  for lockpath in "$project/yarn.lock" "$project/pnpm-lock.yaml" "$project/bun.lock" "$project/bun.lockb"; do
+    [[ -L $lockpath ]] && reason=${reason:-'symlink lockfile; restoration uncertain'}
+  done
+  [[ -z $declared || $declared == npm@* || $declared == yarn@* || $declared == pnpm@* || $declared == bun@* ]] || reason=${reason:-'unsupported packageManager declaration'}
+  P_MANAGER[i]=$manager
+  case $manager in
+    npm) P_RESTORE[i]='From the project directory: npm ci (runs package lifecycle scripts).' ;;
+    yarn) P_RESTORE[i]='From the project directory: yarn install (use the project Yarn version; may run scripts).' ;;
+    pnpm) P_RESTORE[i]='From the workspace/project root: pnpm install --frozen-lockfile (may run scripts).' ;;
+    bun) P_RESTORE[i]='From the project directory: bun install --frozen-lockfile (may run scripts).' ;;
+  esac
+  if [[ -e $project/node_modules || -L $project/node_modules ]]; then
+    P_DEP[i]=$project/node_modules P_KB[i]=-1
+    if [[ ! -d $project/node_modules ]] || ! _projects_physical "$project/node_modules"; then
+      reason=${reason:-'dependency path is a symlink or not a directory'}
+    elif _projects_identity "$project/node_modules"; then
+      P_IDENTITY[i]=$REPLY
+      size=$(du -skx "$project/node_modules" 2>&1)
+      if [[ $size == <->$'\t'* ]]; then P_KB[i]=${size%%$'\t'*}
+      else reason=${reason:-'dependency size unavailable'}; _projects_warning "cannot measure ${(q)project}/node_modules"; fi
+      local shared
+      if shared=$(find -x "$project/node_modules" -type f -links +1 -print -quit 2>&1); then
+        [[ -n $shared ]] && reason=${reason:-'shared hardlinked dependencies require review'}
+      else reason=${reason:-'dependency ownership inspection unavailable'}; fi
+      local devices depdevice=${P_IDENTITY[i]%%:*} observed_device
+      if devices=$(find -x "$project/node_modules" -type d -exec stat -f '%d' {} + 2>&1); then
+        for observed_device in "${(@f)devices}"; do
+          [[ $observed_device == "$depdevice" ]] || reason=${reason:-'nested filesystem or unknown dependency boundary'}
+        done
+      else reason=${reason:-'dependency filesystem inspection unavailable'}; fi
+      # Nested project node_modules is represented by its outer owner only.
+      local ancestor=${project:h}
+      while [[ $ancestor != / ]]; do
+        [[ $ancestor:t == node_modules ]] && reason=${reason:-'nested dependency installation'}
+        ancestor=${ancestor:h}
+      done
+    else reason=${reason:-'dependency identity unavailable'}; fi
+  else reason=${reason:-'dependencies are missing'}; fi
+  _projects_workspace "$project"; P_WORKSPACE[i]=$REPLY
+  [[ $REPLY == none ]] || reason=${reason:-"workspace $REPLY; shared ownership requires review"}
+  _projects_protection "$project"; P_PROTECTED[i]=$REPLY
+  [[ $REPLY == no ]] || reason=${reason:-'protected project path'}
+  _projects_process "$project"; P_PROCESS[i]=$REPLY
+  [[ $REPLY == clear ]] || reason=${reason:-"process cwd $REPLY"}
+  if gitroot=$(git -C "$project" rev-parse --show-toplevel 2>/dev/null); then
+    if evidence=$(GIT_OPTIONAL_LOCKS=0 git -C "$project" status --porcelain=v1 -z --untracked-files=normal --ignore-submodules=none 2>/dev/null); then
+      [[ -n $evidence ]] && P_GIT[i]=dirty || P_GIT[i]=clean
+    fi
+  else
+    # Existing repository metadata with a failed Git query is never "no repository".
+    local ancestor=$project found=0
+    while [[ $ancestor != / ]]; do
+      [[ -e $ancestor/.git || -L $ancestor/.git ]] && found=1
+      ancestor=${ancestor:h}
+    done
+    (( found )) || P_GIT[i]=none
+  fi
+  if [[ -n $gitroot && -n $P_DEP[i] ]]; then
+    local tracked
+    if tracked=$(git -C "$project" ls-files --cached -z -- node_modules 2>/dev/null); then
+      [[ -z $tracked ]] || reason=${reason:-'dependencies contain tracked Git files'}
+    else reason=${reason:-'tracked dependency inspection unknown'}; fi
+  fi
+  [[ $P_GIT[i] == clean || $P_GIT[i] == none ]] || reason=${reason:-"Git state $P_GIT[i]"}
+  if _projects_activity "$project" "$gitroot"; then
+    P_ACTIVITY[i]=$REPLY
+    (( now - REPLY >= age * 86400 )) || reason=${reason:-'recent source or Git activity'}
+    (( REPLY <= now )) || reason=${reason:-'future activity timestamp'}
+  else reason=${reason:-'activity inspection unknown'}; fi
+  local component
+  for component in "${(@s:/:)project}"; do
+    case $component in
+      node_modules|vendor|.git|.pnpm|.pnpm-store|.yarn|.npm|.bun)
+        reason='shared store, vendor or dependency ancestry is never a target' ;;
+    esac
+  done
+  _projects_physical "$project" || reason='project path contains a symlink'
+  (( _P_SCAN_UNCERTAIN )) && reason=${reason:-'scan incomplete; permission or filesystem inspection failed'}
+  if [[ -z $reason ]]; then P_ELIGIBLE[i]=1; reason='inactive by observed evidence; explicit review required'; fi
+  P_REASON[i]=$reason
+}
+
+_projects_walk() {
+  local directory=$1 depth=$2 device=$3 child identity
+  [[ -d $directory && ! -L $directory ]] || return 0
+  if [[ ! -r $directory || ! -x $directory ]]; then
+    _projects_warning "permission denied: ${(q)directory}"; _P_SCAN_UNCERTAIN=1; return
+  fi
+  identity=$(stat -f '%d' "$directory" 2>/dev/null)
+  if [[ $identity != <-> ]]; then _P_SCAN_UNCERTAIN=1; _projects_warning "cannot stat ${(q)directory}"; return; fi
+  [[ $identity == "$device" ]] || return 0
+  if [[ -e $directory/package.json || -e $directory/node_modules || -L $directory/node_modules ]]; then
+    if [[ -z ${PPATH_OPT:-} || $directory == "${PPATH_OPT:a}" ]]; then
+      if (( ! ${P_PATH[(Ie)$directory]} )); then
+        P_PATH+=("$directory"); P_ROOT+=("$_P_CURRENT_ROOT")
+        _projects_identity "$_P_CURRENT_ROOT"
+        P_ROOT_IDENTITY+=("$REPLY")
+      fi
+    fi
+  fi
+  (( depth < PROJECT_SCAN_MAX_DEPTH )) || return 0
+  for child in "$directory"/*(DN/); do
+    [[ -L $child ]] && continue
+    case ${child:t} in .git|node_modules|vendor|.pnpm|.pnpm-store|.yarn|.bun|.npm) continue ;; esac
+    _projects_walk "$child" $((depth+1)) "$device"
+  done
+  return 0
+}
+
+projects_scan() {
+  P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
+  P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
+  _P_SCAN_UNCERTAIN=0 _P_ROOTS=()
+  local root device i protected
+  [[ ${PROJECT_SCAN_MAX_DEPTH:-} == <-> && ${PROJECT_INACTIVE_DAYS:-} == <-> ]] || { _projects_warning 'invalid depth or inactivity configuration'; return 1; }
+  (( PROJECT_SCAN_MAX_DEPTH <= 64 && PROJECT_INACTIVE_DAYS <= 365000 )) || { _projects_warning 'depth exceeds 64 or inactivity exceeds 365000 days'; return 1; }
+  [[ -z ${AGE_OPT:-} || $AGE_OPT == <-> ]] || { _projects_warning 'invalid age filter'; return 1; }
+  [[ -z ${AGE_OPT:-} ]] || (( AGE_OPT <= 365000 )) || { _projects_warning 'age exceeds 365000 days'; return 1; }
+  [[ ${PTYPE_OPT:-node} == node || -z ${PTYPE_OPT:-} ]] || { _projects_warning 'only project type node is supported'; return 1; }
+  for protected in "${PROJECT_PROTECTED_PATHS[@]}"; do
+    [[ $protected == /* ]] || { _projects_warning 'protected paths must be absolute'; return 1; }
+  done
+  [[ -z ${PPATH_OPT:-} || $PPATH_OPT == /* ]] || { _projects_warning 'project path must be absolute'; return 1; }
+  if [[ -n ${PROOT_OPT:-} ]]; then _P_ROOTS=("$PROOT_OPT")
+  else _P_ROOTS=("${PROJECT_SCAN_ROOTS[@]}"); fi
+  (( $#_P_ROOTS )) || { _projects_warning 'no project scan roots configured'; return 1; }
+  # Validate every root before producing any record.
+  for root in "${_P_ROOTS[@]}"; do
+    [[ $root == /* ]] || { _projects_warning 'scan roots must be absolute'; return 1; }
+    root=${root:a}
+    if ! _projects_physical "$root" || [[ ! -d $root || ! -r $root || ! -x $root ]]; then
+      _projects_warning "invalid, inaccessible or symlink scan root: ${(q)root}"; return 1
+    fi
+  done
+  _projects_process_snapshot
+  [[ $_P_PROCESS_STATE == clear ]] || _projects_warning 'process snapshot unavailable or incomplete; cleanup eligibility blocked'
+  for root in "${_P_ROOTS[@]}"; do
+    root=${root:a}
+    local _P_CURRENT_ROOT=$root
+    device=$(stat -f '%d' "$root" 2>/dev/null)
+    _projects_walk "$root" 0 "$device"
+  done
+  for (( i=1; i <= $#P_PATH; i++ )); do _projects_inspect "$i"; done
+  return 0
+}
+
+projects_validate() {
+  local i=$1 original root project device ancestor
+  [[ $i == <-> ]] && (( i >= 1 && i <= $#P_PATH )) || return 1
+  original=$P_IDENTITY[i] root=$P_ROOT[i] project=$P_PATH[i]
+  P_ELIGIBLE[i]=0
+  if [[ -z $original || $P_DEP[i] != "$project/node_modules" || $project != "$root" && $project != "${root%/}/"* ]]; then
+    P_REASON[i]='invalid candidate or scan root'; return 1
+  fi
+  if ! _projects_identity "$root" || [[ $REPLY != "$P_ROOT_IDENTITY[i]" ]]; then
+    P_REASON[i]='scan root identity changed'; return 1
+  fi
+  if ! _projects_physical "$root" || ! _projects_physical "$project/node_modules" || [[ ! -d $project/node_modules ]]; then
+    P_REASON[i]='path changed, missing or symlinked'; return 1
+  fi
+  _projects_identity "$project/node_modules" || { P_REASON[i]='identity unavailable'; return 1; }
+  [[ $REPLY == "$original" ]] || { P_REASON[i]='dependency identity changed'; return 1; }
+  device=${original%%:*} ancestor=$project
+  while true; do
+    [[ $(stat -f '%d' "$ancestor" 2>/dev/null) == "$device" ]] || { P_REASON[i]='filesystem boundary changed'; return 1; }
+    [[ $ancestor == "$root" ]] && break
+    [[ $ancestor != / ]] || return 1
+    ancestor=${ancestor:h}
+  done
+  _projects_process_snapshot
+  _projects_inspect "$i"
+  [[ $P_IDENTITY[i] == "$original" && $P_ELIGIBLE[i] == 1 ]] &&
+    projects_dependency_safety "$i"
+}
+
+projects_output() {
+  local i key value first=1
+  if (( ${JSON:-0} )); then
+    print -rn -- '{"schema_version":1,"projects":['
+    for (( i=1; i <= $#P_PATH; i++ )); do
+      (( first )) || print -rn -- ','
+      first=0
+      print -rn -- '{'
+      local sep=''
+      for key in path name manager dep kb activity git workspace process protected restore eligible reason identity; do
+        case $key in
+          path) value=$P_PATH[i] ;; name) value=$P_NAME[i] ;; manager) value=$P_MANAGER[i] ;;
+          dep) value=$P_DEP[i] ;; kb) value=$P_KB[i] ;; activity) value=$P_ACTIVITY[i] ;;
+          git) value=$P_GIT[i] ;; workspace) value=$P_WORKSPACE[i] ;; process) value=$P_PROCESS[i] ;;
+          protected) value=$P_PROTECTED[i] ;; restore) value=$P_RESTORE[i] ;; eligible) value=$P_ELIGIBLE[i] ;;
+          reason) value=$P_REASON[i] ;; identity) value=$P_IDENTITY[i] ;;
+        esac
+        print -rn -- "$sep\"$key\":"
+        case $key in kb|activity|eligible) print -rn -- "$value" ;;
+          *) projects_json_string "$value"; print -rn -- "$REPLY" ;; esac
+        sep=','
+      done
+      print -rn -- '}'
+    done
+    print -r -- ']}'
+  else
+    print -r -- "Projects: $#P_PATH (inactivity is observed evidence, never proof of disuse)"
+    for (( i=1; i <= $#P_PATH; i++ )); do
+      value="$P_NAME[i] | $P_MANAGER[i] | $P_KB[i] KB | $P_PATH[i]"
+      print -r -- "${value//[[:cntrl:]]/ }"
+      value="  $P_REASON[i]; Git=$P_GIT[i], process=$P_PROCESS[i], workspace=$P_WORKSPACE[i]"
+      print -r -- "${value//[[:cntrl:]]/ }"
+      value="  Restore: $P_RESTORE[i]"
+      print -r -- "${value//[[:cntrl:]]/ }"
+    done
+  fi
+}
+
+cmd_projects() {
+  local action=${ARGS[1]:-scan}
+  (( $#ARGS <= 1 )) || { _projects_warning 'usage: projects [scan|clean]'; return 1; }
+  case $action in
+    scan)
+      local PROOT_OPT=${PPATH_OPT:-$PROOT_OPT} PPATH_OPT=''
+      projects_scan && projects_output ;;
+    clean) projects_scan || return; projects_clean ;;
+    *) _projects_warning 'usage: projects [scan|clean]'; return 1 ;;
+  esac
+}
+
 # ------------------------------------------------------------------- main --
 case ${CMD:-} in
   "")         if [[ -t 0 && -t 1 ]]; then cmd_picker; else cmd_scan; fi ;;
   ui|pick)    cmd_picker ;;
+  projects)   cmd_projects ;;
   scan)       cmd_scan ;;
   list|ls)    cmd_list ;;
   clean)      cmd_clean ;;
