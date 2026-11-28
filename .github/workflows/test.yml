@@ -26,6 +26,18 @@ jobs:
         run: python3 -IB tests/mouse.py
       - name: Project scan scope regressions
         run: python3 -IB tests/project-scope.py
+      - name: UI style fixtures
+        run: zsh tests/ui-style.zsh
+      - name: Smart Scan integration
+        run: python3 -IB tests/smart-scan.py
+      - name: TUI dependency cleanup
+        run: python3 -IB tests/tui-project-clean.py
+      - name: Mounted volume fixtures
+        run: zsh tests/full-mounts.zsh
+      - name: Whole-device discovery fixtures
+        run: zsh tests/full-scan.zsh
+      - name: Whole-device scan PTY tests
+        run: python3 -IB tests/full-scan.py
       - name: Project discovery fixtures
         run: zsh tests/projects.zsh
       - name: Process visibility fixtures

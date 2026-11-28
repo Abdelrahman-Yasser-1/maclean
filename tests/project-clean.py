@@ -298,6 +298,26 @@ class ProjectCleanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(marker.exists(), "project Git hook executed during scan")
 
+    def test_application_bundle_dependencies_are_blocked(self):
+        (self.projects / "Installed.app" / "Contents").mkdir(parents=True)
+        project = self.fixture("Installed.app/Contents/Resources")
+        result = self.cli(*self.clean_args(project, "--dry-run"))
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex((result.stdout + result.stderr).lower(), r"bundle|application|protect")
+        self.assertTrue((project / "node_modules").exists())
+
+    def test_application_support_dependencies_are_blocked(self):
+        support = self.home / "Library" / "Application Support"
+        support.mkdir(parents=True)
+        project = support / "InstalledTool"
+        self.project.rename(project)
+        with (self.config / "config.zsh").open("a") as config:
+            config.write(f'PROJECT_SCAN_ROOTS=("{self.home / "Library"}")\n')
+        result = self.cli(*self.clean_args(project, "--dry-run"))
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex((result.stdout + result.stderr).lower(), r"application|protect")
+        self.assertTrue((project / "node_modules").exists())
+
     def test_json_round_trips_special_project_path(self):
         project = self.fixture('quote " slash \\ tab\t newline\n café $(touch INJECTED)')
         result = self.cli("projects", "scan", "--path", self.projects, "--json")

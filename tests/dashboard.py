@@ -18,9 +18,8 @@ CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FRAME_END = b"\x1b[J"
 TIMEOUT = 8
 DESTINATIONS = (
-    "Dashboard", "Smart Scan", "Cleanup Targets", "Projects", "Disk Explorer",
-    "Large Files", "Duplicate Files", "Recommendations", "Storage Snapshots",
-    "Analytics", "Quarantine", "Cleanup History", "Automation", "Settings",
+    "Dashboard", "Smart Scan", "Cleanup Targets", "Projects", "Cleanup History",
+    "Automation", "Settings",
 )
 
 
@@ -154,10 +153,10 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Dashboard", terminal.frame())
         terminal.send(b"\t")
         nav = terminal.frame()
-        entries = [line.strip().lstrip("> ").strip() for line in nav.splitlines()]
+        entries = [re.sub(r"^[^A-Za-z]+", "", line.strip()) for line in nav.splitlines()]
         first = entries.index("Dashboard")
-        self.assertEqual(tuple(entries[first:first + 14]), DESTINATIONS)
-        self.assertFalse(any(entries[first + 14:-1]), nav)
+        self.assertEqual(tuple(entries[first:first + len(DESTINATIONS)]), DESTINATIONS)
+        self.assertFalse(any(entries[first + len(DESTINATIONS):-1]), nav)
         for _ in range(2):
             terminal.send(b"\x1b[B")
             terminal.frame()
@@ -188,6 +187,10 @@ class DashboardTests(unittest.TestCase):
         terminal.frame()
         for key in (b"\t", b"j", b"\r"):
             terminal.send(key)
+            frame = terminal.frame()
+        for _ in range(6):
+            if "Measured targets" in frame:
+                break
             frame = terminal.frame()
         self.assertIn("Measured targets", frame)
         self.assertIn("Yarn cache", frame)

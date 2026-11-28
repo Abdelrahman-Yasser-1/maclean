@@ -87,6 +87,7 @@ ${B}Options${N}
   -f, --fresh            measure again instead of using sizes from the last $(( CACHE_TTL / 60 )) minutes
       --notify           show a macOS notification when cleaning finishes
       --path PATH        project scan location or exact cleanup project
+      --all              discover dependencies across accessible Mac volumes
       --root PATH        approved project scan root override
       --type node        project ecosystem filter
       --json             machine-readable output (scan, projects)
@@ -102,7 +103,7 @@ EOF
 # ---------------------------------------------------------------- options --
 DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0 FRESH=0 NOTIFY=0 CHECK=0
 CMD= AGE_OPT= PROFILE_OPT=
-PROOT_OPT= PPATH_OPT= PTYPE_OPT=
+PROOT_OPT= PPATH_OPT= PTYPE_OPT= PALL_OPT=0
 typeset -a ARGS
 bad_opt() { print -u2 "maclean: $*"; exit 2; }
 while (( $# )); do
@@ -111,6 +112,7 @@ while (( $# )); do
     -y|--yes)      YES=1 ;;
     -t|--trash)    TRASH=1 ;;
     -f|--fresh)    FRESH=1 ;;
+    --all) PALL_OPT=1 ;;
     --path|--root|--type)
       flag=$1; shift
       [[ -n $1 && $1 != -* ]] || bad_opt "$flag needs a value"
@@ -138,14 +140,20 @@ if [[ -n $PPATH_OPT$PROOT_OPT$PTYPE_OPT && $CMD != projects ]]; then
   bad_opt "--path, --root and --type apply to projects"
 fi
 
+(( PALL_OPT )) && [[ $CMD != projects ]] && bad_opt "--all applies to projects scan"
+
 [[ -f $CONFIG_FILE ]] && source "$CONFIG_FILE"
 [[ -n $AGE_OPT ]] && AGE_DAYS=$AGE_OPT
 
-if [[ -t 1 && -z $NO_COLOR && $PLAIN == 0 ]]; then
-  B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'
-else
-  B= D= C= G= Y= R= N=
-fi
+# Standard ANSI foregrounds follow the user's terminal palette and background.
+ui_colors() {
+  B= D= C= G= Y= R= N= UI_BLUE=
+  if [[ -t 1 && -z $NO_COLOR && $PLAIN == 0 ]]; then
+    B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m'
+    Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m' UI_BLUE=$'\e[34m'
+  fi
+}
+ui_colors
 
 die() { print -u2 -- "${R}maclean:${N} $*"; exit 1; }
 [[ $OSTYPE == darwin* ]] || die "this tool only works on macOS."
@@ -516,7 +524,8 @@ row_text() {  # idx width cursor(0/1)
   if [[ $4 == picker ]]; then
     local prefix='  [ ]' value line
     (( cur )) && prefix='> [ ]'
-    (( T_SEL[i] )) && prefix=${prefix/\[ \]/[x]}
+    (( T_SEL[i] )) && { ui_icon selected; prefix=${prefix/\[ \]/[$REPLY]}; }
+    (( cur && ! UI_ASCII )) && prefix=${prefix/>/›}
     picker_risk $i
     case $REPLY in Careful) prefix+=' !' ;; Leftover) prefix+=' T' ;; esac
     (( T_KB[i] < 0 )) && value='?' || value=$(human ${T_KB[i]})
@@ -528,7 +537,12 @@ row_text() {  # idx width cursor(0/1)
     fi
     line+="${T_LABEL[i]}"
     (( W >= 120 )) && line+="  ${T_NOTE[i]}"
-    picker_clip $W "$line"; print -rn -- "$REPLY"; return
+    ui_text "$line"; picker_clip $W "$REPLY"
+    local tint=
+    (( T_SEL[i] )) && tint=$G
+    [[ $prefix == *'!'* ]] && tint=$Y
+    (( cur )) && tint=$B$G
+    print -rn -- "$tint$REPLY$N"; return
   fi
   local idw=24 szw=9 barw=12
   local lw=$(( W - 2 - 4 - idw - szw - barw - 3 )); (( lw > 42 )) && lw=42; (( lw < 22 )) && lw=22
@@ -881,10 +895,71 @@ cmd_update() {
 # The dashboard reads the latest picker measurement. Navigation never starts a
 # second filesystem scan, and none of these views executes a cleanup action.
 typeset -a NAV_TITLES=(
-  Dashboard 'Smart Scan' 'Cleanup Targets' Projects 'Disk Explorer' 'Large Files'
-  'Duplicate Files' Recommendations 'Storage Snapshots' Analytics Quarantine
-  'Cleanup History' Automation Settings
+  Dashboard 'Smart Scan' 'Cleanup Targets' Projects 'Cleanup History' Automation Settings
 )
+# Panel row -> project ID; shared by Smart Scan/Projects cursor and hit testing.
+typeset -A PROJECT_PANEL_ROWS
+
+# These glyphs occupy one terminal cell; no private-use / Nerd Font symbols.
+ui_icon() {
+  case $1 in
+    cursor) REPLY='>'; (( UI_ASCII )) || REPLY='›' ;;
+    selected) REPLY='x'; (( UI_ASCII )) || REPLY='✓' ;;
+    rule) REPLY='-'; (( UI_ASCII )) || REPLY='─' ;;
+    divider) REPLY='|'; (( UI_ASCII )) || REPLY='│' ;;
+  esac
+}
+
+ui_nav_icon() {
+  local -a glyphs=('◇' '◎' '□' '≡' '↺' '↻' '∷') plain=('#' '*' '-' '+' '<' '@' ':')
+  REPLY=${glyphs[$1]}
+  (( UI_ASCII )) && REPLY=${plain[$1]}
+  return 0
+}
+
+# Clip plain text before applying styling, never count ANSI escapes as cells.
+ui_line() {
+  local width=$1 text=$2 style=$3
+  ui_text "$text"; picker_clip $width "$REPLY"
+  REPLY="$style$REPLY$N"
+}
+
+project_panel_rows() {
+  local project_index project_mark project_state dependency_size
+  for (( project_index=1; project_index<=${#PROJECT_SUMMARY}; project_index++ )); do
+    project_mark='  [ ]'
+    (( project_index == PROJECT_CUR )) && { ui_icon cursor; project_mark="$REPLY [ ]"; }
+    if [[ ${P_PROTECTED[project_index]} == yes ]]; then project_state=Protected
+    elif [[ ${P_PROCESS[project_index]} == active ]]; then project_state=Active
+    elif [[ ${P_PROCESS[project_index]} == unknown ]]; then project_state=Unknown
+    elif [[ ${P_ELIGIBLE[project_index]} == 1 ]]; then project_state=Available
+    elif [[ ${P_SCAN_MODE:-configured} == all ]]; then project_state='Review required'
+    else project_state=Blocked; fi
+    if (( ${P_SELECTED[project_index]:-${P_SEL[project_index]:-0}} )); then
+      ui_icon selected; project_mark=${project_mark/\[ \]/[$REPLY]}
+      [[ $project_state == Available ]] && project_state=Selected || project_state="Selected / $project_state"
+    fi
+    local state_width=$(( ${#project_state}>9 ? ${#project_state} : 9 ))
+    PANEL+=("$project_mark ${(r:state_width:)project_state} ${PROJECT_SUMMARY[project_index]}")
+    PROJECT_PANEL_ROWS[${#PANEL}]=$project_index
+  done
+  (( ${#PROJECT_SUMMARY} )) || PANEL+=("No projects found")
+}
+
+project_panel_section() {
+  if (( PROJECT_LOADED )); then
+    if [[ ${P_SCAN_MODE:-configured} == all ]]; then
+      PANEL+=("Entire Mac | ${P_SCAN_STATUS:-completed} | Read-only"
+        "Limitations ${P_SCAN_LIMITED:-0} | v Scan report")
+    else
+      PANEL+=("Folders   $PROJECT_SCOPE"
+        "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped")
+    fi
+    project_panel_rows
+    PANEL+=("" "Sizes are estimated; review revalidates selected paths."
+      "Space selects dependencies | x Review cleanup | b Preview")
+  else PANEL+=("${PROJECT_VIEW[@]}"); fi
+}
 
 ui_text() {
   local value=${1//[[:cntrl:]]/?}
@@ -935,6 +1010,7 @@ dashboard_sample() {
 dashboard_lines() {
   local name=$NAV_TITLES[NAV_PAGE] selected=$(selected_kb)
   PANEL=("$name" "")
+  PROJECT_PANEL_ROWS=()
   case $name in
     Dashboard)
       if [[ -n $CAPACITY ]]; then
@@ -955,22 +1031,19 @@ dashboard_lines() {
         "Last scan   $SCANNED_AT")
       (( CACHE_AGE > 0 )) && PANEL+=("Cached sizes up to $(( (CACHE_AGE+59)/60 )) min old")
       PANEL+=("" "Recent cleanup" "$RECENT_ACTIVITY" "Schedules   $SCHEDULE_STATE"
-        "Projects / protected   ${PROJECT_COUNTS:-Unmeasured}" "Storage growth   No snapshot series")
+        "Projects / protected   ${PROJECT_COUNTS:-Unmeasured}" ""
+        "Scan tool caches and project dependencies."
+        "Review each selection before cleanup.")
       ;;
     'Smart Scan')
-      PANEL+=("Last scan   $SCANNED_AT" "Project dependencies   Open Projects" "Measured targets (tool caches)" "${SCAN_TABLE[@]}")
+      PANEL+=("Last scan   $SCANNED_AT" "")
+      PANEL+=("Project dependencies (node_modules)")
+      project_panel_section
+      PANEL+=("" "Measured targets (tool caches)" "${SCAN_TABLE[@]}")
       (( ${#SCAN_TABLE} )) || PANEL+=("No targets detected")
       ;;
     Projects)
-      if (( PROJECT_LOADED )); then
-        PANEL+=("Folders   $PROJECT_SCOPE" "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped")
-        local project_index project_mark
-        for (( project_index=1; project_index<=${#PROJECT_SUMMARY}; project_index++ )); do
-          project_mark='  '; (( project_index == PROJECT_CUR )) && project_mark='> '
-          PANEL+=("$project_mark${PROJECT_SUMMARY[project_index]}")
-        done
-        (( ${#PROJECT_SUMMARY} )) || PANEL+=("No projects found")
-      else PANEL+=("${PROJECT_VIEW[@]}"); fi
+      project_panel_section
       ;;
     'Cleanup History')
       if [[ -s $HISTORY_FILE ]]; then
@@ -980,18 +1053,18 @@ dashboard_lines() {
         done < <(tail -n 40 "$HISTORY_FILE")
       else PANEL+=("No recorded cleanup"); fi ;;
     Automation) PANEL+=("Schedule   $SCHEDULE_STATE" "" "maclean schedule status");;
-    Settings) PANEL+=("Theme   Terminal palette" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
+    Settings) PANEL+=("Colors   Terminal palette; NO_COLOR / --no-color supported" "Icons   $UI_ICONS (ascii supported)" "Mouse   $UI_MOUSE (click buttons or use keys)" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
     *) PANEL+=("Unavailable in this version.");;
   esac
 }
 
-tui_projects_scan() {
-  paint "Scanning configured project roots..."
-  if projects_scan; then
+tui_projects_publish() {
+    P_SELECTED=()
     PROJECT_SUMMARY=()
     local project_index dependency_size
     for (( project_index=1; project_index<=${#P_PATH}; project_index++ )); do
-      dependency_size=$(human ${P_KB[project_index]})
+      UI_HUMAN[${P_KB[project_index]}]=$(human ${P_KB[project_index]})
+      dependency_size=${UI_HUMAN[${P_KB[project_index]}]}
       [[ -n ${P_DEP[project_index]} ]] || dependency_size=missing
       PROJECT_SUMMARY+=("${P_NAME[project_index]}  $dependency_size  ${P_MANAGER[project_index]}")
     done
@@ -999,7 +1072,139 @@ tui_projects_scan() {
     local protected=0 entry
     for entry in "${P_PROTECTED[@]}"; do [[ $entry == yes ]] && (( protected++ )); done
     PROJECT_COUNTS="${#P_PATH} / $protected"
+  return 0
+}
+
+tui_projects_report() {
+  local -a report
+  local root warning
+  report=("Mode   ${P_SCAN_MODE:-configured}" "Status   ${P_SCAN_STATUS:-completed}"
+    "Projects   ${#P_PATH}" "Reported limitations   ${P_SCAN_LIMITED:-0}")
+  for root in "${_P_ROOTS[@]}"; do report+=("Scan root   $root"); done
+  [[ ${P_SCAN_MODE:-configured} == all ]] && report+=("Discovery has no depth limit. Cleanup requires a fresh selected-project review.")
+  for warning in "${P_SCAN_WARNINGS[@]}"; do report+=("$warning"); done
+  picker_pages detail "Project scan report" "${report[@]}"
+}
+
+tui_projects_progress() {
+  screen_size
+  local UI_MOUSE_FRAME=1
+  mouse_frame_begin
+  local -a out=("Scan entire Mac")
+  ui_text "Progress   $1"; picker_clip $W "$REPLY"
+  (( H>=3 )) && out+=("$REPLY")
+  (( H>=4 )) && out+=("Read-only discovery | Elapsed ${2:-0}s")
+  (( H>=5 )) && out+=("Esc cancels")
+  mouse_buttons $((${#out}+1)) esc Cancel
+  out+=("$REPLY")
+  picker_frame "${out[@]}"
+}
+
+# Terminate only the scan worker and descendants found in a PID/PPID snapshot.
+# The foreground TUI keeps its original terminal process group.
+tui_projects_stop_worker() {
+  local worker=$1 snapshot pid parent changed attempt
+  (( worker>0 )) || return 0
+  local -A owned
+  local -a processes parents running
+  owned[$worker]=1
+  snapshot=$(ps -axo pid=,ppid= 2>/dev/null)
+  while read -r pid parent; do
+    [[ $pid == <-> && $parent == <-> ]] || continue
+    processes+=($pid); parents+=($parent)
+  done <<< "$snapshot"
+  changed=1
+  while (( changed )); do
+    changed=0
+    local index
+    for (( index=1; index<=${#processes}; index++ )); do
+      pid=$processes[index]; parent=$parents[index]
+      if [[ -n ${owned[$parent]} && -z ${owned[$pid]} ]]; then
+        owned[$pid]=1; changed=1
+      fi
+    done
+  done
+  running=("${(@k)owned}")
+  kill -TERM -- "${running[@]}" 2>/dev/null
+  for attempt in {1..5}; do
+    kill -0 $worker 2>/dev/null || break
+    sleep 0.05
+  done
+  kill -KILL -- "${running[@]}" 2>/dev/null
+  wait $worker 2>/dev/null
+  return 0
+}
+
+tui_projects_entire_mac() {
+  local tmp worker=0 result=1 cancelled=0 progress='' previous='' redraw=1 started=$EPOCHSECONDS tick=-1
+  local UI_POLL=1 UI_POLL_TIMEOUT=0.1 PALL_OPT=1
+  setopt localoptions localtraps
+  tmp=$(mktemp -d -t maclean-projectscan) || return 1
+  chmod 700 "$tmp" || return 1
+  # These traps also cover terminal closure while a native find is running.
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 130' INT
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 143' TERM HUP
+  {
+    {
+    (
+      unsetopt monitor
+      trap '' TTIN TTOU
+      local PROJECT_PROGRESS_FILE="$tmp/progress" code
+      projects_scan_all
+      code=$?
+      if (( code==0 )); then
+        projects_scan_export "$tmp/result" || code=1
+      fi
+      print -r -- $code > "$tmp/done"
+    ) < /dev/null > "$tmp/output" 2> "$tmp/errors" &
+    worker=$!
+    } 2> "$tmp/job-notices"
+    while [[ ! -f $tmp/done ]]; do
+      progress='Discovering accessible volumes...'
+      [[ -r $tmp/progress ]] && progress=$(<"$tmp/progress")
+      if [[ $progress != "$previous" ]] || (( redraw || tick!=EPOCHSECONDS )); then
+        tui_projects_progress "$progress" $((EPOCHSECONDS-started))
+        previous=$progress; redraw=0; tick=$EPOCHSECONDS
+      fi
+      read_key
+      case $KEY in
+        esc|q|Q|eof|left|backspace) cancelled=1; break ;;
+        resize) redraw=1 ;;
+      esac
+      if ! kill -0 $worker 2>/dev/null && [[ ! -f $tmp/done ]]; then break; fi
+    done
+    if (( cancelled )); then
+      P_SCAN_MODE=all; P_SCAN_STATUS=cancelled
+      P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0
+      PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS=Cancelled
+      PROJECT_VIEW=("Scan entire Mac cancelled" "Partial measurements discarded.")
+    elif [[ -f $tmp/done && $(<"$tmp/done") == 0 ]] && projects_scan_import "$tmp/result"; then
+      result=0
+      tui_projects_publish
+    else
+      PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS="Scan failed"
+      PROJECT_VIEW=("Scan entire Mac failed" "Open Scan report for limitations.")
+      P_SCAN_MODE=all; P_SCAN_STATUS=failed
+      P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0
+      if [[ -s $tmp/errors ]]; then
+        local error=$(tail -n 1 "$tmp/errors")
+        P_SCAN_WARNINGS+=("$error")
+      fi
+    fi
+  } always {
+    tui_projects_stop_worker $worker
+    rm -rf -- "$tmp"
+    mouse_clear
+  }
+  return $result
+}
+
+tui_projects_scan() {
+  paint "Scanning configured project roots..."
+  if projects_scan; then
+    tui_projects_publish
   else
+    P_SCAN_STATUS=failed
     PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS="Scan failed"
     PROJECT_VIEW=("Project scan failed. Check configured roots and permissions.")
   fi
@@ -1012,22 +1217,100 @@ tui_projects_scan() {
   fi
 }
 
+# Review one selection using fresh configured-scope evidence. The child owns all
+# scan arrays; discovery records in the picker are never cleanup authorization.
+tui_project_cleanup() {
+  local index=$1 mode=${2:-} selected result=1 resume=${UI_ENTERED:-0} acknowledged worker=0
+  [[ $index == <-> && ( -z $mode || $mode == preview ) ]] &&
+    (( index>=1 && index<=${#P_PATH} )) || return 2
+  selected=${P_PATH[index]}
+  setopt localoptions localtraps
+  unsetopt monitor
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 130' INT
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 143' TERM HUP
+  tui_restore
+  # Restore the saved canonical settings before any review or typed approval.
+  if ! stty "$SAVED_STTY" echo icanon < "$TTY"; then
+    print -u2 'maclean: cannot restore terminal for dependency review'
+    return 1
+  fi
+  (
+    local PALL_OPT=0 PROOT_OPT=$selected PPATH_OPT=$selected PTYPE_OPT=node
+    local JSON=0 YES=0 DRY=${DRY:-0}
+    [[ $mode == preview ]] && DRY=1
+    [[ $selected == /* && $selected == ${selected:a} ]] || {
+      print -u2 'maclean: invalid selected project path'; exit 1
+    }
+    projects_scan && projects_clean
+  ) < "$TTY" &
+  worker=$!
+  wait "$worker"
+  result=$?
+  worker=0
+  # projects_clean handles signals during approval; propagate its interruption
+  # rather than treating it as a normal return and entering the TUI again.
+  case $result in 130|143) tui_restore; exit $result ;; esac
+  if [[ $mode != preview ]] && (( ! DRY )); then
+    P_ELIGIBLE[index]=0
+    P_REASON[index]='cleanup review completed; refresh selected project metadata'
+    (( index<=${#PROJECT_SUMMARY} )) && PROJECT_SUMMARY[index]+=' (refresh needed)'
+  fi
+  print -r -- 'Press Enter to return to maclean.'
+  IFS= read -r acknowledged < "$TTY"
+  if (( resume )); then
+    UI_ENTERED=1
+    tput smcup 2>/dev/null
+    print -rn -- $'\e[?25l'
+    stty -echo -icanon min 1 time 0 < "$TTY" || { tui_restore; return 1; }
+    (( UI_MOUSE )) && print -rn -- $'\e[?1000h\e[?1006h'
+    mouse_clear
+  fi
+  return $result
+}
+
 tui_project_detail() {
   local i=$1
   (( i>=1 && i<=${#P_PATH} )) || return
-  picker_pages detail "Project details" "${P_NAME[i]}" "${P_PATH[i]}" \
+  picker_pages project "Project details" "${P_NAME[i]}" "${P_PATH[i]}" \
     "Dependencies   ${P_DEP[i]:-missing}" "Package manager   ${P_MANAGER[i]}" \
     "Estimated size   $(human ${P_KB[i]})" "Git state   ${P_GIT[i]}" \
     "Process status   ${P_PROCESS[i]}" "Protection   ${P_PROTECTED[i]}" \
     "Workspace   ${P_WORKSPACE[i]}" "${P_REASON[i]}" \
     "Restoration instruction   ${P_RESTORE[i]}"
+  case $KEY in
+    x) P_SELECTED=(); P_SELECTED[i]=1; tui_project_cleanup "$i" ;;
+    b) P_SELECTED=(); P_SELECTED[i]=1; tui_project_cleanup "$i" preview ;;
+  esac
+}
+
+tui_smart_scan() {
+  local refresh=${1:-0} previous_scope=${P_SCAN_MODE:-configured}
+  (( refresh )) && picker_refresh
+  if [[ $previous_scope == all ]] && (( refresh )); then tui_projects_entire_mac
+  elif (( ! PROJECT_LOADED || refresh )); then tui_projects_scan; fi
+  SMART_SCAN_DONE=1
+}
+
+tui_selected_project_review() {
+  local mode=${1:-} index selected=0
+  for (( index=1; index<=${#P_PATH}; index++ )); do
+    (( ${P_SELECTED[index]:-0} )) && { selected=$index; break; }
+  done
+  (( selected )) || selected=$PROJECT_CUR
+  (( selected>=1 && selected<=${#P_PATH} )) || {
+    picker_pages detail "Choose a project" "Scan for dependencies, then select a detected project."
+    return 1
+  }
+  P_SELECTED=(); P_SELECTED[selected]=1
+  tui_project_cleanup "$selected" "$mode"
 }
 
 tui_open_section() {
   NAV_PAGE=$1; NAV_CURSOR=$1; NAV_OPEN=0; PANEL_OFF=0
   VIEW=dashboard
   (( NAV_PAGE == 3 )) && VIEW=picker
-  (( NAV_PAGE == 4 )) && tui_projects_scan
+  (( NAV_PAGE == 2 && ! SMART_SCAN_DONE )) && tui_smart_scan
+  (( NAV_PAGE == 4 && ! PROJECT_LOADED )) && tui_projects_scan
   return 0
 }
 
@@ -1038,48 +1321,60 @@ dashboard_render() {
   if (( H < 4 )); then paint 'Enlarge terminal'; return; fi
   local -a PANEL out
   dashboard_lines
-  local sidebar=$(( W >= 80 ? (W >= 120 ? 26 : 21) : 0 ))
-  local height=$(( H > 3 ? H-3 : 1 )) row col idx current navstart=1
-  local focus=$NAV_PAGE
+  local sidebar=$(( W >= 80 ? (W >= 120 ? 25 : 20) : 0 ))
+  local height=$(( H-3 )) row col idx current navstart=1 panel_index project_hit
+  local focus=$NAV_PAGE tint divider cursor
   (( NAV_OPEN )) && focus=$NAV_CURSOR
   (( focus > height )) && navstart=$((focus-height+1))
   (( PANEL_OFF > ${#PANEL}-height )) && PANEL_OFF=$(( ${#PANEL}-height ))
   (( PANEL_OFF < 0 )) && PANEL_OFF=0
+  ui_icon divider; divider=$REPLY
+  ui_icon cursor; cursor=$REPLY
   local title="Maclean  $VERSION"
   (( DEMO )) && title+="  Demo"
   (( DRY )) && title+="  Dry run"
-  local divider="│" tint guidance="Click or arrows choose  Enter opens  Esc back"
-  (( UI_ASCII )) && divider='|'
-  (( W<60 )) && guidance="Arrows move  Enter open  Esc back"
-  (( NAV_PAGE == 4 && PROJECT_LOADED && ! NAV_OPEN )) &&
-    guidance="Click project  Arrows choose  Enter details  Esc back"
   (( W >= 80 )) && title+="    Developer Storage Toolkit"
-  out+=("${B}${title[1,W]}${N}" "${D}${guidance[1,W]}${N}")
+  ui_line $W "$title" "$B$C"; out+=("$REPLY")
+  local guidance="Click or arrows choose  Enter opens  Esc back"
+  (( W<60 )) && guidance="Arrows move  Enter open  Esc back"
+  (( (NAV_PAGE == 4 || NAV_PAGE == 2) && PROJECT_LOADED && ! NAV_OPEN )) &&
+    guidance="Space select  Enter details  x Review cleanup  b Preview"
+  ui_line $W "$guidance" "$D"; out+=("$REPLY")
   for (( row=1; row<=height; row++ )); do
-    idx=$((navstart+row-1)); col=
+    idx=$((navstart+row-1)); col=; tint=$D
     if (( sidebar || NAV_OPEN )); then
       if (( idx <= ${#NAV_TITLES} )); then
-        col="  $NAV_TITLES[idx]"
-        (( idx == focus )) && col="> $NAV_TITLES[idx]"
+        ui_nav_icon $idx; col="  $REPLY $NAV_TITLES[idx]"
+        (( idx == focus )) && { col="> $REPLY $NAV_TITLES[idx]"; tint=$B$C; }
         mouse_hit 1 $((row+2)) $((sidebar ? sidebar : W)) $((row+2)) "nav:$idx"
       fi
     fi
-    if (( NAV_PAGE == 4 && PROJECT_LOADED && (sidebar || ! NAV_OPEN) )); then
-      local project_hit=$((PANEL_OFF+row-4))
-      (( project_hit>=1 && project_hit<=${#P_PATH} )) &&
-        mouse_hit $((sidebar ? sidebar+2 : 1)) $((row+2)) $W $((row+2)) "project:$project_hit"
+    panel_index=$((PANEL_OFF+row))
+    project_hit=${PROJECT_PANEL_ROWS[$panel_index]:-0}
+    if (( project_hit && (sidebar || ! NAV_OPEN) )); then
+      mouse_hit $((sidebar ? sidebar+4 : 1)) $((row+2)) $W $((row+2)) "project:$project_hit"
     fi
+    current=${PANEL[panel_index]}
+    local panel_style=
+    (( panel_index == 1 )) && panel_style=$B$C
+    if (( project_hit )); then
+      [[ $current == *"] Selected "* ]] && panel_style=$G
+      [[ $current == *"] Protected "* || $current == *"] Blocked "* ]] && panel_style=$Y
+      (( project_hit == PROJECT_CUR )) && panel_style=$B$G
+    elif [[ $current == Limitations* || $current == *overlap* || $current == *unavailable* ]]; then panel_style=$Y
+    elif [[ $current == 'Recent cleanup' || $current == 'Measured targets'* ]]; then panel_style=$UI_BLUE$B; fi
     if (( sidebar )); then
-      current=${PANEL[PANEL_OFF+row]}
-      ui_text "$current"
-      picker_clip $((W-sidebar-3)) "$REPLY"
-      tint=; (( idx == focus )) && tint=$B$C
+      ui_line $((W-sidebar-3)) "$current" "$panel_style"
       out+=("$tint${(r:sidebar:)col}${N}${D}$divider${N}  $REPLY")
-    elif (( NAV_OPEN )); then out+=("${col[1,W]}")
-    else ui_text "${PANEL[PANEL_OFF+row]}"; picker_clip $W "$REPLY"; out+=("$REPLY"); fi
+    elif (( NAV_OPEN )); then ui_line $W "$col" "$tint"; out+=("$REPLY")
+    else ui_line $W "$current" "$panel_style"; out+=("$REPLY"); fi
   done
-  mouse_buttons $((height+3)) tab Menu nav:3 Targets r Scan '?' Help q Quit
-  out+=("${D}$REPLY${N}")
+  if (( NAV_PAGE==4 || NAV_PAGE==2 )); then
+    mouse_buttons $((height+3)) x 'x Review cleanup' m 'm Scan entire Mac' r 'r Scan' b 'b Preview' tab 'Tab Menu' q 'q Quit'
+  else mouse_buttons $((height+3)) tab 'Tab Menu' nav:2 Scan nav:3 Targets r 'r Refresh' '?' Help q 'q Quit'; fi
+  local buttons=$REPLY
+  buttons=${buttons//Review cleanup/${R}Review cleanup${UI_BLUE}}
+  out+=("${UI_BLUE}$buttons${N}")
   paint "${out[@]}"
 }
 
@@ -1173,7 +1468,8 @@ read_key() {
       return
     fi
     if (( UI_RESIZED )); then mouse_clear; UI_RESIZED=0; KEY=resize; return; fi
-    if ! read -ru 0 -k 1 -t 1 k; then
+    if ! read -ru 0 -k 1 -t ${UI_POLL_TIMEOUT:-1} k; then
+      (( ${UI_POLL:-0} )) && { KEY=tick; return; }
       local old_width=$W old_height=$H
       screen_size
       if (( old_width != W || old_height != H )); then mouse_clear; KEY=resize; return; fi
@@ -1327,29 +1623,33 @@ tui_render() {
   (( DRY )) && title+='   DRY RUN'
   title+="   $(human $FREE) free"
   (( CACHE_AGE > 0 )) && title+="   Cached $(( (CACHE_AGE+59)/60 )) min ago"
-  out=("$title"
-       "Filter: $P_FILTER  Sort: $P_SORT  / ${P_QUERY:-search}")
+  ui_line $W "$title" "$B$C"
+  out=("$REPLY")
+  ui_line $W "Filter: $P_FILTER  Sort: $P_SORT  / ${P_QUERY:-search}" "$D"; out+=("$REPLY")
   for (( n=OFF+1; n <= OFF+body && n <= $#P_ROWS; n++ )); do
     row=${P_ROWS[n]}
     local stop=${P_STOPS[(Ie)$n]}
     (( stop )) && mouse_hit 1 $(( ${#out}+1 )) $W $(( ${#out}+1 )) "row:$stop"
     if [[ $row == h:* ]]; then
       group=${row#h:}; mark='-'; (( ${P_COLLAPSED[(Ie)$group]} )) && mark='+'
-      if (( r == n )); then out+=("> $mark $group"); else out+=("  $mark $group"); fi
+      if (( r == n )); then ui_line $W "> $mark $group" "$B$G"; else ui_line $W "  $mark $group" "$B$UI_BLUE"; fi
+      out+=("$REPLY")
     else i=${row#i:}; out+=("$(row_text $i $W $(( n == r )) picker)"); fi
   done
   (( $#P_STOPS )) || out+=("No matching targets")
-  out+=("Selected: $(selected_n) | ~$(human $(selected_kb)) | $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS | Space select")
+  ui_line $W "Selected: $(selected_n) | ~$(human $(selected_kb)) | $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS | Space select" "$G"; out+=("$REPLY")
   # Prioritize review in compact terminals; render only complete buttons.
   if (( W < 45 )); then
-    mouse_buttons $(( ${#out}+1 )) tab Back enter Review / Search p Profile
+    mouse_buttons $(( ${#out}+1 )) tab Back enter "Enter Review cleanup" / Search p Profile
   else
-    mouse_buttons $(( ${#out}+1 )) tab Back / Search p Profile enter Review r Refresh n Clear d Dry '?' Help
+    mouse_buttons $(( ${#out}+1 )) tab Back enter "Enter Review cleanup" / Search p Profile r Refresh n Clear d Dry '?' Help
   fi
-  out+=("$REPLY")
+  local buttons=$REPLY
+  buttons=${buttons//Review cleanup/${R}Review cleanup${UI_BLUE}}
+  out+=("${UI_BLUE}$buttons${N}")
   [[ -n $MSG ]] && out[1]+="  $MSG"
   MSG=''
-  picker_frame "${out[@]}"
+  paint "${out[@]}"
 }
 
 picker_search() {
@@ -1402,7 +1702,10 @@ picker_pages() {
     body=$(( H - 2 )); last=$(( offset + body ))
     shown=$(( last < ${#lines} ? body : ${#lines}-offset ))
     mouse_frame_begin
-    if [[ $mode == review ]] && (( last >= ${#lines} )); then
+    if [[ $mode == project ]]; then
+      mouse_buttons $((shown+2)) esc Back x "Review cleanup" b Preview pgup Prev pgdn Next
+      hint=$REPLY
+    elif [[ $mode == review ]] && (( last >= ${#lines} )); then
       mouse_buttons $((shown+2)) esc Back pgup Prev
       hint="$REPLY  y confirm"
     else
@@ -1528,7 +1831,9 @@ tui_measure() {
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local VIEW=dashboard NAV_CURSOR=1 NAV_PAGE=1 NAV_OPEN=0 PANEL_OFF=0
-  local -a SCAN_TABLE PROJECT_VIEW PROJECT_SUMMARY
+  local -a SCAN_TABLE PROJECT_VIEW PROJECT_SUMMARY P_SELECTED
+  local -A PROJECT_PANEL_ROWS
+  local SMART_SCAN_DONE=0
   local PROJECT_LOADED=0 PROJECT_CUR=1 PROJECT_SCOPE
   local PROJECT_COUNTS
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0
@@ -1559,7 +1864,9 @@ cmd_picker() {
           tui_open_section ${KEY#nav:}; continue
         fi
         if [[ $KEY == project:<-> ]]; then
-          PROJECT_CUR=${KEY#project:}; tui_project_detail $PROJECT_CUR; continue
+          PROJECT_CUR=${KEY#project:}
+          P_SELECTED=(); P_SELECTED[PROJECT_CUR]=1
+          tui_project_detail $PROJECT_CUR; continue
         fi
         case $KEY in
           q|Q|eof) break ;;
@@ -1575,21 +1882,28 @@ cmd_picker() {
           enter)
             if (( NAV_OPEN )); then
               tui_open_section $NAV_CURSOR
-            elif (( NAV_PAGE == 1 || NAV_PAGE == 2 )); then VIEW=picker
-            elif (( NAV_PAGE == 4 )); then
-              if (( PROJECT_LOADED )); then tui_project_detail $PROJECT_CUR; else tui_projects_scan; fi
+            elif (( NAV_PAGE == 1 )); then VIEW=picker
+            elif (( NAV_PAGE == 2 || NAV_PAGE == 4 )); then
+              if (( PROJECT_LOADED )); then
+                P_SELECTED=(); P_SELECTED[PROJECT_CUR]=1
+                tui_project_detail $PROJECT_CUR
+              elif (( NAV_PAGE == 2 )); then tui_smart_scan; else tui_projects_scan; fi
             else NAV_OPEN=1; fi
             continue ;;
           up|k|down|j|pgup|pgdn|home|end|g|G)
-            if (( NAV_PAGE == 4 && PROJECT_LOADED && ! NAV_OPEN )); then
+            if (( (NAV_PAGE == 2 || NAV_PAGE == 4) && PROJECT_LOADED && ${#P_PATH}>0 && ! NAV_OPEN )); then
               case $KEY in
                 up|k) (( PROJECT_CUR>1 )) && (( PROJECT_CUR-- )) ;;
                 down|j) (( PROJECT_CUR<${#P_PATH} )) && (( PROJECT_CUR++ )) ;;
                 home|g|pgup) PROJECT_CUR=1 ;;
                 *) PROJECT_CUR=${#P_PATH} ;;
               esac
-              (( PROJECT_CUR+3 < PANEL_OFF )) && PANEL_OFF=$(( PROJECT_CUR+3 ))
-              (( PROJECT_CUR+4 > PANEL_OFF+H-3 )) && PANEL_OFF=$((PROJECT_CUR+7-H))
+              local selected_panel_row=0 panel_row
+              for panel_row in ${(k)PROJECT_PANEL_ROWS}; do
+                [[ ${PROJECT_PANEL_ROWS[$panel_row]} == $PROJECT_CUR ]] && selected_panel_row=$panel_row
+              done
+              (( selected_panel_row<=PANEL_OFF )) && PANEL_OFF=$((selected_panel_row>0 ? selected_panel_row-1 : 0))
+              (( selected_panel_row>PANEL_OFF+H-3 )) && PANEL_OFF=$((selected_panel_row-H+3))
               continue
             fi
             if [[ $KEY == up || $KEY == down ]] && (( ! NAV_OPEN )); then
@@ -1611,7 +1925,20 @@ cmd_picker() {
               esac
             fi
             continue ;;
+          s) tui_open_section 2; continue ;;
+          f|m) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_projects_entire_mac; fi; continue ;;
+          x) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_selected_project_review; fi; continue ;;
+          b) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_selected_project_review preview; fi; continue ;;
+          v) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_projects_report; fi; continue ;;
+          space)
+            if (( (NAV_PAGE==2 || NAV_PAGE==4) && PROJECT_LOADED && ${#P_PATH}>0 )); then
+              local was_selected=${P_SELECTED[PROJECT_CUR]:-0}
+              P_SELECTED=(); P_SELECTED[PROJECT_CUR]=$((1-was_selected))
+              continue
+            fi
+            VIEW=picker; NAV_OPEN=0; picker_view ;;
           r)
+            if (( NAV_PAGE==2 )); then tui_smart_scan 1; continue; fi
             if (( NAV_PAGE == 4 )); then tui_projects_scan; continue; fi
             ;; # Share the picker's refresh action.
           '?'|h)
@@ -1619,7 +1946,7 @@ cmd_picker() {
               "Enter: open section or cleanup targets" "r: refresh scan" \
               "/: search cleanup targets" "q or Esc: quit"
             continue ;;
-          space|a|n|p|d|'/') VIEW=picker; NAV_OPEN=0; picker_view ;;
+          a|n|p|d|'/') VIEW=picker; NAV_OPEN=0; picker_view ;;
           *) continue ;;
         esac
       else
@@ -1710,8 +2037,7 @@ projects_clean() {
     mkdir -p -- "${lock:h}" && mkdir -- "$lock"
   ) 2>/dev/null || { print -u2 'maclean: another project cleanup holds the lock'; return 1; }
   {
-    ui_text "$dep"
-    print -r -- "Permanently remove $REPLY"
+    print -r -- "Permanently remove ${(q)dep}"
     print -r -- "Dependencies must be reinstalled. Instruction   ${P_RESTORE[i]}"
     print -r -- 'Type DELETE to approve this exact dependency directory'
     IFS= read -r approved < "$TTY" || return 1
@@ -1844,7 +2170,9 @@ _projects_process() {
 }
 
 _projects_protection() {
-  local project=$1 protected resolved
+  local project=$1 protected resolved ancestor identity suffix translated
+  local -A project_ancestors
+  (( ${#PROJECT_PROTECTED_PATHS} )) || { REPLY=no; return; }
   REPLY=no
   for protected in "${PROJECT_PROTECTED_PATHS[@]}"; do
     [[ $protected == /* ]] || { REPLY=unknown; return; }
@@ -1859,7 +2187,42 @@ _projects_protection() {
     if [[ $project == "$protected" || $project == "$protected/"* || $protected == "$project/"* ]]; then
       REPLY=yes; return
     fi
+    # APFS firmlinks need not resolve via :A. Pair identities with paths only
+    # after lexical checks, which also protect paths that do not exist yet.
+    if (( ! ${#project_ancestors} )); then
+      ancestor=${project:A}
+      while true; do
+        _projects_identity "$ancestor" || { REPLY=unknown; return; }
+        project_ancestors[$REPLY]=$ancestor
+        [[ $ancestor == / ]] && break
+        ancestor=${ancestor:h}
+      done
+    fi
+    ancestor=$resolved suffix=''
+    while true; do
+      if [[ -e $ancestor ]]; then
+        _projects_identity "$ancestor" || { REPLY=unknown; return; }
+        identity=$REPLY
+        if [[ -n ${project_ancestors[$identity]} ]]; then
+          translated="${project_ancestors[$identity]}$suffix"
+          translated=${translated:a}
+          if [[ $translated == / || $project == "$translated" ||
+                $project == "$translated/"* || $translated == "$project/"* ]]; then
+            REPLY=yes; return
+          fi
+        fi
+      elif [[ -L $ancestor ]]; then
+        # An unresolved link is not evidence that a protected location is safe.
+        REPLY=unknown; return
+      fi
+      [[ $ancestor == / ]] && break
+      # Missing children retain their suffix. Matching only their nearest
+      # existing parent would incorrectly protect unrelated sibling projects.
+      suffix="/${ancestor:t}$suffix"
+      ancestor=${ancestor:h}
+    done
   done
+  REPLY=no
 }
 
 _projects_workspace() {
@@ -2029,6 +2392,9 @@ _projects_inspect() {
     case $component in
       node_modules|vendor|.git|.pnpm|.pnpm-store|.yarn|.npm|.bun)
         reason='shared store, vendor or dependency ancestry is never a target' ;;
+      *.app|*.framework|*.bundle)
+        reason='Application bundle dependencies require application-managed maintenance'
+        P_PROTECTED[i]=yes ;;
     esac
   done
   _projects_physical "$project" || reason='project path contains a symlink'
@@ -2064,7 +2430,218 @@ _projects_walk() {
   return 0
 }
 
+# Full-device discovery deliberately grants no cleanup authority.
+typeset -ga P_SCAN_WARNINGS
+typeset -g P_SCAN_MODE=configured P_SCAN_STATUS=completed P_SCAN_LIMITED=0
+
+_projects_all_warning() {
+  (( P_SCAN_LIMITED++ ))
+  P_SCAN_STATUS=partial _P_SCAN_UNCERTAIN=1
+  if (( P_SCAN_LIMITED<=100 )); then
+    P_SCAN_WARNINGS+=("$*")
+    _projects_warning "${*//[[:cntrl:]]/?}"
+  elif (( P_SCAN_LIMITED==101 )); then
+    P_SCAN_WARNINGS+=("Further diagnostics omitted. The total count includes them.")
+  fi
+  return 0
+}
+
+# Inspect each mounted filesystem separately, including custom mount locations.
+_projects_all_roots() {
+  local root identity device listing line
+  local -a candidates=(/ /System/Volumes/Data /Volumes/*(N/))
+  local -A identities devices mounted
+  _P_ROOTS=()
+  if listing=$(LC_ALL=C mount 2>/dev/null); then
+    for line in "${(@f)listing}"; do
+      if [[ $line == *' on /'*' ('*')' ]]; then
+        root=${line#* on }
+        root=${root% \(*}
+        candidates+=("$root"); mounted[$root]=1
+      elif [[ -n $line ]]; then _projects_all_warning "A mount record could not be interpreted."; fi
+    done
+  else _projects_all_warning "Mount inventory unavailable. Using standard volume locations."; fi
+  for root in "${candidates[@]}"; do
+    if [[ ! -d $root ]]; then
+      [[ -n ${mounted[$root]} ]] && _projects_all_warning "Mounted root unavailable: ${(q)root}"
+      continue
+    fi
+    [[ ! -L $root ]] || continue
+    if ! _projects_physical "$root" || ! _projects_identity "$root"; then
+      _projects_all_warning "inaccessible scan root: ${(q)root}"; continue
+    fi
+    identity=$REPLY device=${REPLY%%:*}
+    [[ -n ${identities[$identity]:-} ]] && continue
+    if [[ $root != / && $root != /System/Volumes/Data && -n ${devices[$device]:-} ]]; then continue; fi
+    identities[$identity]=1 devices[$device]=1
+    _P_ROOTS+=("$root")
+  done
+  (( $#_P_ROOTS ))
+}
+
+_projects_all_progress() {
+  [[ -n ${PROJECT_PROGRESS_FILE:-} ]] || return 0
+  local progress_temp
+  progress_temp=$(mktemp "${PROJECT_PROGRESS_FILE}.XXXXXX") || return 0
+  print -r -- "root: $1 | roots completed: $2/$#_P_ROOTS | projects completed: $3" > "$progress_temp"
+  command mv -f -- "$progress_temp" "$PROJECT_PROGRESS_FILE" 2>/dev/null || command rm -f -- "$progress_temp"
+  return 0
+}
+
+projects_scan_all() {
+  setopt localoptions localtraps
+  unsetopt bgnice
+  P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
+  P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
+  P_SCAN_MODE=all P_SCAN_STATUS=completed P_SCAN_LIMITED=0 P_SCAN_WARNINGS=()
+  _P_SCAN_UNCERTAIN=0 _P_ROOTS=()
+  [[ ${PROJECT_INACTIVE_DAYS:-} == <-> ]] && (( PROJECT_INACTIVE_DAYS <= 365000 )) || return 1
+  [[ -z ${AGE_OPT:-} || $AGE_OPT == <-> ]] || return 1
+  [[ -z ${AGE_OPT:-} ]] || (( AGE_OPT <= 365000 )) || return 1
+  [[ ${PTYPE_OPT:-node} == node ]] || return 1
+  local tempdir='' child='' cancelled=0 root dep project identity root_identity rc i roots_done=0 projects_done=0 component blocked diagnostic=''
+  local -A seen
+  trap 'cancelled=1; P_SCAN_STATUS=cancelled; [[ -n $child ]] && kill -TERM "$child" 2>/dev/null' INT TERM HUP
+  {
+    _projects_all_roots || return 1
+    (( cancelled )) && return 130
+    tempdir=$(mktemp -d "${TMPDIR:-/tmp}/maclean-all.XXXXXX") || return 1
+    _projects_process_snapshot
+    for root in "${_P_ROOTS[@]}"; do
+      (( cancelled )) && return 130
+      _projects_all_progress "$root" "$roots_done" "$projects_done"
+      if [[ $root != /* || ! -d $root || ! -r $root || ! -x $root ]] || ! _projects_physical "$root" || ! _projects_identity "$root"; then
+        _projects_all_warning "invalid or inaccessible scan root: ${(q)root}"; continue
+      fi
+      root_identity=$REPLY
+      # -P is native find's physical traversal; -x bounds each root to its
+      # device, with no depth limit. Prune outer dependencies after emitting.
+      command find -P -x "$root" -type d \( -name .git -o -name vendor -o -name .pnpm -o -name .pnpm-store -o -name .yarn -o -name .bun -o -name .npm \) -prune -o -type d -name node_modules -print0 -prune > "$tempdir/paths" 2> "$tempdir/errors" &
+      child=$!
+      wait "$child"; rc=$?; child=''
+      (( cancelled )) && return 130
+      if [[ -s $tempdir/errors ]]; then
+        diagnostic=''
+        while IFS= read -ru 0 diagnostic || [[ -n $diagnostic ]]; do
+          _projects_all_warning "$diagnostic"; diagnostic=''
+        done < "$tempdir/errors"
+      elif (( rc!=0 )); then
+        _projects_all_warning "filesystem limits while scanning ${(q)root} (find status $rc)"
+      fi
+      while IFS= read -r -d '' dep; do
+        (( cancelled )) && return 130
+        project=${dep:h}
+        _projects_physical "$dep" || continue
+        # Also reject an explicitly enumerated root inside a dependency/store.
+        blocked=0
+        for component in "${(@s:/:)project}"; do
+          case $component in node_modules|vendor|.git|.pnpm|.pnpm-store|.yarn|.bun|.npm) blocked=1 ;; esac
+        done
+        (( blocked )) && continue
+        if ! _projects_identity "$project"; then
+          _projects_all_warning "project identity unavailable: ${(q)project}"; continue
+        fi
+        identity=$REPLY
+        [[ -n ${seen[$identity]:-} ]] && continue
+        seen[$identity]=1
+        P_PATH+=("$project") P_ROOT+=("$root") P_ROOT_IDENTITY+=("$root_identity")
+        i=$#P_PATH
+        _projects_inspect "$i" 2> "$tempdir/inspection-errors"
+        if (( P_KB[i]<0 )); then _projects_all_warning "Dependency measurement unavailable: ${(q)dep}"; fi
+        diagnostic=''
+        while IFS= read -ru 0 diagnostic || [[ -n $diagnostic ]]; do
+          _projects_all_warning "$diagnostic"; diagnostic=''
+        done < "$tempdir/inspection-errors"
+        if (( P_ELIGIBLE[i] )); then
+          P_REASON[i]='Whole-device discovery requires a fresh selected-project cleanup review.'
+        else P_REASON[i]="Whole-device discovery requires review. ${P_REASON[i]}"; fi
+        P_ELIGIBLE[i]=0
+        (( projects_done++ ))
+        _projects_all_progress "$root" "$roots_done" "$projects_done"
+      done < "$tempdir/paths"
+      (( roots_done++ ))
+      _projects_all_progress "$root" "$roots_done" "$projects_done"
+    done
+    (( cancelled )) && return 130
+    return 0
+  } always {
+    [[ -n $child ]] && { kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; }
+    [[ -n $tempdir ]] && command rm -rf -- "$tempdir"
+    if (( cancelled )); then P_SCAN_STATUS=cancelled; fi
+  }
+}
+
+# Fixed schema, NUL-delimited data only. Array names are program constants;
+# incoming text is never interpreted as shell syntax or variable names.
+projects_scan_export() {
+  local destination=$1 name value
+  local -a names=(P_PATH P_NAME P_MANAGER P_DEP P_KB P_ACTIVITY P_GIT P_WORKSPACE P_PROCESS P_PROTECTED P_RESTORE P_ELIGIBLE P_REASON P_IDENTITY P_ROOT P_ROOT_IDENTITY _P_ROOTS P_SCAN_WARNINGS _P_CWDS)
+  {
+    printf '%s\0' maclean-project-scan-v1 "$P_SCAN_MODE" "$P_SCAN_STATUS" "$P_SCAN_LIMITED" "$_P_SCAN_UNCERTAIN" "$_P_PROCESS_STATE"
+    for name in "${names[@]}"; do
+      local -a values=("${(@P)name}")
+      printf '%s\0' "$#values"
+      for value in "${values[@]}"; do printf '%s\0' "$value"; done
+    done
+  } > "$destination"
+}
+
+projects_scan_import() {
+  local source=$1 field mode scan_status limited uncertain process_state name count value extra fd i offset=1 rows=-1
+  local -a names=(P_PATH P_NAME P_MANAGER P_DEP P_KB P_ACTIVITY P_GIT P_WORKSPACE P_PROCESS P_PROTECTED P_RESTORE P_ELIGIBLE P_REASON P_IDENTITY P_ROOT P_ROOT_IDENTITY _P_ROOTS P_SCAN_WARNINGS _P_CWDS)
+  local -a flat counts
+  [[ -f $source && ! -L $source ]] || return 1
+  exec {fd}< "$source" || return 1
+  {
+    IFS= read -r -d '' field <&$fd && [[ $field == maclean-project-scan-v1 ]] || return 1
+    IFS= read -r -d '' mode <&$fd || return 1
+    IFS= read -r -d '' scan_status <&$fd || return 1
+    IFS= read -r -d '' limited <&$fd || return 1
+    IFS= read -r -d '' uncertain <&$fd || return 1
+    IFS= read -r -d '' process_state <&$fd || return 1
+    [[ $mode == (all|configured) && $scan_status == (completed|partial|cancelled) && $limited == <-> && $uncertain == [01] && $process_state == (clear|unknown) ]] || return 1
+    for name in "${names[@]}"; do
+      IFS= read -r -d '' count <&$fd || return 1
+      [[ $count == <-> && ${#count} -le 7 ]] && (( count <= 1000000 )) || return 1
+      if [[ $name == P_PATH ]]; then rows=$count; fi
+      [[ $name == (_P_ROOTS|P_SCAN_WARNINGS|_P_CWDS) ]] || (( count == rows )) || return 1
+      counts+=("$count")
+      for (( i=0; i<count; i++ )); do
+        IFS= read -r -d '' value <&$fd || return 1
+        case $name in
+          P_PATH|P_ROOT|_P_ROOTS) [[ $value == /* ]] || return 1 ;;
+          P_KB) [[ $value == <-> || $value == -1 ]] || return 1 ;;
+          P_ACTIVITY) [[ $value == <-> ]] || return 1 ;;
+          P_ELIGIBLE) [[ $value == [01] ]] || return 1 ;;
+        esac
+        flat+=("$value")
+      done
+    done
+    extra=''
+    if IFS= read -r -d '' extra <&$fd || [[ -n $extra ]]; then return 1; fi
+    # Commit only after every field and the end of stream have validated.
+    for (( i=1; i <= $#names; i++ )); do
+      count=$counts[i] name=$names[i]
+      local -a values=()
+      (( count )) && values=("${(@)flat[offset,offset+count-1]}")
+      set -A "$name" "${values[@]}"
+      (( offset += count ))
+    done
+    P_SCAN_MODE=$mode P_SCAN_STATUS=$scan_status P_SCAN_LIMITED=$limited
+    _P_SCAN_UNCERTAIN=$uncertain _P_PROCESS_STATE=$process_state
+    if [[ $mode == all ]]; then
+      for (( i=1; i <= $#P_PATH; i++ )); do P_ELIGIBLE[i]=0; done
+    fi
+    return 0
+  } always {
+    exec {fd}<&-
+  }
+}
+
+
 projects_scan() {
+  if (( ${PALL_OPT:-0} )); then projects_scan_all; return $?; fi
+  P_SCAN_MODE=configured P_SCAN_STATUS=completed P_SCAN_LIMITED=0 P_SCAN_WARNINGS=()
   P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
   P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
   _P_SCAN_UNCERTAIN=0 _P_ROOTS=()
@@ -2103,6 +2680,14 @@ projects_scan() {
 
 projects_validate() {
   local i=$1 original root project device ancestor
+  local -a PROJECT_PROTECTED_PATHS=("${PROJECT_PROTECTED_PATHS[@]}"
+    /Applications "$HOME/Applications" "$L/Application Support" "$L/Containers" "$L/Group Containers")
+  if (( ${PALL_OPT:-0} )) || [[ ${P_SCAN_MODE:-configured} == all ]]; then
+    if [[ $i == <-> ]] && (( i >= 1 && i <= $#P_PATH )); then
+      P_ELIGIBLE[i]=0 P_REASON[i]='full-device discovery is read-only'
+    fi
+    return 1
+  fi
   [[ $i == <-> ]] && (( i >= 1 && i <= $#P_PATH )) || return 1
   original=$P_IDENTITY[i] root=$P_ROOT[i] project=$P_PATH[i]
   P_ELIGIBLE[i]=0
@@ -2139,7 +2724,21 @@ projects_output() {
       root_first=0
       projects_json_string "${scan_root:a}"; print -rn -- "$REPLY"
     done
-    printf '%s%d%s' '],"max_depth":' "$PROJECT_SCAN_MAX_DEPTH" ',"cross_volumes":false,"follow_directory_symlinks":false},"projects":['
+    print -rn -- '],"max_depth":'
+    if [[ ${P_SCAN_MODE:-configured} == all ]]; then print -rn -- null
+    else print -rn -- "$PROJECT_SCAN_MAX_DEPTH"; fi
+    print -rn -- ',"mode":'
+    projects_json_string "${P_SCAN_MODE:-configured}"; print -rn -- "$REPLY"
+    print -rn -- ',"status":'
+    projects_json_string "${P_SCAN_STATUS:-completed}"; print -rn -- "$REPLY"
+    print -rn -- ',"limited_locations":'${P_SCAN_LIMITED:-0}',"warnings":['
+    local warning warning_first=1
+    for warning in "${P_SCAN_WARNINGS[@]}"; do
+      (( warning_first )) || print -rn -- ','
+      warning_first=0
+      projects_json_string "$warning"; print -rn -- "$REPLY"
+    done
+    print -rn -- '],"cross_volumes":false,"follow_directory_symlinks":false},"projects":['
     for (( i=1; i <= $#P_PATH; i++ )); do
       (( first )) || print -rn -- ','
       first=0
@@ -2164,7 +2763,11 @@ projects_output() {
   else
     value="Folders   ${(j:, :)_P_ROOTS}"
     print -r -- "${value//[[:cntrl:]]/ }"
-    print -r -- "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped"
+    if [[ ${P_SCAN_MODE:-configured} == all ]]; then
+      print -r -- "Entire Mac | No depth limit | ${P_SCAN_STATUS:-completed} | Read-only"
+      print -r -- "Reported limitations   ${P_SCAN_LIMITED:-0}"
+      for value in "${P_SCAN_WARNINGS[@]}"; do print -r -- "${value//[[:cntrl:]]/ }"; done
+    else print -r -- "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped"; fi
     print -r -- "Projects: $#P_PATH (inactivity is observed evidence, never proof of disuse)"
     for (( i=1; i <= $#P_PATH; i++ )); do
       value="$P_NAME[i] | $P_MANAGER[i] | $P_KB[i] KB | $P_PATH[i]"
@@ -2185,8 +2788,17 @@ cmd_projects() {
   case $action in
     scan)
       local PROOT_OPT=${PPATH_OPT:-$PROOT_OPT} PPATH_OPT=''
-      projects_scan && projects_output ;;
-    clean) projects_scan || return; projects_clean ;;
+      if (( PALL_OPT )); then
+        [[ -z $PROOT_OPT ]] || bad_opt "--all cannot be combined with --path or --root"
+        local scan_exit=0
+        projects_scan_all || scan_exit=$?
+        if (( scan_exit!=0 )) && [[ $P_SCAN_STATUS != cancelled ]]; then P_SCAN_STATUS=failed; fi
+        projects_output
+        return $scan_exit
+      else projects_scan && projects_output; fi ;;
+    clean)
+      (( PALL_OPT )) && bad_opt "--all is read-only and applies to projects scan"
+      projects_scan || return; projects_clean ;;
     *) _projects_warning 'usage: projects [scan|clean]'; return 1 ;;
   esac
 }
