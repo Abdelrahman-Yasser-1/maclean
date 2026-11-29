@@ -60,7 +60,7 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 |---|---|
 | **1 Overview** | Free disk space, how much you can free safely (no double counting), and a short "Worth a look" list. **Enter** opens Clean up; **a** selects every safe cache. |
 | **2 Clean up** | One list of everything maclean can remove: caches, project `node_modules`, folders left by deleted apps and stale provisioning profiles. Filter chips: All, Safe, Careful, Projects, Leftovers, Profiles, Selected. |
-| **3 Certificates** | Signing certificates, Apple intermediates and provisioning profiles, with "What to do" for the focused row. Certificates are report only; expired, orphaned and superseded profiles can be selected and moved to the Trash. |
+| **3 Certificates** | Signing certificates, Apple intermediates and provisioning profiles, with "What to do" for the focused row. Certificates are report only; your expired and replaced profiles can be selected and moved to the Trash. |
 | **4 History** | What maclean cleaned and how much it freed. |
 | **5 Settings** | Dry run, age for "not used" items, size cache, the weekly schedule, mouse and symbols. Changes last for this session; **e** opens the config file. |
 
@@ -108,7 +108,7 @@ The full list, with the exact command each target runs, is in [docs/targets.md](
 | Android and Java | Gradle caches, old build-tools, old NDK versions `!`, system images no emulator uses `!` |
 | Python | uv, pip |
 | Other tools | Homebrew, Rust crates, Go build cache, unused Docker data `!` |
-| Certificates and profiles | Expired, orphaned and superseded provisioning profiles `!` (moved to the Trash; certificates are never removed) |
+| Certificates and profiles | Your expired and replaced provisioning profiles `!` (moved to the Trash; certificates are never removed) |
 | Apps and system | A downloaded VS Code update, logs older than 7 days, emptying the Trash `!` |
 | Leftovers | Folders in `~/Library` that match no installed app ([how it works](docs/leftovers.md)) |
 

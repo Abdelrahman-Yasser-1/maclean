@@ -23,7 +23,7 @@ maclean reads `security find-identity -p codesigning`, which lists every certifi
 | `expired` | Past its end date (`CSSMERR_TP_CERT_EXPIRED`) | Create a new one in Xcode, then remove the old one in Keychain Access |
 | `revoked` | Apple revoked it (`CSSMERR_TP_CERT_REVOKED`) | Create a new certificate in Xcode |
 | `untrusted` | macOS doesn't trust the chain, usually because the Apple WWDR intermediate is missing | Install the intermediate from [apple.com/certificateauthority](https://www.apple.com/certificateauthority/) |
-| `no-key` | An Apple Development, Distribution or Developer ID certificate whose private key is not on this Mac | Import the `.p12` from the Mac that created it, or create a new certificate in Xcode. If a newer certificate with the same name works, this is a leftover you can remove in Keychain Access |
+| `no-key` | An Apple Development, Distribution or Developer ID certificate whose private key is not on this Mac. Common for team certificates whose key lives on a teammate's Mac or a build server, so it is reported for information and never counts as a problem | Nothing if someone else signs with it. To sign on this Mac, import the `.p12` from the Mac that created it. If a newer certificate with the same name works, this is a leftover you can remove in Keychain Access |
 | `duplicate` | An older certificate with the same name as a newer valid one. Xcode may pick either | Remove the older one in Keychain Access |
 | `not-apple` | Self-signed (made with Certificate Assistant) or issued by another CA. Fine for local tools, but it can't sign apps for devices or the App Store | Nothing, unless you expected Xcode to use it |
 | `key-unusable` | Only with `--test-signing`: signing failed with `errSecInternalComponent`, so the private key is damaged or inaccessible | Create a new certificate in Xcode, then download your profiles again |
@@ -41,11 +41,11 @@ Profiles in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Develo
 | `ok` | Valid, and at least one of its certificates has a private key on this Mac |
 | `expiring` | Expires within `CERT_WARN_DAYS`. Xcode renews automatically managed profiles |
 | `expired` | Past its expiration date |
-| `orphaned` | None of its certificates has a private key in your keychain, so it can't be used to sign on this Mac |
-| `superseded` | A newer profile (by creation date) with the same name and team exists |
+| `orphaned` | None of its certificates has a private key on this Mac. Often a teammate's profile, or one an app or MDM installed. Reported for information: not a problem, and never moved to the Trash |
+| `superseded` | A newer profile (by creation date) with the same name, team and app ID exists, and that newer profile itself works on this Mac (not expired, and one of its certificates has a private key here) |
 | `unreadable` | macOS can't decode the file |
 
-When the keychain can't be read, no profile is called orphaned. The same profile (same UUID) in both folders is not treated as superseded.
+When the keychain can't be read, or lists no signing identities at all (a new Mac, CI, or a keychain outside the search list), maclean can't tell which profiles work, so none is called orphaned and none is stale. The same profile (same UUID) in both folders, or the same file reached through a symlinked folder, counts once. Dates are parsed the same way in every locale.
 
 ## Testing that a key really works
 
@@ -60,7 +60,7 @@ maclean clean profiles-stale -n   # show what would happen
 maclean clean profiles-stale      # move them to the Trash after one confirmation
 ```
 
-`profiles-stale` moves expired, orphaned and superseded profiles to the Trash. Expiring and unreadable profiles are kept. It is marked **!**, so `a` in the app, the `all-safe` profile and schedules never select it. Download a profile again in Xcode → Settings → Accounts → Download Manual Profiles, or let automatic signing fetch it.
+`profiles-stale` moves your expired and superseded profiles to the Trash. "Yours" means the profile's team matches a signing certificate on this Mac, so profiles of other teams (for example ones an MDM or an app installed) are never moved. Orphaned, expiring and unreadable profiles are kept. `-n` and the confirmation list each profile by name and status. A profile with `--yes` (as schedules use) never runs careful targets such as this one, so name it explicitly. It is marked **!**, so `a` in the app, the `all-safe` profile and schedules never select it. Download a profile again in Xcode → Settings → Accounts → Download Manual Profiles, or let automatic signing fetch it.
 
 In the interactive app, screen **3 Certificates** shows the same report with a "What to do" line for the focused row. Space selects individual stale profiles (certificates and working profiles can't be selected), and the selection also shows in Clean up › Profiles. After the review and a typed `y`, maclean collects the data again and moves each profile that is still stale, with the same checks as `profiles-stale` (a plain file directly inside one of the two profile folders, moved only to `~/.Trash`). `--test-signing` never runs from the app.
 
@@ -68,7 +68,7 @@ In the interactive app, screen **3 Certificates** shows the same report with a "
 
 | Code | Meaning |
 |---|---|
-| `0` | Nothing needs attention (statuses `ok`, `expiring` and `not-apple` only) |
+| `0` | Nothing needs attention (statuses `ok`, `expiring`, `not-apple`, `no-key` and `orphaned` only) |
 | `3` | At least one problem: any other status, or a missing WWDR intermediate while Apple-issued certificates are present |
 | `1` or `2` | maclean itself failed, or the options were wrong |
 

@@ -25,7 +25,7 @@ The `light` profile by default:
 - A downloaded VS Code update
 - Old Android build-tools
 
-It never cleans caches you use every day, such as npm or Gradle. Those would only download again on your next build. It also never includes targets marked `!`.
+It never cleans caches you use every day, such as npm or Gradle. Those would only download again on your next build. It also never includes targets marked `!`: when a profile runs with `--yes`, as schedules do, its careful targets are skipped, and `maclean schedule` says which ones.
 
 To schedule something else, pass `-p PROFILE`, or set `SCHEDULE_PROFILE` in `~/.config/maclean/config.zsh`. You can also make your own profile for it. See [configuration.md](configuration.md).
 

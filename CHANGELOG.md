@@ -10,13 +10,14 @@
 - New Certificates screen: report-only certificate and intermediate health with "What to do", and stale provisioning profiles that join the selection and move to the Trash after review.
 - The review groups items by consequence (Deletes data, Moves to Trash, Rebuilds on its own, Not included, Separate approval) and still accepts a typed y only on its last page. After a cleanup the app measures again and returns to Clean up.
 - Blocked projects say why (`! In use`, `! Can't check`, `! Protected`…) and can't be selected. Settings can toggle dry run, age, size cache, mouse, symbols and the weekly schedule for the session.
+- Fixed: certificate dates parse in every locale; symlinked profile folders no longer list profiles twice; profiles run with `--yes` (schedules) skip careful targets; `-n` and the confirmation list the profiles `profiles-stale` would move; Trash moves report "Moved N items to the Trash" instead of "Freed about 0 KB".
 - Fixed: Esc followed quickly by another key no longer swallows that key; demo mode shows the same free space everywhere; `maclean certs` no longer fails when the keychain or profile list is empty.
 
 ### Code signing
 
 - `maclean certs [--json] [--test-signing]` checks signing identities, private keys, Apple WWDR intermediates and provisioning profiles, with a one-line hint for each problem. It exits 3 when problems are found. JSON uses `"schema":1`.
 - `--test-signing` (opt-in) signs a temporary copy of `/usr/bin/true` with each identity to catch keys that fail with `errSecInternalComponent`.
-- New careful target `profiles-stale` moves expired, orphaned and superseded provisioning profiles to the Trash. Certificates and keys are never touched.
+- New careful target `profiles-stale` moves your expired and superseded provisioning profiles to the Trash (only profiles of a team you have a certificate for, and only superseded by a newer profile that works here for the same app). Orphaned profiles and certificates without their key here are reported for information, never trashed and never counted as problems. A keychain that lists no identities means "can't tell". Certificates and keys are never touched.
 - `maclean doctor` has a Code signing summary. `CERT_WARN_DAYS` sets how early expiry warnings start (default 30).
 
 - Add cancellable whole-device dependency discovery with mounted-volume enumeration and permission reports.

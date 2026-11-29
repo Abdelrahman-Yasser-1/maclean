@@ -71,7 +71,7 @@ Android emulators themselves are not a target, because they hold your data. Dele
 
 | ID | What | Command | After cleaning |
 |---|---|---|---|
-| `profiles-stale` **!** | Provisioning profiles that are expired, orphaned (no certificate with a private key on this Mac) or superseded (a newer profile with the same name and team exists), in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Developer/Xcode/UserData/Provisioning Profiles` | Moves those files to the Trash | Download a profile again in Xcode, or let automatic signing fetch it. Expiring and unreadable profiles are kept. |
+| `profiles-stale` **!** | Your provisioning profiles (team matches a certificate on this Mac) that are expired or superseded (a newer, working profile with the same name, team and app ID exists), in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Developer/Xcode/UserData/Provisioning Profiles` | Moves those files to the Trash | Download a profile again in Xcode, or let automatic signing fetch it. Orphaned, expiring and unreadable profiles, and other teams' profiles, are kept. |
 
 Certificates and private keys are never removed. `maclean certs` reports what is wrong with them and what to do. See [certificates.md](certificates.md).
 
