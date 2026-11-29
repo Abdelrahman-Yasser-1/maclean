@@ -39,7 +39,8 @@ UI_ICONS=auto                # set to ascii for plain terminal glyphs
 CACHE_TTL=600                # reuse measured sizes for this many seconds
 MIN_LEFTOVER_KB=1024         # leftovers smaller than 1 MB are not worth showing
 SCHEDULE_PROFILE=light       # profile that scheduled runs clean
-CAREFUL=(sim-erase sim-stale docker trash android-images android-ndk-old)  # remove data, not just caches
+CERT_WARN_DAYS=30            # maclean certs: warn this many days before a certificate or profile expires
+CAREFUL=(sim-erase sim-stale docker trash android-images android-ndk-old profiles-stale)  # remove data, not just caches
 
 # Profiles: named sets of targets. Add your own with `profile NAME id id ...`.
 typeset -A PROFILES PROFILE_DESC
@@ -69,6 +70,9 @@ ${B}Usage${N}
   maclean clean -p PROFILE       clean a profile, e.g. maclean clean -p web
   maclean leftovers [-t]         folders of apps you no longer have (-t: move to Trash)
   maclean doctor                 disk report: biggest folders, backups, snapshots
+  maclean certs [--json] [--test-signing]
+                                 check signing certificates and provisioning profiles
+                                 (exit 3 when problems are found)
   maclean profiles               list profiles
   maclean schedule weekly|daily|monthly|off|status|run
                                  clean a profile automatically (default: $SCHEDULE_PROFILE)
@@ -90,7 +94,8 @@ ${B}Options${N}
       --all              discover dependencies across accessible Mac volumes
       --root PATH        approved project scan root override
       --type node        project ecosystem filter
-      --json             machine-readable output (scan, projects)
+      --json             machine-readable output (scan, projects, certs)
+      --test-signing     certs: also try signing with each identity (may show a keychain dialog)
       --no-color         plain output (NO_COLOR=1 works too)
 
 ${B}Config${N}  ($CONFIG_DIR)
@@ -101,7 +106,7 @@ EOF
 }
 
 # ---------------------------------------------------------------- options --
-DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0 FRESH=0 NOTIFY=0 CHECK=0
+DRY=0 YES=0 TRASH=0 JSON=0 PLAIN=0 FRESH=0 NOTIFY=0 CHECK=0 TESTSIGN=0
 CMD= AGE_OPT= PROFILE_OPT=
 PROOT_OPT= PPATH_OPT= PTYPE_OPT= PALL_OPT=0
 typeset -a ARGS
@@ -123,6 +128,7 @@ while (( $# )); do
     --notify)      NOTIFY=1 ;;
     --check)       CHECK=1 ;;
     --json)        JSON=1 ;;
+    --test-signing) TESTSIGN=1 ;;
     --no-color)    PLAIN=1 ;;
     -o|--older-than) shift; [[ $1 == <-> ]] || bad_opt "--older-than needs a number of days"; AGE_OPT=$1 ;;
     --older-than=*)  AGE_OPT=${1#*=}; [[ $AGE_OPT == <-> ]] || bad_opt "--older-than needs a number of days" ;;
@@ -141,6 +147,7 @@ if [[ -n $PPATH_OPT$PROOT_OPT$PTYPE_OPT && $CMD != projects ]]; then
 fi
 
 (( PALL_OPT )) && [[ $CMD != projects ]] && bad_opt "--all applies to projects scan"
+(( TESTSIGN )) && [[ $CMD != certs ]] && bad_opt "--test-signing applies to certs"
 
 [[ -f $CONFIG_FILE ]] && source "$CONFIG_FILE"
 [[ -n $AGE_OPT ]] && AGE_DAYS=$AGE_OPT
@@ -303,6 +310,12 @@ define_targets() {
   target "Other tools" go "Go build cache" "$L/Caches/go-build" 'go clean -cache' go
   target "Other tools" docker "Docker unused data" "" 'docker system prune -f' docker \
     "stopped containers, dangling images (needs Docker running)"
+
+  # Certificates & profiles: only provisioning profile files, moved to the Trash.
+  # Certificates and keys are never touched (see the certificates section).
+  target "Certificates & profiles" profiles-stale "Expired, orphaned and superseded provisioning profiles" "" \
+    'certs_trash_stale' "" "moves to Trash; see maclean certs" 'certs_stale_kb'
+  (( ${CAREFUL[(Ie)profiles-stale]} )) || CAREFUL+=(profiles-stale)
 
   # Apps
   target Apps vscode-update "VS Code downloaded update" "$L/Caches/com.microsoft.VSCode.ShipIt" \
@@ -799,6 +812,16 @@ cmd_doctor() {
   local -a copies=(${(u)$(whence -ap maclean 2>/dev/null)})
   (( ${#copies} > 1 )) && { print "    ${Y}maclean is installed ${#copies} times:${N} ${copies/#$HOME/~}. ${D}The first one runs. Remove the others to avoid confusion.${N}"; found=1; }
   (( found )) || print "    ${G}Nothing else stands out.${N}"
+
+  print "\n  ${C}${B}CODE SIGNING${N}"
+  certs_collect
+  local cert_bad=0 prof_bad=0 i
+  for i in {1..$#CERT_STATUS}; do certs_problem ${CERT_STATUS[i]} && (( cert_bad++ )); done
+  for i in {1..$#PROF_STATUS}; do certs_problem ${PROF_STATUS[i]} && (( prof_bad++ )); done
+  print "    ${#CERT_SHA1} signing certificate(s), $cert_bad need attention · ${#PROF_PATH} provisioning profile(s), $prof_bad need attention"
+  [[ -n $CERTS_WWDR_HINT ]] && print "    ${Y}$CERTS_WWDR_HINT${N}"
+  if (( CERTS_PROBLEMS )); then print "    ${D}Details and what to do: maclean certs${N}"
+  else print "    ${G}Code signing looks healthy.${N} ${D}(maclean certs for details)${N}"; fi
   print ""
 }
 
@@ -2090,6 +2113,556 @@ projects_clean() {
   return $result
 }
 
+# ------------------------------------------------------- certificates --
+# Code-signing health: signing identities, Apple WWDR intermediates and
+# provisioning profiles. Everything here is read-only. The one exception is
+# certs_trash_stale (target profiles-stale), which moves provisioning profile
+# files to the Trash. maclean never deletes, changes, imports or exports
+# certificates or keys, never unlocks a keychain and never asks for a password.
+#
+# Data contract, filled by certs_collect (1-based parallel arrays, safe to read
+# from any UI; nothing is printed):
+#   Signing certificates
+#     CERT_SHA1      40 hex digits, upper case
+#     CERT_NAME      common name, e.g. "Apple Development: Jane Appleseed (ABCDE12345)"
+#     CERT_KIND      text before the colon ("Apple Development", "Developer ID Application"…),
+#                    or "self-signed" / "other" for identities Apple did not issue
+#     CERT_TEAM      team ID (subject OU), may be empty
+#     CERT_ISSUED    epoch seconds, 0 when unknown
+#     CERT_EXPIRES   epoch seconds, 0 when unknown
+#     CERT_KEY       1 when the private key is in a keychain (it is a signing identity), else 0
+#     CERT_REASON    why macOS rejects it (CSSMERR_TP_CERT_EXPIRED…), empty when valid
+#     CERT_SIGNTEST  "" (not run), passed, failed, key-unusable (only with --test-signing)
+#     CERT_STATUS    ok expiring expired revoked untrusted no-key duplicate not-apple key-unusable
+#     CERT_HINT      one line of what to do, empty for ok
+#   Apple Worldwide Developer Relations intermediates (login and System keychains)
+#     WWDR_NAME WWDR_GEN (G3, G6…) WWDR_EXPIRES WWDR_KEYCHAIN (login|System)
+#     WWDR_STATUS    ok expired
+#     CERTS_WWDR_OK       1 when at least one non-expired WWDR intermediate exists
+#     CERTS_WWDR_MISSING  generations that issued a certificate here but are not installed
+#     CERTS_WWDR_HINT     what to do, empty when nothing is wrong
+#   Provisioning profiles (CERT_PROFILE_DIRS)
+#     PROF_PATH PROF_NAME PROF_UUID PROF_APPID PROF_TEAM
+#     PROF_CREATED PROF_EXPIRES  epoch seconds, 0 when unknown
+#     PROF_CERTS     comma-separated SHA-1s of its DeveloperCertificates
+#     PROF_KB        size on disk in KB
+#     PROF_STATUS    ok expiring expired orphaned superseded unreadable
+#     PROF_HINT      one line of what to do, empty for ok
+#   Summary
+#     CERTS_KEYCHAIN_OK  0 when the identity list could not be read; profiles are
+#                        then never called orphaned
+#     CERTS_PROBLEMS     how many entries need attention (see certs_problem)
+#     CERTS_STALE_KB     size of the profiles that profiles-stale would move to the Trash
+# Statuses that count as problems: everything except ok, expiring and not-apple,
+# plus a missing WWDR intermediate when Apple-issued certificates are present.
+typeset -ga CERT_SHA1 CERT_NAME CERT_KIND CERT_TEAM CERT_ISSUED CERT_EXPIRES CERT_KEY CERT_REASON CERT_SIGNTEST CERT_STATUS CERT_HINT
+typeset -ga WWDR_NAME WWDR_GEN WWDR_EXPIRES WWDR_KEYCHAIN WWDR_STATUS CERTS_WWDR_MISSING
+typeset -ga PROF_PATH PROF_NAME PROF_UUID PROF_APPID PROF_TEAM PROF_CREATED PROF_EXPIRES PROF_CERTS PROF_KB PROF_STATUS PROF_HINT
+CERTS_KEYCHAIN_OK=1 CERTS_WWDR_OK=0 CERTS_WWDR_HINT= CERTS_PROBLEMS=0 CERTS_STALE_KB=0
+CERT_PROFILE_DIRS=("$L/MobileDevice/Provisioning Profiles" "$DEV/Xcode/UserData/Provisioning Profiles")
+CERT_WWDR_CN="Apple Worldwide Developer Relations Certification Authority"
+CERT_DEV_RE='^(Apple Development|Apple Distribution|iPhone Developer|iPhone Distribution|Mac Developer|Mac App Distribution|Mac Installer Distribution|Developer ID Application|Developer ID Installer|3rd Party Mac Developer Application|3rd Party Mac Developer Installer): '
+CERT_XCODE_HINT="Xcode → Settings → Accounts → Manage Certificates"
+
+# Every external call goes through these, so tests can inject fake binaries.
+_cert_security() { "${MACLEAN_SECURITY:-/usr/bin/security}" "$@"; }
+_cert_openssl()  { "${MACLEAN_OPENSSL:-/usr/bin/openssl}" "$@"; }
+_cert_codesign() { "${MACLEAN_CODESIGN:-/usr/bin/codesign}" "$@"; }
+
+_cert_epoch() {  # "Nov  9 12:00:00 2027 GMT" -> epoch seconds in REPLY (0 when unparsable)
+  local TZ=UTC
+  REPLY=0
+  strftime -r -s REPLY '%b %d %H:%M:%S %Y GMT' "$1" 2>/dev/null || REPLY=0
+  [[ $REPLY == <-> ]] || REPLY=0
+}
+_cert_date() { (( $1 > 0 )) && strftime '%Y-%m-%d' "$1" || print -n unknown; }
+_cert_days() { print -n $(( ($1 - EPOCHSECONDS) / 86400 )); }
+certs_problem() { [[ $1 != (ok|expiring|not-apple) ]]; }
+certs_stale() { [[ ${PROF_STATUS[$1]} == (expired|orphaned|superseded) ]]; }
+
+_certs_reset() {
+  CERT_SHA1=() CERT_NAME=() CERT_KIND=() CERT_TEAM=() CERT_ISSUED=() CERT_EXPIRES=() CERT_KEY=()
+  CERT_REASON=() CERT_SIGNTEST=() CERT_STATUS=() CERT_HINT=()
+  WWDR_NAME=() WWDR_GEN=() WWDR_EXPIRES=() WWDR_KEYCHAIN=() WWDR_STATUS=() CERTS_WWDR_MISSING=()
+  PROF_PATH=() PROF_NAME=() PROF_UUID=() PROF_APPID=() PROF_TEAM=() PROF_CREATED=() PROF_EXPIRES=()
+  PROF_CERTS=() PROF_KB=() PROF_STATUS=() PROF_HINT=()
+  CERTS_KEYCHAIN_OK=1 CERTS_WWDR_OK=0 CERTS_WWDR_HINT= CERTS_PROBLEMS=0 CERTS_STALE_KB=0
+}
+
+_cert_add() {  # sha name kind team issued expires key reason status hint
+  CERT_SHA1+=("$1") CERT_NAME+=("${2//[[:cntrl:]]/?}") CERT_KIND+=("$3") CERT_TEAM+=("${4//[[:cntrl:]]/?}") CERT_ISSUED+=("$5")
+  CERT_EXPIRES+=("$6") CERT_KEY+=("$7") CERT_REASON+=("$8") CERT_STATUS+=("$9") CERT_HINT+=("${10}")
+  CERT_SIGNTEST+=("")
+}
+_prof_add() {  # path name uuid appid team created expires certs kb status hint
+  PROF_PATH+=("$1") PROF_NAME+=("${2//[[:cntrl:]]/?}") PROF_UUID+=("${3//[[:cntrl:]]/?}")
+  PROF_APPID+=("${4//[[:cntrl:]]/?}") PROF_TEAM+=("${5//[[:cntrl:]]/?}")
+  PROF_CREATED+=("$6") PROF_EXPIRES+=("$7") PROF_CERTS+=("$8") PROF_KB+=("$9") PROF_STATUS+=("${10}") PROF_HINT+=("${11}")
+}
+
+# Made-up data for MACLEAN_DEMO=1 (README GIF); nothing here comes from this Mac.
+_certs_demo() {
+  local now=$EPOCHSECONDS d=86400 pd="${CERT_PROFILE_DIRS[2]}"
+  _cert_add 1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D "Apple Development: Jane Appleseed (ABCDE12345)" "Apple Development" \
+    ABCDE12345 $(( now - 40*d )) $(( now + 325*d )) 1 "" ok ""
+  _cert_add 2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E "Apple Development: Jane Appleseed (ABCDE12345)" "Apple Development" \
+    ABCDE12345 $(( now - 400*d )) $(( now - 35*d )) 1 CSSMERR_TP_CERT_EXPIRED expired \
+    "Expired. Create a new one in $CERT_XCODE_HINT; you can then remove this one in Keychain Access."
+  _cert_add 3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F "Apple Distribution: Example Studio LLC (ABCDE12345)" "Apple Distribution" \
+    ABCDE12345 $(( now - 340*d )) $(( now + 21*d )) 1 "" expiring "Expires in 21 days. Renew it in $CERT_XCODE_HINT."
+  _cert_add 4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F70 "Developer ID Application: Example Studio LLC (ABCDE12345)" "Developer ID Application" \
+    ABCDE12345 $(( now - 200*d )) $(( now + 1600*d )) 0 "" no-key \
+    "The private key is not on this Mac, so it can't sign. Import the .p12 from the Mac that made it, or create a new certificate in $CERT_XCODE_HINT."
+  _cert_add 5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F7081 "Local Signing CA" "self-signed" "" $(( now - 90*d )) $(( now + 275*d )) 1 \
+    CSSMERR_TP_NOT_TRUSTED not-apple "Self-signed (Certificate Assistant). Fine for local tools, but it can't sign apps for devices or the App Store."
+  if (( ${TESTSIGN:-0} )); then
+    CERT_SIGNTEST[1]=key-unusable CERT_STATUS[1]=key-unusable
+    CERT_HINT[1]="Its private key can't be used (errSecInternalComponent). Create a new Apple Development certificate in $CERT_XCODE_HINT, then download your profiles again."
+    CERT_SIGNTEST[3]=passed
+  fi
+  WWDR_NAME=("$CERT_WWDR_CN" "$CERT_WWDR_CN") WWDR_GEN=(G3 G1) WWDR_KEYCHAIN=(System login)
+  WWDR_EXPIRES=($(( now + 1180*d )) $(( now - 1010*d ))) WWDR_STATUS=(ok expired) CERTS_WWDR_OK=1
+  _prof_add "$pd/0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0.mobileprovision" "iOS Team Provisioning Profile: com.example.notes" \
+    0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0 ABCDE12345.com.example.notes ABCDE12345 $(( now - 40*d )) $(( now + 325*d )) \
+    1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D 16 ok ""
+  _prof_add "$pd/1E2D3C4B-5A69-7887-96A5-B4C3D2E1F00F.mobileprovision" "iOS Team Provisioning Profile: com.example.notes" \
+    1E2D3C4B-5A69-7887-96A5-B4C3D2E1F00F ABCDE12345.com.example.notes ABCDE12345 $(( now - 390*d )) $(( now - 25*d )) \
+    2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E 16 expired "Expired. Download it again in Xcode or remove it (maclean clean profiles-stale)."
+  _prof_add "$pd/2D3C4B5A-6978-8796-A5B4-C3D2E1F00F1E.mobileprovision" "Notes App Store" \
+    2D3C4B5A-6978-8796-A5B4-C3D2E1F00F1E ABCDE12345.com.example.notes ABCDE12345 $(( now - 120*d )) $(( now + 245*d )) \
+    6F708192A3B4C5D6E7F8091A2B3C4D5E6F708192 20 orphaned \
+    "None of its certificates has a private key on this Mac. Download it again in Xcode or remove it."
+  _prof_add "$pd/3C4B5A69-7887-96A5-B4C3-D2E1F00F1E2D.mobileprovision" "Notes Ad Hoc" \
+    3C4B5A69-7887-96A5-B4C3-D2E1F00F1E2D ABCDE12345.com.example.notes ABCDE12345 $(( now - 300*d )) $(( now + 65*d )) \
+    3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F 16 superseded "A newer profile with the same name exists. Remove this one."
+  _prof_add "$pd/4B5A6978-8796-A5B4-C3D2-E1F00F1E2D3C.mobileprovision" "Notes Ad Hoc" \
+    4B5A6978-8796-A5B4-C3D2-E1F00F1E2D3C ABCDE12345.com.example.notes ABCDE12345 $(( now - 10*d )) $(( now + 355*d )) \
+    3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F 16 ok ""
+}
+
+_certs_identities() {  # fills the caller's id_reason and id_name (sha -> reason, sha -> name)
+  local out line section=
+  out=$(_cert_security find-identity -p codesigning 2>/dev/null)
+  if (( $? )) || [[ $out != *"Matching identities"* && $out != *"Valid identities only"* ]]; then
+    CERTS_KEYCHAIN_OK=0; return
+  fi
+  for line in ${(f)out}; do
+    case $line in
+      *"Matching identities"*) section=m; continue ;;
+      *"Valid identities only"*) section=v; continue ;;
+    esac
+    [[ $section == m ]] || continue
+    if [[ $line =~ '^ *[0-9]+\) ([0-9A-Fa-f]{40}) "(.*)"( \(([^)]*)\))?$' ]]; then
+      id_reason[${(U)match[1]}]=${match[4]}
+      id_name[${(U)match[1]}]=${match[2]}
+    fi
+  done
+}
+
+_certs_pems() {  # writes <dir>/<SHA1>.pem for every certificate in the login and System keychains
+  local dir=$1 kc line sha pem name
+  local login=$HOME/Library/Keychains/login.keychain-db
+  [[ -e $login ]] || login=login.keychain
+  for kc in "$login" /Library/Keychains/System.keychain; do
+    [[ $kc == /Library/* ]] && name=System || name=login
+    sha= pem=
+    for line in ${(f)"$(_cert_security find-certificate -a -Z -p "$kc" 2>/dev/null)"}; do
+      case $line in
+        "SHA-1 hash: "*) sha=${(U)line#SHA-1 hash: } ;;
+        -----BEGIN\ CERTIFICATE-----) pem=$line ;;
+        -----END\ CERTIFICATE-----)
+          if [[ -n $pem && $sha == [0-9A-F](#c40) && ! -e $dir/$sha.pem ]]; then
+            print -r -- "$pem"$'\n'"$line" > "$dir/$sha.pem"; print -r -- $name > "$dir/$sha.kc"
+          fi
+          pem= sha= ;;
+        *) [[ -n $pem ]] && pem+=$'\n'$line ;;
+      esac
+    done
+  done
+}
+
+_certs_x509() {  # pem -> REPLY: subject CN, subject OU, issuer CN, issuer OU, notBefore, notAfter (tab-separated)
+  local line part= scn= sou= icn= iou= nb=0 na=0
+  for line in ${(f)"$(_cert_openssl x509 -in "$1" -noout -subject -issuer -startdate -enddate -nameopt multiline,utf8,-esc_msb 2>/dev/null)"}; do
+    case $line in
+      subject=*) part=s ;;
+      issuer=*)  part=i ;;
+      notBefore=*) _cert_epoch "${line#notBefore=}"; nb=$REPLY ;;
+      notAfter=*)  _cert_epoch "${line#notAfter=}"; na=$REPLY ;;
+      *commonName*=*)
+        [[ $part == s ]] && scn=${${line#*= }//$'\t'/ } || icn=${${line#*= }//$'\t'/ } ;;
+      *organizationalUnitName*=*)
+        [[ $part == s ]] && sou=${line#*= } || iou=${line#*= } ;;
+    esac
+  done
+  REPLY="$scn	$sou	$icn	$iou	$nb	$na"
+}
+
+_certs_status() {  # index: work out CERT_STATUS and CERT_HINT for one signing certificate
+  local i=$1 r=${CERT_REASON[$1]} e=${CERT_EXPIRES[$1]} now=$EPOCHSECONDS warn=$(( ${CERT_WARN_DAYS:-30} * 86400 ))
+  local st=ok hint=
+  if [[ ${CERT_KIND[i]} == (self-signed|other) ]]; then
+    st=not-apple
+    if [[ ${CERT_KIND[i]} == self-signed ]]; then
+      hint="Self-signed (Certificate Assistant). Fine for local tools, but it can't sign apps for devices or the App Store."
+    else
+      hint="Not issued by Apple. Xcode can't use it to sign apps for devices or the App Store."
+    fi
+  elif [[ $r == *EXPIRED* ]] || (( e > 0 && e < now )); then
+    st=expired; hint="Expired $(_cert_date $e). Create a new one in $CERT_XCODE_HINT; you can then remove this one in Keychain Access."
+  elif [[ $r == *REVOKED* ]]; then
+    st=revoked; hint="Apple revoked it. Create a new certificate in $CERT_XCODE_HINT, then remove this one in Keychain Access."
+  elif (( ! CERT_KEY[i] )); then
+    st=no-key; hint="The private key is not on this Mac, so it can't sign. Import the .p12 from the Mac that made it, or create a new certificate in $CERT_XCODE_HINT."
+  elif [[ -n $r ]]; then
+    st=untrusted; hint="macOS doesn't trust it ($r). Install the Apple WWDR intermediate certificate from apple.com/certificateauthority, or create a new certificate in $CERT_XCODE_HINT."
+  elif (( e > 0 && e - now < warn )); then
+    st=expiring; hint="Expires in $(_cert_days $e) days ($(_cert_date $e)). Renew it in $CERT_XCODE_HINT."
+  fi
+  CERT_STATUS[i]=$st CERT_HINT[i]=$hint
+}
+
+_certs_profiles() {  # tmp dir, then identity SHA-1s with a private key
+  local tmp=$1; shift
+  local -a keyed=("$@") files plists; local dir f n=0 line
+  for dir in $CERT_PROFILE_DIRS; do
+    for f in "$dir"/*.(mobileprovision|provisionprofile)(N.); do files+=("$f"); done
+  done
+  (( ${#files} )) || return 0
+  for f in $files; do
+    (( n++ ))
+    if _cert_security cms -D -i "$f" > "$tmp/p$n.plist" 2>/dev/null && [[ -s $tmp/p$n.plist ]]; then plists+=("$tmp/p$n.plist")
+    else rm -f "$tmp/p$n.plist"; fi
+  done
+  typeset -A parsed
+  if [[ -x $PY ]] && (( ${#plists} )); then
+    for line in ${(f)"$($PY -I -c '
+import sys, plistlib, hashlib, datetime
+def ts(v):
+    return int(v.replace(tzinfo=datetime.timezone.utc).timestamp()) if isinstance(v, datetime.datetime) else 0
+def s(v):
+    return " ".join(str(v).split())
+for p in sys.argv[1:]:
+    try:
+        with open(p, "rb") as fh:
+            d = plistlib.load(fh)
+        ent = d.get("Entitlements") or {}
+        app = ent.get("application-identifier") or ent.get("com.apple.application-identifier") or ""
+        team = (d.get("TeamIdentifier") or [""])[0]
+        certs = ",".join(hashlib.sha1(c).hexdigest().upper() for c in d.get("DeveloperCertificates") or [] if isinstance(c, bytes))
+        print(p, s(d.get("Name", "")), s(d.get("UUID", "")), s(app), s(team), ts(d.get("CreationDate")), ts(d.get("ExpirationDate")), certs or "-", sep="\t")
+    except Exception:
+        pass
+' $plists 2>/dev/null)"}; do
+      parsed[${line%%	*}]=${line#*	}
+    done
+  fi
+  local -a fld; local now=$EPOCHSECONDS warn=$(( ${CERT_WARN_DAYS:-30} * 86400 )) kb
+  n=0
+  for f in $files; do
+    (( n++ ))
+    kb=$(kb_paths "$f")
+    if [[ -z ${parsed[$tmp/p$n.plist]} ]]; then
+      _prof_add "$f" "${f:t}" "" "" "" 0 0 "" "$kb" unreadable "macOS can't read this profile. Download it again in Xcode or remove it."
+      continue
+    fi
+    fld=("${(@ps:\t:)parsed[$tmp/p$n.plist]}")
+    [[ ${fld[7]} == - ]] && fld[7]=
+    _prof_add "$f" "${fld[1]:-${f:t}}" "${fld[2]}" "${fld[3]}" "${fld[4]}" "${fld[5]:-0}" "${fld[6]:-0}" "${fld[7]}" "$kb" ok ""
+  done
+  local i j c e hit
+  for i in {1..$#PROF_PATH}; do
+    [[ ${PROF_STATUS[i]} == unreadable ]] && continue
+    e=${PROF_EXPIRES[i]}
+    if (( e > 0 && e < now )); then
+      PROF_STATUS[i]=expired PROF_HINT[i]="Expired $(_cert_date $e). Download it again in Xcode or remove it (maclean clean profiles-stale)."
+      continue
+    fi
+    if (( CERTS_KEYCHAIN_OK )); then
+      hit=0
+      for c in ${(s:,:)PROF_CERTS[i]}; do (( ${keyed[(Ie)$c]} )) && { hit=1; break; }; done
+      if (( ! hit )); then
+        PROF_STATUS[i]=orphaned PROF_HINT[i]="None of its certificates has a private key on this Mac. Download it again in Xcode or remove it."
+        continue
+      fi
+    fi
+    for j in {1..$#PROF_PATH}; do
+      (( i == j )) && continue
+      [[ ${PROF_STATUS[j]} == unreadable || ${PROF_UUID[j]} == "${PROF_UUID[i]}" ]] && continue
+      [[ ${PROF_NAME[j]} == "${PROF_NAME[i]}" && ${PROF_TEAM[j]} == "${PROF_TEAM[i]}" ]] || continue
+      if (( PROF_CREATED[j] > PROF_CREATED[i] )); then
+        PROF_STATUS[i]=superseded PROF_HINT[i]="A newer profile with the same name exists. Remove this one (maclean clean profiles-stale)."
+        break
+      fi
+    done
+    [[ ${PROF_STATUS[i]} == superseded ]] && continue
+    if (( e > 0 && e - now < warn )); then
+      PROF_STATUS[i]=expiring PROF_HINT[i]="Expires in $(_cert_days $e) days. Xcode renews automatically managed profiles; download others again."
+    fi
+  done
+}
+
+_certs_count() {
+  local i dev=0
+  CERTS_PROBLEMS=0 CERTS_STALE_KB=0
+  for i in {1..$#CERT_STATUS}; do
+    certs_problem ${CERT_STATUS[i]} && (( CERTS_PROBLEMS++ ))
+    [[ ${CERT_KIND[i]} != (self-signed|other) ]] && dev=1
+  done
+  for i in {1..$#PROF_STATUS}; do
+    certs_problem ${PROF_STATUS[i]} && (( CERTS_PROBLEMS++ ))
+    certs_stale $i && (( CERTS_STALE_KB += PROF_KB[i] ))
+  done
+  CERTS_WWDR_HINT=
+  if (( ! CERTS_WWDR_OK && dev )); then
+    CERTS_WWDR_HINT="No valid Apple WWDR intermediate certificate. Download it from apple.com/certificateauthority and double-click it."
+    (( CERTS_PROBLEMS++ ))
+  elif (( ${#CERTS_WWDR_MISSING} )); then
+    CERTS_WWDR_HINT="Missing the WWDR ${(j:, :)CERTS_WWDR_MISSING} intermediate. Download it from apple.com/certificateauthority and double-click it."
+    (( CERTS_PROBLEMS++ ))
+  fi
+}
+
+# Collect everything into the arrays above. Never prompts and never writes to a keychain.
+certs_collect() {
+  _certs_reset
+  if (( DEMO )); then _certs_demo; _certs_count; return 0; fi
+  local tmp; tmp=$(mktemp -d -t maclean-certs) || return 1
+  typeset -A id_reason id_name used_ids
+  local sha pem f scn sou icn iou nb na kind team now=$EPOCHSECONDS
+  local -a x509 keyed issuer_gen
+  _certs_identities
+  keyed=(${(k)id_name})
+  _certs_pems "$tmp"
+  for pem in "$tmp"/*.pem(N); do
+    sha=${pem:t:r}
+    _certs_x509 "$pem"; x509=("${(@ps:\t:)REPLY}")
+    scn=${x509[1]} sou=${x509[2]} icn=${x509[3]} iou=${x509[4]} nb=${x509[5]:-0} na=${x509[6]:-0}
+    if [[ $scn == "$CERT_WWDR_CN"* ]]; then
+      WWDR_NAME+=("$scn") WWDR_GEN+=("${${(M)sou:#G<->}:-G1}") WWDR_EXPIRES+=("$na") WWDR_KEYCHAIN+=("$(<${pem:r}.kc)")
+      if (( na > 0 && na < now )); then WWDR_STATUS+=(expired); else WWDR_STATUS+=(ok); CERTS_WWDR_OK=1; fi
+      continue
+    fi
+    if [[ $scn =~ $CERT_DEV_RE ]]; then kind=${scn%%: *}
+    elif [[ -n ${id_name[$sha]} ]]; then
+      if [[ $scn == "$icn" && -n $scn ]]; then kind=self-signed
+      elif [[ $icn == *Apple* ]]; then kind=${scn%%: *}
+      else kind=other; fi
+    else continue; fi
+    team=$sou; [[ -z $team && $scn == *\(??????????\) ]] && team=${${scn##*\(}%\)}
+    _cert_add "$sha" "${scn:-${id_name[$sha]}}" "$kind" "$team" "$nb" "$na" $(( ${+id_name[$sha]} )) "${id_reason[$sha]}" ok ""
+    used_ids[$sha]=1
+    [[ $icn == "$CERT_WWDR_CN"* ]] && issuer_gen[${#CERT_SHA1}]=${${(M)iou:#G<->}:-G1}
+  done
+  # Identities whose certificate lives in another keychain: no dates, name from find-identity.
+  for sha in ${(ko)id_name}; do
+    (( ${+used_ids[$sha]} )) && continue
+    scn=${id_name[$sha]}
+    if [[ $scn =~ $CERT_DEV_RE ]]; then kind=${scn%%: *}; else kind=other; fi
+    team=; [[ $scn == *\(??????????\) ]] && team=${${scn##*\(}%\)}
+    _cert_add "$sha" "$scn" "$kind" "$team" 0 0 1 "${id_reason[$sha]}" ok ""
+  done
+  local i j g
+  for i in {1..$#CERT_SHA1}; do _certs_status $i; done
+  # WWDR generations that issued a certificate here but are not installed (and valid)
+  for i in {1..$#CERT_SHA1}; do
+    g=${issuer_gen[i]}; [[ -n $g ]] || continue
+    for j in {1..$#WWDR_GEN}; do [[ ${WWDR_GEN[j]} == "$g" && ${WWDR_STATUS[j]} == ok ]] && { g=; break; }; done
+    [[ -n $g ]] || continue
+    (( ${CERTS_WWDR_MISSING[(Ie)$g]} )) || CERTS_WWDR_MISSING+=("$g")
+    [[ ${CERT_STATUS[i]} == untrusted ]] && CERT_HINT[i]="macOS doesn't trust it (${CERT_REASON[i]}). Install the Apple WWDR $g intermediate from apple.com/certificateauthority."
+  done
+  # Older copies of a certificate when a newer, valid one with the same name exists
+  for i in {1..$#CERT_SHA1}; do
+    [[ ${CERT_STATUS[i]} == (ok|expiring) ]] || continue
+    for j in {1..$#CERT_SHA1}; do
+      (( i == j )) && continue
+      [[ ${CERT_NAME[j]} == "${CERT_NAME[i]}" && ${CERT_STATUS[j]} == (ok|expiring) ]] || continue
+      if (( CERT_EXPIRES[j] > CERT_EXPIRES[i] )); then
+        CERT_STATUS[i]=duplicate
+        CERT_HINT[i]="A newer certificate with the same name exists, so Xcode may pick either. Remove this older one in Keychain Access."
+        break
+      fi
+    done
+  done
+  # A certificate without its key is often a leftover once a newer one works.
+  for i in {1..$#CERT_SHA1}; do
+    [[ ${CERT_STATUS[i]} == no-key ]] || continue
+    for j in {1..$#CERT_SHA1}; do
+      [[ ${CERT_NAME[j]} == "${CERT_NAME[i]}" && ${CERT_STATUS[j]} == (ok|expiring) ]] || continue
+      CERT_HINT[i]="Leftover copy without its private key; a newer certificate with the same name works. Remove this one in Keychain Access."
+      break
+    done
+  done
+  _certs_profiles "$tmp" $keyed
+  rm -rf -- "$tmp"
+  _certs_count
+  return 0
+}
+
+# Opt-in (--test-signing): sign a throwaway copy of /usr/bin/true with each valid
+# identity. macOS may show a keychain dialog, so this never runs by default.
+certs_test_signing() {
+  (( DEMO )) && return 0
+  local i dir out
+  for i in {1..$#CERT_SHA1}; do
+    (( CERT_KEY[i] )) && [[ ${CERT_STATUS[i]} == (ok|expiring|duplicate) ]] || continue
+    dir=$(mktemp -d -t maclean-sign) || return 1
+    chmod 700 "$dir"
+    if ! cp /usr/bin/true "$dir/probe" 2>/dev/null; then rm -rf -- "$dir"; continue; fi
+    if out=$(_cert_codesign --force --sign "${CERT_SHA1[i]}" --timestamp=none "$dir/probe" 2>&1); then
+      CERT_SIGNTEST[i]=passed
+    elif [[ $out == *errSecInternalComponent* ]]; then
+      CERT_SIGNTEST[i]=key-unusable CERT_STATUS[i]=key-unusable
+      CERT_HINT[i]="Its private key can't be used (errSecInternalComponent). Create a new ${CERT_KIND[i]} certificate in $CERT_XCODE_HINT, then download your profiles again."
+    else
+      CERT_SIGNTEST[i]=failed
+      out=${${${(f)out}[-1]}//[[:cntrl:]]/ }
+      CERT_HINT[i]="Test signing failed: ${out:0:120}"
+    fi
+    rm -rf -- "$dir"
+  done
+  _certs_count
+}
+
+# Size provider and clean command for the profiles-stale target.
+certs_stale_kb() { certs_collect >/dev/null 2>&1; print -- $CERTS_STALE_KB; }
+
+_cert_profile_ok() {  # a plain file directly inside one of CERT_PROFILE_DIRS
+  local p=$1
+  [[ -f $p && ! -L $p && ${p:e} == (mobileprovision|provisionprofile) ]] || return 1
+  (( ${CERT_PROFILE_DIRS[(Ie)${p:h}]} ))
+}
+
+certs_trash_stale() {
+  certs_collect || { print "could not read the provisioning profiles"; return 1; }
+  local i p dest n=0 bad=0 stamp=$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$HOME/.Trash" || return 1
+  for i in {1..$#PROF_PATH}; do
+    certs_stale $i || continue
+    p=${PROF_PATH[i]}
+    _cert_profile_ok "$p" || continue
+    dest="$HOME/.Trash/${p:t:r} $stamp.${p:e}"
+    [[ -e $dest ]] && dest="$HOME/.Trash/${p:t:r} $stamp-$i.${p:e}"
+    if mv -n -- "$p" "$dest" 2>/dev/null && [[ ! -e $p ]]; then (( n++ )); else bad=1; fi
+  done
+  (( bad )) && { print "moved $n profile(s); some could not be moved"; return 1; }
+  print "moved $n profile(s) to the Trash"
+}
+
+# ------------------------------------------------------------ certs (CLI) --
+_certs_mark() {  # status -> colored mark in REPLY
+  local ascii=0
+  [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && ascii=1
+  case $1 in
+    ok)                 REPLY="${G}$( (( ascii )) && print -n ok || print -n ✓)${N}" ;;
+    expiring)           REPLY="${Y}!${N}" ;;
+    not-apple|info)     REPLY="${D}-${N}" ;;
+    *)                  REPLY="${R}$( (( ascii )) && print -n x || print -n ✗)${N}" ;;
+  esac
+}
+
+_cert_j() { projects_json_string "$1"; print -rn -- "$REPLY"; }
+certs_json() {
+  local i c sep
+  print -rn -- '{"schema":1,"version":"'$VERSION'","generated":'$EPOCHSECONDS',"warn_days":'${CERT_WARN_DAYS:-30}
+  print -rn -- ',"keychain_readable":'$( (( CERTS_KEYCHAIN_OK )) && print -n true || print -n false)
+  print -rn -- ',"test_signing":'$( (( ${TESTSIGN:-0} )) && print -n true || print -n false)
+  print -rn -- ',"problems":'$CERTS_PROBLEMS',"stale_profiles_kb":'$CERTS_STALE_KB',"identities":['
+  for i in {1..$#CERT_SHA1}; do
+    (( i > 1 )) && print -rn -- ,
+    print -rn -- '{"sha1":'; _cert_j "${CERT_SHA1[i]}"; print -rn -- ',"name":'; _cert_j "${CERT_NAME[i]}"
+    print -rn -- ',"kind":'; _cert_j "${CERT_KIND[i]}"; print -rn -- ',"team":'; _cert_j "${CERT_TEAM[i]}"
+    print -rn -- ',"issued":'${CERT_ISSUED[i]:-0}',"expires":'${CERT_EXPIRES[i]:-0}
+    print -rn -- ',"has_private_key":'$( (( CERT_KEY[i] )) && print -n true || print -n false)
+    print -rn -- ',"reason":'; _cert_j "${CERT_REASON[i]}"; print -rn -- ',"signing_test":'; _cert_j "${CERT_SIGNTEST[i]}"
+    print -rn -- ',"status":'; _cert_j "${CERT_STATUS[i]}"; print -rn -- ',"hint":'; _cert_j "${CERT_HINT[i]}"; print -rn -- '}'
+  done
+  print -rn -- '],"intermediates":{"ok":'$( (( CERTS_WWDR_OK )) && print -n true || print -n false)',"missing":['
+  sep=; for c in $CERTS_WWDR_MISSING; do print -rn -- $sep; _cert_j "$c"; sep=,; done
+  print -rn -- '],"hint":'; _cert_j "$CERTS_WWDR_HINT"; print -rn -- ',"certificates":['
+  for i in {1..$#WWDR_NAME}; do
+    (( i > 1 )) && print -rn -- ,
+    print -rn -- '{"name":'; _cert_j "${WWDR_NAME[i]}"; print -rn -- ',"generation":'; _cert_j "${WWDR_GEN[i]}"
+    print -rn -- ',"expires":'${WWDR_EXPIRES[i]:-0}',"keychain":'; _cert_j "${WWDR_KEYCHAIN[i]}"
+    print -rn -- ',"status":'; _cert_j "${WWDR_STATUS[i]}"; print -rn -- '}'
+  done
+  print -rn -- ']},"profiles":['
+  for i in {1..$#PROF_PATH}; do
+    (( i > 1 )) && print -rn -- ,
+    print -rn -- '{"path":'; _cert_j "${PROF_PATH[i]}"; print -rn -- ',"name":'; _cert_j "${PROF_NAME[i]}"
+    print -rn -- ',"uuid":'; _cert_j "${PROF_UUID[i]}"; print -rn -- ',"app_id":'; _cert_j "${PROF_APPID[i]}"
+    print -rn -- ',"team":'; _cert_j "${PROF_TEAM[i]}"
+    print -rn -- ',"created":'${PROF_CREATED[i]:-0}',"expires":'${PROF_EXPIRES[i]:-0}',"kb":'${PROF_KB[i]:-0}
+    print -rn -- ',"certificates":['
+    sep=; for c in ${(s:,:)PROF_CERTS[i]}; do print -rn -- $sep; _cert_j "$c"; sep=,; done
+    print -rn -- '],"status":'; _cert_j "${PROF_STATUS[i]}"; print -rn -- ',"hint":'; _cert_j "${PROF_HINT[i]}"; print -rn -- '}'
+  done
+  print -r -- ']}'
+}
+
+certs_report() {
+  local i line when hint_arrow='→'
+  [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && hint_arrow='->'
+  print "\n  ${B}maclean certs${N}  ${D}code signing on this Mac (read-only)${N}"
+
+  print "\n  ${C}${B}SIGNING IDENTITIES${N}"
+  (( CERTS_KEYCHAIN_OK )) || print "    ${Y}Could not read the signing identities from the keychain.${N}"
+  (( ${#CERT_SHA1} )) || print "    ${D}No Apple signing certificates found.${N}"
+  for i in {1..$#CERT_SHA1}; do
+    _certs_mark ${CERT_STATUS[i]}
+    (( CERT_EXPIRES[i] > 0 )) && when="expires $(_cert_date ${CERT_EXPIRES[i]})" || when="expiry unknown"
+    (( CERT_EXPIRES[i] > 0 && CERT_EXPIRES[i] < EPOCHSECONDS )) && when="expired $(_cert_date ${CERT_EXPIRES[i]})"
+    line="$(fit "${CERT_NAME[i]}" 56) ${D}$(fit "$when" 20) ${CERT_SHA1[i][1,8]}${N}"
+    [[ ${CERT_STATUS[i]} != ok ]] && line+="  ${CERT_STATUS[i]}"
+    [[ ${CERT_SIGNTEST[i]} == passed ]] && line+="  ${D}test signing passed${N}"
+    print -r -- "    $REPLY $line"
+    [[ -n ${CERT_HINT[i]} ]] && print -r -- "        ${D}$hint_arrow ${CERT_HINT[i]}${N}"
+  done
+
+  print "\n  ${C}${B}APPLE INTERMEDIATE CERTIFICATES${N}"
+  (( ${#WWDR_NAME} )) || print "    ${D}No Apple WWDR intermediate certificate found.${N}"
+  for i in {1..$#WWDR_NAME}; do
+    _certs_mark ${${WWDR_STATUS[i]}/expired/info}
+    line="$(fit "WWDR ${WWDR_GEN[i]}" 30) ${D}${WWDR_KEYCHAIN[i]} keychain, "
+    [[ ${WWDR_STATUS[i]} == expired ]] && line+="expired $(_cert_date ${WWDR_EXPIRES[i]}); harmless${N}" \
+                                        || line+="expires $(_cert_date ${WWDR_EXPIRES[i]})${N}"
+    print -r -- "    $REPLY $line"
+  done
+  [[ -n $CERTS_WWDR_HINT ]] && print -r -- "        ${Y}$hint_arrow $CERTS_WWDR_HINT${N}"
+  print "    ${D}Apple root and intermediate certificates are never removed by maclean.${N}"
+
+  print "\n  ${C}${B}PROVISIONING PROFILES${N}"
+  (( ${#PROF_PATH} )) || print "    ${D}No provisioning profiles found.${N}"
+  for i in {1..$#PROF_PATH}; do
+    _certs_mark ${PROF_STATUS[i]}
+    (( PROF_EXPIRES[i] > 0 )) && when="$( (( PROF_EXPIRES[i] < EPOCHSECONDS )) && print -n expired || print -n expires) $(_cert_date ${PROF_EXPIRES[i]})" || when=
+    line="$(fit "${PROF_NAME[i]}" 56) ${D}$(fit "$when" 20) ${(l:6:)$(human ${PROF_KB[i]})}${N}"
+    [[ ${PROF_STATUS[i]} != ok ]] && line+="  ${PROF_STATUS[i]}"
+    print -r -- "    $REPLY $line"
+    [[ -n ${PROF_HINT[i]} ]] && print -r -- "        ${D}$hint_arrow ${PROF_HINT[i]}${N}"
+  done
+
+  print ""
+  if (( CERTS_PROBLEMS )); then
+    print "  ${Y}${B}$CERTS_PROBLEMS problem(s) found.${N} maclean never changes certificates or keys; the hints say what to do."
+  else
+    print "  ${G}${B}Code signing looks healthy.${N}"
+  fi
+  (( CERTS_STALE_KB > 0 )) && print "  ${D}Move expired, orphaned and superseded profiles ($(human $CERTS_STALE_KB)) to the Trash: maclean clean profiles-stale${N}"
+  (( ${TESTSIGN:-0} )) || print "  ${D}Check that each private key really works: maclean certs --test-signing (macOS may ask for keychain access)${N}"
+}
+
+# maclean certs [--json] [--test-signing]. Exit 0 when healthy, 3 when problems were found.
+cmd_certs() {
+  (( ${#ARGS} )) && die "use: maclean certs [--json] [--test-signing]"
+  certs_collect || die "could not read code-signing information."
+  (( ${TESTSIGN:-0} )) && certs_test_signing
+  if (( JSON )); then certs_json; else certs_report; fi
+  (( CERTS_PROBLEMS )) && return 3
+  return 0
+}
+
 # ----------------------------------------------------------- projects --
 # Discovery and validation provide the same metadata to CLI and TUI consumers.
 typeset -ga P_PATH P_NAME P_MANAGER P_DEP P_KB P_ACTIVITY P_GIT P_WORKSPACE
@@ -2820,6 +3393,7 @@ case ${CMD:-} in
   clean)      cmd_clean ;;
   leftovers)  cmd_leftovers ;;
   doctor)     cmd_doctor ;;
+  certs)      cmd_certs ;;
   profiles)   cmd_profiles ;;
   schedule)   cmd_schedule ;;
   update)     cmd_update ;;
