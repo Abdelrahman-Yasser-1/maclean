@@ -41,6 +41,7 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean leftovers -t` | Asks about each leftover folder and moves the ones you approve to the Trash. |
 | `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
 | `maclean certs` | Checks signing certificates, their private keys, Apple intermediates and provisioning profiles, with a hint for each problem. `--json` for scripts, `--test-signing` to try each key. See [docs/certificates.md](docs/certificates.md). |
+| `maclean config …` | List, get, set, add/remove, reset, or edit saved settings. See [configuration](docs/configuration.md). |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
 | `maclean projects scan --json` | Discover project dependencies under configured roots. |
 | `maclean projects scan --all --json` | Search accessible mounted volumes for dependency directories. |
@@ -62,7 +63,7 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 | **2 Clean up** | One list of everything maclean can remove: caches, project `node_modules`, folders left by deleted apps and stale provisioning profiles. Filter chips: All, Safe, Careful, Projects, Leftovers, Profiles, Selected. |
 | **3 Certificates** | Signing certificates, Apple intermediates and provisioning profiles, with "What to do" for the focused row. Certificates are report only; your expired and replaced profiles can be selected and moved to the Trash. |
 | **4 History** | What maclean cleaned and how much it freed. |
-| **5 Settings** | Dry run, age for "not used" items, size cache, the weekly schedule, mouse and symbols. Changes last for this session; **e** opens the config file. |
+| **5 Settings** | Change all common settings in place: cleaning, schedule, project folders, signing warnings and display. Changes save immediately. **Enter** edits, **←/→** steps presets, **x** resets, and **e** opens the saved file in your Mac text editor. |
 
 The status bar shows the running total of your selection on every screen and the keys that matter there. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 

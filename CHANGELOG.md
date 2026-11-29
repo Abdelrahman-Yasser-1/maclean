@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Save every common Settings change immediately in a managed, atomic `settings.zsh` file, with shared validation and `maclean config` commands for listing, editing, resetting and managing folder lists.
+- Edit numbers and folders inside Settings, open the saved file in your Mac text editor, and reload external edits automatically. Advanced `config.zsh` remains supported; command-line options take precedence.
+
 ### Interactive app redesign
 
 - Five screens instead of seven: Overview, Clean up, Certificates, History and Settings, with a tab row (1–5, Tab, Shift-Tab, click) and one status bar that always shows the selection total and the keys that matter.
@@ -9,7 +12,7 @@
 - Overlap is fixed instead of disclosed: a selected parent (DerivedData, Device support) includes its children, the two simulator cleanups exclude each other, and every total is deduplicated. Overview shows "You can free about X safely".
 - New Certificates screen: report-only certificate and intermediate health with "What to do", and stale provisioning profiles that join the selection and move to the Trash after review.
 - The review groups items by consequence (Deletes data, Moves to Trash, Rebuilds on its own, Not included, Separate approval) and still accepts a typed y only on its last page. After a cleanup the app measures again and returns to Clean up.
-- Blocked projects say why (`! In use`, `! Can't check`, `! Protected`…) and can't be selected. Settings can toggle dry run, age, size cache, mouse, symbols and the weekly schedule for the session.
+- Blocked projects say why (`! In use`, `! Can't check`, `! Protected`…) and can't be selected. Settings saves common cleaning, project, signing-warning, schedule-profile and display preferences; the weekly schedule retains its confirmation flow.
 - Fixed: certificate dates parse in every locale; symlinked profile folders no longer list profiles twice; profiles run with `--yes` (schedules) skip careful targets; `-n` and the confirmation list the profiles `profiles-stale` would move; Trash moves report "Moved N items to the Trash" instead of "Freed about 0 KB".
 - Fixed: Esc followed quickly by another key no longer swallows that key; demo mode shows the same free space everywhere; `maclean certs` no longer fails when the keychain or profile list is empty.
 

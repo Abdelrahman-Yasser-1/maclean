@@ -1,45 +1,86 @@
 # Configuration
 
-All settings live in `~/.config/maclean/`, or in `$XDG_CONFIG_HOME/maclean/` if you set that. Every file is optional.
+Use **5 Settings** in the app or `maclean config` to change common settings. Changes save immediately and apply to the current app, future runs, and CLI commands. Number rows have an inline editor; left/right steps through presets. Folder rows support adding and removing paths. Press **x** to reset the selected setting, or **e** to open the saved file in your Mac text editor. External edits reload automatically while the app runs.
+
+```sh
+maclean config                      # values, defaults, sources, descriptions
+maclean config list --json
+maclean config get age_days
+maclean config set age_days 14
+maclean config add scan_root ~/Work
+maclean config remove scan_root ~/Projects
+maclean config add protected_path ~/Work/production
+maclean config reset age_days        # remove the saved override
+maclean config reset --all           # asks y/N; -y skips the question
+maclean config path
+maclean config edit                 # open -t (normally TextEdit)
+maclean config edit --terminal      # VISUAL, EDITOR, or nano
+```
+
+| Setting | Default | Meaning / allowed values |
+|---|---|---|
+| `dry_run` | `off` | Show what would happen without cleaning; `on` / `off` |
+| `age_days` | `30` | Age for “not used” targets; 1–3650 days |
+| `cache_minutes` | `10` | Remember sizes for 0–1440 minutes; 0 measures every time |
+| `min_leftover_mb` | `1` | Minimum leftover size; 0–102400 MB |
+| `cert_warn_days` | `30` | Signing expiry warning; 1–365 days |
+| `schedule_profile` | `light` | Any built-in or custom profile name |
+| `scan_root` | `~/Projects` | List of scan folders under your home or `/Volumes`; keep at least one |
+| `scan_depth` | `6` | Maximum project discovery depth; 1–20 |
+| `project_inactive_days` | `60` | Recent evidence blocks dependency cleanup; 0–3650 days |
+| `protected_path` | none | List of folders excluded from dependency cleanup |
+| `mouse` | `on` | Mouse reporting; `on` / `off` |
+| `symbols` | `auto` | Automatic symbols or plain `ascii` |
+
+Folders must exist when added. Folder values retain trailing spaces so unusual names round-trip without losing protection. A saved folder may remain configured while a volume is disconnected; discovery reports inaccessible locations. Missing folders can still be removed from the saved list. Schedule on/off retains its typed **y** confirmation. Default-profile schedules read the saved profile each time they run; schedules created with `-p NAME` keep that explicit profile. Demo mode changes only the screen and never saves settings.
+
+## Files and precedence
+
+Files live in `~/.config/maclean/`, or `$XDG_CONFIG_HOME/maclean/`. Every file is optional.
 
 | File | Purpose |
 |---|---|
-| `config.zsh` | Settings and your own profiles |
+| `settings.zsh` | Saved common settings, parsed as data, never executed |
+| `config.zsh` | Advanced zsh configuration and custom profiles; requires an app restart |
 | `targets.zsh` | Your own cleanup targets |
-| `keep` | Folder names that are never flagged as leftovers, one per line |
-| `history.log` | Everything `maclean` cleaned (written by `maclean`) |
-| `schedule.log` | Output of scheduled runs (written by `maclean`) |
+| `keep` | Folder names never flagged as leftovers, one per line |
+| `history.log` | Cleanup history written by maclean |
+| `schedule.log` | Scheduled run output written by maclean |
 
-## config.zsh
+Precedence, from lowest to highest: built-in defaults → `config.zsh` → `settings.zsh` → command-line options such as `-o` and `-n`. The `source` field in `config list` is `default`, `config.zsh`, `settings.zsh`, or `option`. Reset removes the override in `settings.zsh`, revealing the value from `config.zsh` or the built-in default. When both files configure a value, `config set` explains that the saved value wins.
 
-It's a zsh file that `maclean` loads on start. Options on the command line override it.
+## settings.zsh
+
+maclean writes this file atomically with mode 600, creating its configuration directory with mode 700 if needed. Unrelated lines and comments retain their order and content.
+
+```text
+# maclean settings. Changed with the Settings tab or `maclean config`.
+# You can edit this file, but keep one "name = value" per line.
+age_days = 14
+cache_minutes = 30
+scan_root = ~/Projects
+scan_root = ~/Work
+```
+
+Spaces around `=` are optional. Blank lines and lines starting with `#` are ignored. Values are literal data: shell expressions, variables, quotes, and commands are never evaluated. `~` and `~/…` expand to your home. Unknown names and invalid values are ignored with a line-numbered warning on CLI runs.
+
+One or more list lines replace the entire list from `config.zsh` or defaults. `protected_path =` explicitly clears that list. An empty `scan_root` is refused: keep at least one folder to scan. Use `add` / `remove`, rather than `set`, for lists.
+
+## config.zsh (advanced)
+
+This optional file is sourced as zsh on startup. Existing variable-based configuration continues to work; saved common settings take precedence.
 
 ```zsh
 # ~/.config/maclean/config.zsh
-
-PROJECT_SCAN_ROOTS=("$HOME/Projects" "$HOME/Work")
-PROJECT_SCAN_MAX_DEPTH=6     # Maximum project discovery depth
-PROJECT_INACTIVE_DAYS=60    # Recent evidence blocks dependency cleanup
-PROJECT_PROTECTED_PATHS=("$HOME/Projects/production")
-UI_MOUSE=1               # Mouse reporting in interactive mode (0 disables it)
-UI_ICONS=ascii           # ASCII interface glyphs (default auto, uses locale)
-AGE_DAYS=14              # "not used in N days" targets (default 30)
-CACHE_TTL=1800           # reuse measured sizes for 30 minutes (default 600 seconds)
-MIN_LEFTOVER_KB=10240    # only show leftovers over 10 MB (default 1 MB)
-SCHEDULE_PROFILE=ios     # profile that `maclean schedule` cleans (default light)
-CERT_WARN_DAYS=14        # `maclean certs` warns this many days before expiry (default 30)
-
-# Your own profiles: profile NAME target-id target-id ...
 profile morning derived-old npm yarn logs
 PROFILE_DESC[morning]="what I clean before standup"
-
-# Add a target to the "careful" list: it's marked ! and never picked by `a`
 CAREFUL+=(my-big-folder)
+# Legacy values remain supported (seconds and KB, unlike the common settings):
+CACHE_TTL=1800
+MIN_LEFTOVER_KB=10240
 ```
 
-Run `maclean profiles` to see every profile, and `maclean list` for every target ID.
-
-A profile can include the special entry `@safe`, which means every target that only removes caches. The built-in `all-safe` profile is just `profile all-safe @safe`.
+Run `maclean profiles` to see profiles and `maclean list` for target IDs. A profile can include `@safe`, meaning every target that only removes caches. The built-in `all-safe` profile uses `@safe`.
 
 ## keep
 

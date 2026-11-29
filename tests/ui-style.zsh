@@ -109,7 +109,7 @@ expect 'empty history says so' '[[ ${(F)frame} == *"Nothing cleaned yet"* ]]'
 SCREEN=5; DRY=0; SET_CUR=1; tui_render
 expect 'settings show values in words' '[[ ${(F)frame} == *"Dry run"*Off* && ${(F)frame} == *"How deep"*"folders"* && ${(F)frame} == *"Automatic cleanup"*Off* ]]'
 KEY=enter; settings_key
-expect 'enter toggles dry run for this session' '(( DRY == 1 )) && [[ $MSG == *"Dry run is on"* ]]'
+expect 'enter saves dry run' '(( DRY == 1 )) && [[ $MSG == "Saved." && $(<$SETTINGS_FILE) == *"dry_run = on"* ]]'
 tui_render
 expect 'header shows the dry run badge' '[[ ${frame[1]} == *"DRY RUN"* ]]'
 KEY=enter; settings_key; MSG=
@@ -135,11 +135,14 @@ expect 'narrow Overview categories keep units and real separators' '[[ ${(F)fram
 sel_clear; T_KB[2]=-1; T_SEL[2]=1; T_SEL[4]=1; width=100; SCREEN=2; tui_render
 expect 'status bar shows the whole total' '[[ ${frame[-1]} == *"2 selected | about 5 MB + 1 not measured"* ]]'
 T_KB[2]=2000; T_SEL=(0 0 0 0)
-# Settings: session-only wording and a gap between value and note.
+# Settings: saved wording and a gap between value and note.
 PROJECT_SCAN_ROOTS=("$HOME/Projects/a-long-folder-name"); width=100; SCREEN=5; tui_render
-expect 'settings say changes last for this session' '[[ ${(F)frame} == *"Changes here last for this session"* ]]'
+expect 'settings say changes are saved' '[[ ${(F)frame} == *"Changes are saved in"* ]]'
 line_with 'Folders to scan'
-expect 'settings value never runs into its note' '[[ $REPLY == *"name  edit file"* ]]'
+expect 'settings value never runs into its note' '[[ $REPLY == *"name  Where maclean looks for projects"* ]]'
+PROJECT_SCAN_ROOTS=("$HOME/Projects/name|with-pipe"); tui_render
+line_with 'Folders to scan'
+expect 'literal pipe in folder names stays in the value column' '[[ $REPLY == *"name|with-pipe  Where maclean looks for projects"* ]]'
 # Certificates below 80 columns keep a date; Overview counts only certificates.
 CERTS_WWDR_HINT='Missing the WWDR G4 intermediate.'; CERTS_KEYCHAIN_OK=0
 width=60; SCREEN=3; tui_render
