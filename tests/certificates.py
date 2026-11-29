@@ -335,5 +335,56 @@ class CertificateScreenTests(unittest.TestCase):
         self.assert_read_only()
 
 
+class WhatToDoBoxTests(unittest.TestCase):
+    """Demo mode: the What to do box under the list shows the whole hint."""
+    FULL = "Create a new one in Xcode \u2192 Settings \u2192 Accounts \u2192 Manage Certificates; you can then remove this one in Keychain Access."
+
+    def focus_expired(self, width):
+        terminal = Terminal(self, width, [], no_color=True)
+        terminal.settle()
+        screen = terminal.press(b"3")
+        for _ in range(14):
+            focused = next((l for l in screen.splitlines() if re.match(r"\s*[>\u203a]", l)), "")
+            if "Apple Development" in focused and "Expired" in focused:
+                return terminal, screen
+            screen = terminal.press(b"j")
+        self.fail(f"Expired certificate not focused:\n{screen}")
+
+    def box(self, screen):
+        lines = screen.splitlines()
+        start = next(i for i, l in enumerate(lines) if "What to do" in l)
+        text = []
+        for line in lines[start + 1:]:
+            if not line.strip() or re.match(r"\s*[\u2500-]{10}", line) or re.search(r"enter Review|space Select|i Details", line):
+                break
+            text.append(line.strip())
+        return " ".join(text)
+
+    def focused_line(self, screen):
+        return next((l for l in screen.splitlines() if re.match(r"\s*[>\u203a]", l)), "")
+
+    def test_box_shows_the_whole_hint_at_width_90(self):
+        terminal, screen = self.focus_expired(90)
+        self.assertIn("Keychain Access.", self.box(screen))
+        self.assertIn(self.FULL, re.sub(r"\s+", " ", self.box(screen)))
+        self.assertIn("Apple Development", self.focused_line(screen))
+
+    def test_box_is_whole_or_marked_at_narrow_widths(self):
+        for width in (80, 60):
+            with self.subTest(width=width):
+                terminal, screen = self.focus_expired(width)
+                self.assertIn("Apple Development", self.focused_line(screen))
+                if "What to do" in screen:
+                    box = re.sub(r"\s+", " ", self.box(screen))
+                    self.assertTrue(box.endswith("Keychain Access.") or box.endswith("(i for details)"), box)
+                    self.assertLessEqual(len(screen.splitlines()), 32)
+
+    def test_long_hint_ends_with_pointer_to_details_when_it_cannot_fit(self):
+        terminal, screen = self.focus_expired(80)
+        box = re.sub(r"\s+", " ", self.box(screen))
+        self.assertTrue(box.endswith("Keychain Access.") or box.endswith("(i for details)"), box)
+        self.assertNotRegex(box, r"in Keychain$")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

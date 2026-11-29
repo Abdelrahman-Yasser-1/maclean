@@ -14,6 +14,7 @@
 - The review groups items by consequence (Deletes data, Moves to Trash, Rebuilds on its own, Not included, Separate approval) and still accepts a typed y only on its last page. After a cleanup the app measures again and returns to Clean up.
 - Blocked projects say why (`! In use`, `! Can't check`, `! Protected`…) and can't be selected. Settings saves common cleaning, project, signing-warning, schedule-profile and display preferences; the weekly schedule retains its confirmation flow.
 - Fixed: certificate dates parse in every locale; symlinked profile folders no longer list profiles twice; profiles run with `--yes` (schedules) skip careful targets; `-n` and the confirmation list the profiles `profiles-stale` would move; Trash moves report "Moved N items to the Trash" instead of "Freed about 0 KB".
+- Fixed: a project folder that does not exist is no longer reported as a scan failure; Overview says so and opens Settings on "Folders to scan", and a real read failure opens the scan report. The Certificates "What to do" box now shows the whole text (up to 5 lines) instead of cutting it off.
 - Fixed: Esc followed quickly by another key no longer swallows that key; demo mode shows the same free space everywhere; `maclean certs` no longer fails when the keychain or profile list is empty.
 
 ### Code signing
