@@ -82,6 +82,20 @@ class PickerTests(unittest.TestCase):
         terminal.send(b"q")
         self.assertEqual(terminal.wait(), 0)
 
+    def test_trash_moves_report_moved_not_freed(self):
+        terminal = Terminal(self, 100, ["pick"], no_color=True)
+        terminal.settle()
+        for _ in range(4):
+            terminal.press(b"f")
+        terminal.press(b" ")
+        terminal.press(b"\r")
+        terminal.send(b"y")
+        self.wait_for(terminal, "Press Enter to return")
+        self.assertIn(b"Moved 1 item (928 MB) to the Trash", terminal.output)
+        self.assertNotIn(b"Freed about", terminal.output)
+        terminal.send(b"q\n")
+        self.assertEqual(terminal.wait(), 0)
+
     def test_nothing_selected_explains_how_to_select(self):
         terminal = Terminal(self, 100, ["pick"], no_color=True)
         terminal.settle()

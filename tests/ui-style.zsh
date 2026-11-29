@@ -41,7 +41,7 @@ P_KB=(2048 3072) P_ELIGIBLE=(1 0) P_PROTECTED=(no yes) P_PROCESS=(clear clear) P
 P_REASON=('inactive by observed evidence; explicit review required' 'protected project path') P_RESTORE=('npm ci' 'npm ci') P_MANAGER=(npm npm)
 P_SCAN_MODE=configured P_SELECTED=()
 PROF_PATH=(/p/a.mobileprovision /p/b.mobileprovision) PROF_NAME=('Old App' 'Live App') PROF_STATUS=(expired ok)
-PROF_KB=(16 20) PROF_EXPIRES=(1 4102444800) PROF_HINT=('Expired.' '') PROF_APPID=(T.com.a T.com.b) PROF_UUID=(A B)
+PROF_KB=(16 20) PROF_EXPIRES=(1 4102444800) PROF_HINT=('Expired.' '') PROF_APPID=(T.com.a T.com.b) PROF_UUID=(A B) PROF_MINE=(1 1)
 CERT_SHA1=(AA) CERT_NAME=('Apple Development: Jane (T1)') CERT_STATUS=(expired) CERT_EXPIRES=(1) CERT_TEAM=(T1) CERT_HINT=('Make a new one.') CERT_KIND=('Apple Development') CERT_KEY=(1)
 DISK_FREE=1048576 DISK_TOTAL=4194304 SCREEN=2 CUR=1 OFF=0 P_FILTER=all MAXKB=5000
 screen_size() { W=${width:-100}; H=${height:-30}; }
@@ -123,6 +123,32 @@ for SCREEN in 1 2 3 4 5; do
 done
 SCREEN=2; tui_render
 expect 'NO_COLOR current tab uses brackets' '[[ ${frame[1]} == *"[Clean up]"* ]]'
+# Header: DEMO goes before free space, and separators are real dots.
+width=82; height=30; DEMO=1; SCREEN=2; tui_render
+expect 'header keeps free space, drops DEMO first' '[[ ${frame[1]} == *"1.0 GB free"* && ${frame[1]} != *DEMO* ]]'
+width=150; tui_render
+expect 'wide header shows both, joined by a real separator' '[[ ${frame[1]} == *"1.0 GB free | DEMO"* && ${(F)frame} != *'"'"'$dot'"'"'* ]]'
+DEMO=0
+width=60; SCREEN=1; tui_render
+expect 'narrow Overview categories keep units and real separators' '[[ ${(F)frame} == *"    Xcode 4 MB"* && ${(F)frame} != *'"'"'$dot'"'"'* ]]'
+# The selection total wins over optional hints and names unmeasured items.
+sel_clear; T_KB[2]=-1; T_SEL[2]=1; T_SEL[4]=1; width=100; SCREEN=2; tui_render
+expect 'status bar shows the whole total' '[[ ${frame[-1]} == *"2 selected | about 5 MB + 1 not measured"* ]]'
+T_KB[2]=2000; T_SEL=(0 0 0 0)
+# Settings: session-only wording and a gap between value and note.
+PROJECT_SCAN_ROOTS=("$HOME/Projects/a-long-folder-name"); width=100; SCREEN=5; tui_render
+expect 'settings say changes last for this session' '[[ ${(F)frame} == *"Changes here last for this session"* ]]'
+line_with 'Folders to scan'
+expect 'settings value never runs into its note' '[[ $REPLY == *"name  edit file"* ]]'
+# Certificates below 80 columns keep a date; Overview counts only certificates.
+CERTS_WWDR_HINT='Missing the WWDR G4 intermediate.'; CERTS_KEYCHAIN_OK=0
+width=60; SCREEN=3; tui_render
+line_with 'Apple Development'
+expect 'narrow certificate rows keep a short date' '[[ $REPLY == *" Jan 70"* || $REPLY == *[0-9]" "[A-Z][a-z][a-z]" "[0-9][0-9]* ]]'
+width=100; SCREEN=1; tui_render
+expect 'Overview counts certificates only, intermediates separately' '[[ ${(F)frame} == *"1 signing certificate needs attention"* && ${(F)frame} == *"intermediate certificate is missing"* ]]'
+expect 'stale profiles are called expired or replaced' '[[ ${(F)frame} == *"expired or replaced"* ]]'
+CERTS_WWDR_HINT=; CERTS_KEYCHAIN_OK=1
 width=38; tui_render
 expect 'tiny window asks for more room' '[[ ${(F)frame} == *"Make the window bigger"* ]]'
 print "$((checks-fail)) UI style checks passed; $fail failed"

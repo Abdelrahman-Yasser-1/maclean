@@ -185,6 +185,8 @@ class CertificateScreenTests(unittest.TestCase):
         terminal.send(b"y")
         self.wait_for(terminal, "Press Enter to return")
         self.assertIn(b"Old Notes -> Trash", terminal.output)
+        self.assertIn(b"Moved 1 profile", terminal.output)
+        self.assertNotIn(b"Freed about 0 KB", terminal.output)
         self.assertFalse(self.stale.exists())
         trashed = list((self.home / ".Trash").glob("11111111-AAAA-BBBB-CCCC-000000000001 *.mobileprovision"))
         self.assertEqual(len(trashed), 1, list((self.home / ".Trash").iterdir()))
@@ -209,10 +211,47 @@ class CertificateScreenTests(unittest.TestCase):
             plistlib.dump(data, handle)
         terminal.send(b"y")
         self.wait_for(terminal, "Press Enter to return")
-        self.assertIn(b"not moved", terminal.output)
+        self.assertIn(b"skipped: no longer stale", terminal.output)
+        self.assertNotIn(b"Moved 1 profile", terminal.output)
         self.assertTrue(self.stale.exists())
+        history = self.home / ".config" / "maclean" / "history.log"
+        self.assertFalse(history.exists() and "failed" in history.read_text())
         terminal.send(b"q\n")
         self.assertEqual(terminal.wait(), 0)
+        self.assert_read_only()
+
+    def test_all_stale_row_names_its_profiles_in_review(self):
+        terminal = self.ui()
+        terminal.press(b"2")
+        for _ in range(5):
+            screen = terminal.press(b"f")
+        self.assertIn("[Profiles", screen)
+        screen = terminal.press(b"g")
+        self.assertRegex(screen, r">.*Expired and replaced")
+        review = terminal.press(b" \r")
+        self.assertIn("Old Notes (expired", review)
+        self.assertNotIn("Live Notes", review)
+        terminal.send(b"\x1bq")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertTrue(self.stale.exists())
+        self.assert_read_only()
+
+    def test_teammate_profiles_are_never_offered(self):
+        # A profile whose certificate has no key here is reported, not trashable.
+        with open(self.live, "rb") as handle:
+            data = plistlib.load(handle)
+        data["DeveloperCertificates"] = [b"fixture-teammate"]
+        with open(self.live, "wb") as handle:
+            plistlib.dump(data, handle)
+        terminal = self.ui()
+        screen = terminal.press(b"3")
+        self.assertRegex(screen, r"\[-\] Live Notes.*No key here")
+        self.focus(terminal, "Live Notes")
+        screen = terminal.press(b" ")
+        self.assertNotRegex(screen.splitlines()[-1], r"\d+ selected")
+        terminal.send(b"q")
+        self.assertEqual(terminal.wait(), 0)
+        self.assertTrue(self.live.exists())
         self.assert_read_only()
 
     def test_dry_run_moves_nothing(self):
