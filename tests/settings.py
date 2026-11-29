@@ -32,11 +32,11 @@ class SettingsTests(unittest.TestCase):
                         NO_COLOR='1', LC_ALL='en_US.UTF-8', MACLEAN_OPEN=str(opener))
         self.file = self.config / 'settings.zsh'
 
-    def start(self, demo=False):
+    def start(self, demo=False, width=150):
         env = dict(self.env)
         if demo:
             env['MACLEAN_DEMO'] = '1'
-        t = Terminal(self, 150, [], home=self.home, env=env)
+        t = Terminal(self, width, [], home=self.home, env=env)
         t.settle()
         t.press(b'5')
         return t
@@ -45,7 +45,7 @@ class SettingsTests(unittest.TestCase):
         t = self.start()
         self.assertIn('Saved.', t.press(b'\r'))
         t.press(b'j\r')
-        t.press(b'14\r')
+        self.assertIn('Saved: age 14 days.', t.press(b'14\r').splitlines()[-1])
         self.assertIn('age_days = 14', self.file.read_text())
         # Folders to scan is row 7 (including automatic cleanup).
         t.press(b'jjjjj\r')
@@ -78,8 +78,14 @@ class SettingsTests(unittest.TestCase):
     def test_invalid_number_stays_in_editor_and_escape_cancels(self):
         t = self.start()
         t.press(b'j\r')
-        self.assertIn('whole number', t.press(b'0\r'))
-        t.press(b'\x7f14\r')
+        status = t.press(b'0\r').splitlines()[-1]
+        self.assertIn('whole number', status)
+        self.assertIn('enter Save', status)
+        self.assertIn('esc Cancel', status)
+        status = t.press(b'\x7f14\r').splitlines()[-1]
+        self.assertIn('Saved: age 14 days.', status)
+        self.assertIn('x Reset', status)
+        self.assertNotIn('enter Save', status)
         self.assertIn('age_days = 14', self.file.read_text())
         t.press(b'\r99\x1b')
         self.assertIn('age_days = 14', self.file.read_text())
@@ -91,6 +97,36 @@ class SettingsTests(unittest.TestCase):
         t.press(b'e')
         self.assertFalse(self.file.exists())
         self.assertFalse((self.home / 'open-args').exists())
+
+    def test_demo_age_preset_editor_reset_and_open_feedback(self):
+        t = self.start(demo=True)
+        t.press(b'j')
+        for keys in (b'\x1b[C', b'\r21\r'):
+            screen = t.press(keys)
+            for hint in ('x Reset', 'q Quit'):
+                self.assertIn(hint, screen.splitlines()[-1])
+            self.assertIn('Demo mode: not saved.', screen.splitlines()[-1])
+        self.assertRegex(screen, r'Age for "not used" items\s+21 days')
+        screen = t.press(b'x')
+        self.assertRegex(screen, r'Age for "not used" items\s+30 days')
+        self.assertIn('Demo mode: not saved.', screen.splitlines()[-1])
+        self.assertIn('Demo mode: would open settings.zsh in your text editor.',
+                      t.press(b'e').splitlines()[-1])
+        self.assertFalse(self.file.exists())
+        self.assertFalse((self.home / 'open-args').exists())
+
+    def test_number_editor_keeps_save_and_cancel_with_selection(self):
+        for width in (100, 70):
+            with self.subTest(width=width):
+                t = self.start(demo=True, width=width)
+                t.press(b'1a')
+                t.press(b'5j')
+                status = t.press(b'\r').splitlines()[-1]
+                self.assertIn('18 selected', status)
+                self.assertIn('enter Save', status)
+                self.assertIn('esc Cancel', status)
+                t.send(b'\x1bq')
+                self.assertEqual(t.wait(), 0)
 
     def test_mouse_row_opens_the_same_number_editor(self):
         t = self.start()
