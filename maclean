@@ -1827,25 +1827,35 @@ shell_header() {  # LN: app name, tabs (hitboxes screen:N) and free space on the
 }
 
 shell_status() {  # LN: selection or message on the left, key hints on the right
-  local left lstyle i w total=0 count=0 reserve avail x key label
+  local left lstyle i w total=0 count=0 reserve avail x key label selection=0 size dot
   local -a acts labs keep
   if [[ -n $MSG ]]; then left=$MSG lstyle=$MSG_STYLE
   elif [[ -n $STATUS_LEFT ]]; then left=$STATUS_LEFT lstyle=$STATUS_STYLE
-  else sel_summary; left=$REPLY lstyle=$G; fi
-  for (( i=1; i+1<=${#HINTS}; i+=2 )); do acts+=("${HINTS[i]}"); labs+=("${HINTS[i+1]}"); done
+  else sel_summary; left=$REPLY lstyle=$G selection=1; fi
+  for (( i=1; i+1<=${#HINTS}; i+=2 )); do
+    acts+=("${HINTS[i]}"); ui_text "${HINTS[i+1]}"; labs+=("$REPLY")
+  done
   ui_text "$left"; reserve=${(m)#REPLY}
   for (( i=1; i<=${#acts}; i++ )); do
     (( ${HINT_PIN[(Ie)${acts[i]}]} )) || continue
     keep[i]=1; (( total += ${(m)#labs[i]} + (count ? 3 : 0), count++ ))
   done
-  # The selection total, messages and the review's y line win over optional hints.
-  (( reserve > W - total - 5 )) && reserve=$(( W - total - 5 ))
-  (( reserve < 0 )) && reserve=0
+  # Essential keys win over the left side. Shorten selections in useful steps
+  # before clipping messages; optional hints use only the space that remains.
+  avail=$(( W - total - (count ? 5 : 2) ))
+  (( avail < 0 )) && avail=0
+  if (( selection && reserve > avail )); then
+    ui_icon dot; dot=$REPLY
+    hum $SEL_KB; size=$REPLY
+    left="$SEL_N selected $dot $size"; (( SEL_UNKNOWN )) && left+='+'
+    (( ${(m)#left} > avail )) && left="$SEL_N selected"
+  fi
+  ui_clip $avail "$left"; left=$REPLY; reserve=${(m)#left}
   avail=$(( W - 2 - (reserve ? reserve + 2 : 0) ))
   for (( i=1; i<=${#acts}; i++ )); do
     (( ${keep[i]:-0} )) && continue
     w=$(( ${(m)#labs[i]} + (count ? 3 : 0) ))
-    (( total + w <= avail )) || continue
+    (( total + w <= avail )) || break
     keep[i]=1; (( total += w, count++ ))
   done
   ln_new; LNMAX=$W
@@ -1860,7 +1870,7 @@ shell_status() {  # LN: selection or message on the left, key hints on the right
     x=$(( LNW + 1 )); label=${labs[i]}
     if [[ $label == *' '* ]]; then key=${label%% *}; label=${label#* }; ln_put "$B" "$key"; ln_put "" " $label"
     else ln_put "$B" "$label"; fi
-    mouse_hit $x $H $LNW $H "${acts[i]}"
+    [[ ${acts[i]} == [yY] ]] || mouse_hit $x $H $LNW $H "${acts[i]}"
   done
 }
 
@@ -2452,6 +2462,7 @@ clean_render() {
   if (( W >= 100 )); then HINTS=(enter 'enter Review' space 'space Select' i 'i Details' p 'p Profiles' '?' '? Keys' q 'q Quit')
   else HINTS=(enter 'enter Review' space 'space Select' f 'f Filter' '?' '? Keys' q 'q Quit'); fi
   (( LY_PANE )) && HINTS=(enter 'enter Review' space 'space Select' / '/ Search' f 'f Filter' '?' '? Keys' q 'q Quit')
+  (( SEARCHING )) && { HINT_PIN=(enter esc); HINTS=(enter 'enter Search' esc 'esc Cancel'); }
   shell_paint
 }
 
@@ -2626,9 +2637,16 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
     case $mode in
       review)
         if (( last >= ${#lines} )); then
-          STATUS_LEFT=$REVIEW_GO STATUS_STYLE=$R$B
-          HINTS=(); (( pages > 1 )) && HINTS+=(pgup 'pgup Previous page')
-          HINTS+=(esc 'esc Back to list' '?' '? Keys')
+          HINT_PIN=(y esc)
+          local go=$REVIEW_GO
+          if (( ${(m)#go} + 13 > W - 2 )); then
+            go='y Clean up'
+            (( DRY )) && go='y Preview'
+            [[ $REVIEW_GO == 'y Continue'* ]] && go='y Continue'
+          fi
+          HINTS=(y "$go")
+          (( pages > 1 )) && HINTS+=(pgup 'pgup Previous page')
+          HINTS+=(esc 'esc Cancel' '?' '? Keys')
         else
           n=$(( pages - page ))
           STATUS_LEFT="Read every page to continue. $n more page$( (( n > 1 )) && print -n s)." STATUS_STYLE=
@@ -2894,7 +2912,7 @@ tui_profile() {
       ln_right "" "$tail" $(( W - 1 ))
       body_line
     done
-    HINT_PIN=(esc '?'); HINTS=(enter 'enter Add to selection' esc 'esc Cancel' '?' '? Keys')
+    HINT_PIN=(enter esc); HINTS=(enter 'enter Add to selection' esc 'esc Cancel' '?' '? Keys')
     shell_paint
     read_key
     case $KEY in
@@ -3625,15 +3643,15 @@ settings_list_render() {
     if (( i == SET_LIST_CUR )); then body_text "$C$B" "  > $REPLY"
     else body_text "" "    $REPLY"; fi
   done
-  HINTS=(a 'a Add' d 'd Remove' esc 'esc Back' q 'q Quit')
+  HINTS=(a 'a Add' d 'd Remove' esc 'esc Back' '?' '? Keys' q 'q Quit')
   if [[ $SET_EDIT == list ]]; then
     body_text "$B" "  Folder: [$SET_INPUT]"
-    HINTS=(enter 'enter Save' esc 'esc Cancel')
+    HINT_PIN=(enter esc); HINTS=(enter 'enter Save' esc 'esc Cancel')
     [[ -n $SET_ERROR ]] && { STATUS_LEFT=$SET_ERROR STATUS_STYLE=$Y; }
   elif [[ -n $SET_REMOVE ]]; then
     ui_home "$SET_REMOVE"
     STATUS_LEFT="Remove $REPLY? y/n" STATUS_STYLE=$Y
-    HINTS=(y 'y Yes' n 'n No' esc 'esc Cancel' q 'q Quit')
+    HINT_PIN=(y esc); HINTS=(y 'y Yes' n 'n No' esc 'esc Cancel' q 'q Quit')
   fi
 }
 settings_render() {
@@ -3676,21 +3694,24 @@ settings_render() {
   local text
   for text in "${WRAP[@]}"; do (( ${#BODY} < LY_BODY - 1 )) && body_text "$D" "  $text"; done
   [[ -f $CONFIG_FILE ]] && (( ${#BODY} < LY_BODY )) && body_text "$D" '  Changes to config.zsh need a restart.'
-  if (( UI_ASCII )); then HINTS=(enter 'enter Change' left '<- -> Presets' x 'x Reset' e 'e Open settings' q 'q Quit')
-  else HINTS=(enter 'enter Change' left '← → Presets' x 'x Reset' e 'e Open settings' q 'q Quit'); fi
-  [[ -n $SET_EDIT ]] && HINTS=(enter 'enter Save' esc 'esc Cancel')
+  if (( UI_ASCII )); then HINTS=(enter 'enter Change' left '<- -> Presets' x 'x Reset' e 'e Open settings' '?' '? Keys' q 'q Quit')
+  else HINTS=(enter 'enter Change' left '← → Presets' x 'x Reset' e 'e Open settings' '?' '? Keys' q 'q Quit'); fi
+  [[ -n $SET_EDIT ]] && { HINT_PIN=(enter esc); HINTS=(enter 'enter Save' esc 'esc Cancel'); }
   [[ -n $SET_ERROR ]] && { STATUS_LEFT=$SET_ERROR STATUS_STYLE=$Y; }
   if [[ -n ${CONFIRM_TEXT:-} ]]; then
-    STATUS_LEFT=$CONFIRM_TEXT STATUS_STYLE=$Y HINT_PIN=(esc) HINTS=(y 'y Yes' esc 'esc No')
+    STATUS_LEFT=$CONFIRM_TEXT STATUS_STYLE=$Y HINT_PIN=(y esc) HINTS=(y 'y Yes' esc 'esc No')
   fi
   shell_paint
 }
 
 settings_apply_effects() {
-  local name refresh=0 cert=0
+  local name age=0 projects=0 rows=0 cert=0 i
+  local -a todo keep_p
   for name in "$@"; do
     case $name in
-      age_days|min_leftover_mb|scan_depth|project_inactive_days|scan_root|protected_path) refresh=1 ;;
+      age_days) age=1 ;;
+      min_leftover_mb) rows=1 ;;
+      scan_depth|project_inactive_days|scan_root|protected_path) projects=1 ;;
       cert_warn_days) cert=1 ;;
       mouse)
         if (( UI_MOUSE )); then print -rn -- $'\e[?1000h\e[?1006h'
@@ -3700,16 +3721,42 @@ settings_apply_effects() {
         [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1 ;;
     esac
   done
-  if (( refresh )); then tui_refresh; elif (( cert )); then cert_refresh; fi
+  if (( age )); then
+    # The age phrase identifies targets whose size commands use the age helpers.
+    # Update in place so unrelated measurements and selections survive.
+    for (( i=1; i<=${#T_ID}; i++ )); do
+      [[ ${T_LABEL[i]} == *'not used in '<->' days'* ]] || continue
+      T_LABEL[i]=${T_LABEL[i]//not used in <-> days/not used in $AGE_DAYS days}
+      todo+=($i)
+    done
+    if (( ${#todo} )); then
+      tui_busy 'Updating age-based sizes...'
+      local FRESH=1 MEASURE_QUIET=1
+      measure "${todo[@]}"
+    fi
+    rows=1
+  fi
+  (( rows )) && build_rows
+  if (( projects )); then
+    for (( i=1; i<=${#P_PATH}; i++ )); do (( ${P_SELECTED[i]:-0} )) && keep_p+=("${P_PATH[i]}"); done
+    tui_busy 'Updating projects...'
+    tui_scan_projects
+    for (( i=1; i<=${#P_PATH}; i++ )); do (( ${keep_p[(Ie)${P_PATH[i]}]} )) && P_SELECTED[i]=1; done
+  fi
+  (( cert )) && cert_refresh
+  # The caller sets the final message; tui_loop then paints Settings with hints.
+  return 0
 }
 settings_saved_message() {
-  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'; else say "$G" 'Saved.'; fi
+  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'
+  elif [[ $1 == age_days ]]; then say "$G" "Saved: age $AGE_DAYS days."
+  else say "$G" 'Saved.'; fi
 }
 settings_ui_save() {
   local name=$1 value=$2
   settings_save "$name" "$value" "${3:-set}" || { say "$Y" "$REPLY"; return 1; }
   settings_apply_effects "$name"
-  settings_saved_message
+  settings_saved_message "$name"
 }
 settings_change() {
   local name=$1 direction=${2:-1} value i=0
@@ -3748,7 +3795,7 @@ settings_reset() {
   settings_stamp; SETTINGS_STAMP=$REPLY
   [[ $name == schedule_profile ]] && settings_schedule_profile_apply "$old_profile"
   settings_apply_effects "$name"
-  settings_saved_message
+  settings_saved_message "$name"
 }
 settings_editor_key() {
   local name=${SET_LIST:-$SET_EDIT} value
@@ -3817,7 +3864,7 @@ settings_key() {
   return 0
 }
 tui_edit_config() {
-  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'; return; fi
+  if (( DEMO )); then say "$Y" 'Demo mode: would open settings.zsh in your text editor.'; return; fi
   if settings_edit; then
     say '' 'Opened settings.zsh in your text editor. Changes are picked up automatically.'
   else say "$Y" 'Could not open settings.zsh.'; fi

@@ -162,5 +162,171 @@ expect 'short What to do text is kept whole' '[[ ${#WRAP} == 1 && ${WRAP[1]} == 
 CERTS_WWDR_HINT=; CERTS_KEYCHAIN_OK=1
 width=38; tui_render
 expect 'tiny window asks for more room' '[[ ${(F)frame} == *"Make the window bigger"* ]]'
+saved_read_key=$functions[read_key]
+# Settings mutations must finish on Settings after any busy frame.
+# Drive the real event loop; only terminal input/output are replaced.
+settings_cycle() {
+  local SCREEN=5 SET_CUR=${cycle_row:-2} SET_EDIT= SET_LIST= SET_REMOVE= SET_ERROR= SET_INPUT= SET_REPLACE=0 SET_OFF=0
+  local QUIT=0 RUN=0 PAGES_KEY= MSG= MSG_STYLE= CONFIRM_TEXT= KEY=
+  local -a keys=("$@" q)
+  read_key() { KEY=$keys[1]; shift keys; }
+  tui_loop
+}
+saved_paint=$functions[paint]
+paint() {
+  frame=("$@")
+  [[ ${(F)frame} == *'Updating '* || ${(F)frame} == *'Checking your keychain'* ]] && { (( busy_frames++ )); return 0; }
+  if [[ -n $SET_LIST ]]; then
+    [[ ${(F)frame} == *'Folders to scan'* ]] || (( missing_settings_frames++ ))
+  else
+    [[ ${(F)frame} == *'Age for "not used" items'* ]] || (( missing_settings_frames++ ))
+  fi
+}
+unsetopt bgnice
+width=150 DEMO=1 AGE_DAYS=30 missing_settings_frames=0 busy_frames=0
+tui_measure; tui_scan_projects
+settings_cycle right
+expect 'age preset ends with message and settings hints' '[[ ${frame[-1]} == *"Demo mode: not saved."*"x Reset"*"q Quit"* ]]'
+expect 'age preset leaves only Settings or explicit busy frames' '(( missing_settings_frames == 0 ))'
+missing_settings_frames=0
+settings_cycle enter 2 1 enter
+expect 'age editor saves 21 with message and settings hints' '(( AGE_DAYS == 21 )) && [[ ${frame[-1]} == *"Demo mode: not saved."*"x Reset"*"q Quit"* ]]'
+expect 'age editor never leaves a hintless refresh frame' '(( missing_settings_frames == 0 ))'
+missing_settings_frames=0
+settings_cycle x
+expect 'demo reset restores baseline on screen with feedback' '(( AGE_DAYS == 30 )) && [[ ${(F)frame} == *"30 days"* && ${frame[-1]} == *"Demo mode: not saved."* ]]'
+expect 'demo reset leaves only Settings or explicit busy frames' '(( missing_settings_frames == 0 ))'
+# A config.zsh baseline also wins over a demo edit when reset.
+SET_BASE[age_days]=45 SET_BASE_SOURCE[age_days]=config.zsh
+settings_cycle x
+expect 'demo reset restores custom config baseline' '(( AGE_DAYS == 45 )) && [[ ${(F)frame} == *"45 days"* && ${frame[-1]} == *"Demo mode: not saved."* ]]'
+SET_BASE[age_days]=30 SET_BASE_SOURCE[age_days]=default
+mkdir -p "$HOME/Projects" "$HOME/Work"
+PROJECT_SCAN_ROOTS=("$HOME/Projects")
+missing_settings_frames=0 cycle_row=7
+settings_cycle enter a '~' / W o r k enter
+expect 'folder add ends with feedback and list hints' '[[ ${(F)frame} == *"/Work"* && ${frame[-1]} == *"Demo mode: not saved."*"a Add"*"q Quit"* ]]'
+settings_cycle enter j d y
+expect 'folder removal ends with feedback and list hints' '[[ ${(F)frame} != *"/Work"* && ${frame[-1]} == *"Demo mode: not saved."*"a Add"*"q Quit"* ]]'
+expect 'list mutations never leave hintless refresh frames' '(( missing_settings_frames == 0 ))'
+cycle_row=11 missing_settings_frames=0
+settings_cycle right
+expect 'certificate setting refresh retains settings and feedback' '(( missing_settings_frames == 0 )) && [[ ${frame[-1]} == *"Demo mode: not saved."*"x Reset"*"q Quit"* ]]'
+unset cycle_row
+saved_size_one=$functions[size_one]
+saved_projects_scan=$functions[projects_scan]
+# Keep measurement real; replace only external size and project discovery.
+size_one() { print -r -- "${T_ID[$1]}" >> "$fixture/measured"; print $AGE_DAYS; }
+projects_scan() { print scan >> "$fixture/scanned"; P_PATH=(); }
+: > "$fixture/measured"; : > "$fixture/scanned"
+DEMO=1 AGE_DAYS=14 busy_frames=0
+T_SEL[${T_IDX[derived-old]}]=1
+settings_apply_effects age_days
+expect 'age only measures age-dependent targets' '[[ ${(j: :)${(f)"$(sort "$fixture/measured")"}} == "derived-old devsupport-old sim-stale" ]]'
+expect 'age updates labels and sizes but preserves unrelated sizes' '[[ ${T_LABEL[${T_IDX[derived-old]}]} == *"14 days"* ]] && (( T_KB[${T_IDX[derived-old]}] == 14 && T_KB[${T_IDX[npm]}] == 12793000 ))'
+expect 'age skips projects and shows a busy frame' '[[ ! -s "$fixture/scanned" ]] && (( busy_frames > 0 ))'
+expect 'age preserves selected targets' '(( T_SEL[${T_IDX[derived-old]}] == 1 ))'
+: > "$fixture/measured"; busy_frames=0
+settings_apply_effects scan_depth
+expect 'project settings only scan projects with feedback' '[[ -s "$fixture/scanned" && ! -s "$fixture/measured" ]] && (( busy_frames > 0 ))'
+functions[size_one]=$saved_size_one
+functions[projects_scan]=$saved_projects_scan
+tui_measure; tui_scan_projects
+SCREEN=5 SET_EDIT=age_days SET_LIST= SET_INPUT=0 SET_ERROR= KEY=enter MSG=
+settings_editor_key
+settings_render; settings_render
+expect 'invalid age stays open with yellow validation on the left' '[[ $SET_EDIT == age_days && ${frame[-1]} == *$Y*"whole number"*"enter Save"*"esc Cancel"* ]]'
+SET_EDIT= SET_ERROR=
+settings_cycle e
+expect 'demo open explains what would happen' '[[ ${frame[-1]} == *"Demo mode: would open settings.zsh in your text editor."* ]]'
+DEMO=0 AGE_DAYS=21
+settings_saved_message age_days
+expect 'saved age feedback names the applied value' '[[ $MSG == "Saved: age 21 days." ]]'
+DEMO=1 MSG=
+functions[paint]=$saved_paint
+functions[read_key]=$saved_read_key
+
+# Parse the rendered status line, not just HINTS: any clipped label, missing
+# separator or leftover fragment fails even when the whole line fits the window.
+status_hints_complete() {
+  local line part label i found=0 matched sep=$'\x1f'
+  local -a parts
+  ui_text "${frame[-1]}"; line=$REPLY
+  (( ${(m)#line} <= width )) || return 1
+  parts=("${(@ps:\x1f:)${line//[ ][ ]##/$sep}}")
+  for part in "${parts[@]}"; do
+    [[ -z $part ]] && continue
+    matched=0
+    for (( i=2; i<=${#HINTS}; i+=2 )); do
+      ui_text "${HINTS[i]}"; label=$REPLY
+      [[ ${part# } == $label ]] && { matched=1; break; }
+    done
+    if (( matched )); then (( found++ ))
+    elif [[ $part != ' '* ]] || (( found )); then return 1
+    fi
+  done
+  (( found > 0 ))
+}
+read_key() { KEY=esc; }
+sel_all_safe; MSG=; sel_stats
+expect 'demo selection exercises 18 items including an unmeasured item' '(( SEL_N == 18 && SEL_UNKNOWN == 1 ))'
+for UI_ASCII in 0 1; do
+  for width in 150 100 80 70 60 45; do
+    for SCREEN in 1 2 3 4 5; do
+      SET_EDIT= SET_LIST= SET_REMOVE= MSG=
+      tui_render
+      expect "screen $SCREEN has complete hints at $width" 'status_hints_complete && [[ ${frame[-1]} == *"? Keys"*"q Quit"* ]]'
+    done
+    SEARCHING=1 SCREEN=2; tui_render
+    expect "search editor pins Search and Cancel at $width" 'status_hints_complete && [[ ${frame[-1]} == *"enter Search"*"esc Cancel"* ]]'
+    SEARCHING=0
+    tui_profile
+    expect "profile picker pins Add and Cancel at $width" 'status_hints_complete && [[ ${frame[-1]} == *"enter Add to selection"*"esc Cancel"* ]]'
+    SCREEN=5 SET_CUR=2 SET_EDIT=age_days SET_INPUT=21 MSG=
+    tui_render
+    expect "number editor keeps Save and Cancel at $width" '[[ ${frame[-1]} == *"enter Save"*"esc Cancel"* ]] && status_hints_complete'
+    SET_EDIT= SET_LIST=scan_root; tui_render
+    expect "folder list has complete hints at $width" 'status_hints_complete'
+    SET_EDIT=list; tui_render
+    expect "folder add keeps Save and Cancel at $width" '[[ ${frame[-1]} == *"enter Save"*"esc Cancel"* ]] && status_hints_complete'
+    SET_EDIT= SET_REMOVE=$HOME/Projects; tui_render
+    expect "folder removal pins Yes and Cancel at $width" '[[ ${frame[-1]} == *"y Yes"*"esc Cancel"* ]] && status_hints_complete'
+    SET_REMOVE= SET_LIST= CONFIRM_TEXT='Change the schedule?'; tui_render
+    expect "settings confirmation pins Yes and No at $width" '[[ ${frame[-1]} == *"y Yes"*"esc No"* ]] && status_hints_complete'
+    CONFIRM_TEXT=
+    picker_pages review 'Review cleanup' @review_src
+    expect "review has complete hints at $width" 'status_hints_complete && [[ ${frame[-1]} == *"esc Back to list"* ]]'
+    functions[original_mouse_hit]=$functions[mouse_hit]
+    hint_hit_actions=()
+    mouse_hit() { [[ $2 == $H ]] && hint_hit_actions+=("$5"); original_mouse_hit "$@"; }
+    review_keys=(G esc)
+    read_key() { KEY=$review_keys[1]; shift review_keys; }
+    picker_pages review 'Review cleanup' @review_src
+    expect "final review has no y hitbox at $width" '[[ ${(F)UI_MOUSE_HITS} != *" y"* && ${(F)UI_MOUSE_HITS} != *" Y"* ]]'
+    expect "final review skips y hit testing at $width" '(( ! ${hint_hit_actions[(Ie)y]} && ! ${hint_hit_actions[(Ie)Y]} ))'
+    expect "final review pins confirmation and cancellation at $width" 'status_hints_complete && [[ ${frame[-1]} == *"y Clean up"*"esc Cancel"* ]]'
+    functions[mouse_hit]=$functions[original_mouse_hit]
+    read_key() { KEY=esc; }
+    picker_pages help Keys 'Keyboard help'
+    expect "help has complete hints at $width" 'status_hints_complete && [[ ${frame[-1]} == *"esc Close"*"q Quit"* ]]'
+  done
+done
+width=45 SCREEN=5 SET_EDIT=age_days SET_INPUT=21 MSG='A long validation message that must yield to essential editor keys.'
+tui_render
+expect 'long error messages yield to Save and Cancel' '[[ ${frame[-1]} == *"enter Save"*"esc Cancel"* ]] && status_hints_complete'
+shell_begin
+STATUS_LEFT='Some selection'
+HINTS=(a 'a A very long optional action' b 'b Short' '?' '? Keys' q 'q Quit')
+shell_paint
+expect 'optional hints are dropped from the right as whole labels' '[[ ${frame[-1]} != *"b Short"* && ${frame[-1]} == *"? Keys"*"q Quit"* ]] && status_hints_complete'
+# ASCII fallback expands arrow glyphs; budget their rendered width before
+# deciding which full labels fit, or the final pinned label gets clipped.
+UI_ASCII=1; sel_clear; shell_begin
+HINTS=(right '→ → Presets' enter 'enter Save' '?' '? Keys' q 'q Quit')
+shell_paint
+expect 'ASCII expansion cannot clip the final pinned hint' 'status_hints_complete && [[ ${frame[-1]} == *"? Keys"*"q Quit"* ]]'
+functions[read_key]=$saved_read_key
+SET_EDIT= SET_LIST= SET_REMOVE= CONFIRM_TEXT= DEMO=0
+
 print "$((checks-fail)) UI style checks passed; $fail failed"
 (( fail == 0 ))

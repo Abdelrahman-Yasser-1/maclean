@@ -204,7 +204,10 @@ source <(sed '/^# ---* main --/,$d' "$BIN")
 fail=0
 expect() { if ! eval "$2"; then print -u2 -- "FAIL: $1"; (( fail++ )); fi; }
 # Application measurement/discovery has independent suites; record refresh dispatch here.
-tui_refresh() { refreshed=$(( ${refreshed:-0} + 1 )); }
+target Xcode derived-old 'DerivedData, not used in 30 days' '' : '' '' 'print 1'
+measure() { refreshed=$(( ${refreshed:-0} + 1 )); }
+tui_busy() { :; }
+tui_scan_projects() { :; }
 cert_refresh() { checked=$(( ${checked:-0} + 1 )); }
 SCREEN=5 SET_CUR=1 SET_OFF=0 SET_EDIT= SET_LIST= SET_REMOVE= SET_LIST_CUR=1
 KEY=enter; tui_key
