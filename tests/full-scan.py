@@ -197,11 +197,11 @@ class FullScanTests(unittest.TestCase):
         return screen
 
     def projects(self, terminal):
-        terminal.frame()
-        for key in (b"\t", b"j", b"j", b"j", b"\r"):
-            screen = self.exchange(terminal, key)
-        if screen.startswith("Scanning configured"):
-            screen = terminal.frame()
+        terminal.settle()
+        self.exchange(terminal, b"2")
+        for _ in range(3):
+            screen = self.exchange(terminal, b"f")
+        self.assertIn("[Projects 1]", screen)
         self.assertIn("configured-app", screen)
         self.assertNotIn("deep-app", screen)
         return screen
@@ -220,14 +220,17 @@ class FullScanTests(unittest.TestCase):
         terminal = self.terminal(slow=True)
         self.projects(terminal)
         screen = self.exchange(terminal, b"m")
-        self.assertRegex(screen.lower(), r"discovering|roots completed")
+        self.assertRegex(screen.lower(), r"finding disks|projects so far")
+        self.assertIn("Search entire Mac for projects", screen)
+        self.assertIn("Nothing is removed", screen)
         self.assertNotIn("deep-app", screen)
-        if "roots completed" not in screen:
-            screen = self.until(terminal, "roots completed")
-        self.assertIn("0/", screen)
+        if "projects so far" not in screen:
+            screen = self.until(terminal, "projects so far")
+        self.assertIn("0 projects so far", screen)
         (terminal.home / "release").touch()
         screen = self.until(terminal, "deep-app")
         self.assertRegex(screen.lower(), r"entire mac|all accessible|unlimited")
+        self.assertIn("Review needed", screen)
         terminal.send(b"q")
         self.assertEqual(terminal.wait(), 0)
         self.assert_safe(terminal.home)
@@ -237,9 +240,9 @@ class FullScanTests(unittest.TestCase):
             with self.subTest(width=width):
                 terminal = self.terminal(width)
                 screen = self.projects(terminal)
-                matches = [(line.index("Scan entire Mac") + 1, row)
+                matches = [(line.index("Search entire Mac") + 1, row)
                            for row, line in enumerate(screen.splitlines(), 1)
-                           if "Scan entire Mac" in line]
+                           if "Search entire Mac" in line]
                 self.assertTrue(matches, screen)
                 x, y = matches[0]
                 screen = self.exchange(terminal, f"\x1b[<0;{x};{y}M".encode())
@@ -269,10 +272,11 @@ class FullScanTests(unittest.TestCase):
                     pass
         self.addCleanup(reap)
         screen = self.exchange(terminal, b"\x1b")
-        if "cancelled" not in screen.lower():
-            screen = self.until(terminal, "cancelled")
-        self.assertIn("cancelled", screen.lower())
+        if "configured-app" not in screen:
+            screen = self.until(terminal, "configured-app")
+        self.assertRegex(screen.lower(), r"stopped|cancelled")
         self.assertNotIn("deep-app", screen)
+        self.assertIn("configured-app", screen)
         self.assertNotRegex(screen.lower(), r"status\s+completed|entire mac \| completed")
         deadline = time.monotonic() + 3
         alive = pids[:]

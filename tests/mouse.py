@@ -15,7 +15,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dashboard
-from dashboard import FRAME_END, Terminal
+from dashboard import FRAME_END, Terminal, current_tab
 
 
 def sgr(x, y, button=0, final="M"):
@@ -29,7 +29,7 @@ class MouseTests(unittest.TestCase):
                 f'UI_ICONS=ascii\nUI_MOUSE={int(mouse)}\n'
                 f'PROJECT_SCAN_ROOTS=("{home.resolve()}/Projects")\n')
             project = home / "Projects" / "mouse-fixture"
-            project.mkdir(parents=True)
+            (project / "node_modules" / "dep").mkdir(parents=True)
             (project / "package.json").write_text('{"name":"mouse-fixture"}')
             # A native cache fixture must survive every unapproved interaction.
             cache = home / "Library/Developer/Xcode/DerivedData/mouse-fixture"
@@ -46,8 +46,6 @@ class MouseTests(unittest.TestCase):
         while True:
             if FRAME_END in terminal.pending:
                 screen = terminal.frame()
-            elif screen.startswith("Scanning configured project roots"):
-                screen = terminal.frame()
             elif not terminal.read(0.2):
                 return screen
 
@@ -62,7 +60,8 @@ class MouseTests(unittest.TestCase):
         return self.exchange(terminal, sgr(*self.point(screen, label, last)))
 
     def assert_selected(self, screen, count):
-        self.assertRegex(screen, rf"Selected: {count}\b")
+        match = re.search(r"(\d+) selected", screen.splitlines()[-1])
+        self.assertEqual(int(match[1]) if match else 0, count, screen)
 
     def assert_untouched(self, terminal):
         self.assertEqual((terminal.home / "Library/Developer/Xcode/DerivedData/"
@@ -93,26 +92,32 @@ class MouseTests(unittest.TestCase):
                                        terminal.output.rfind(f"\x1b[?{mode}h".encode()))
                 self.assert_untouched(terminal)
 
-    def test_sidebar_projects_and_cleanup_targets_open_on_click(self):
+    def test_tabs_and_filter_chips_open_on_click(self):
         terminal = self.terminal()
         screen = terminal.frame()
-        screen = self.click(terminal, screen, "Projects")
-        self.assertIn("mouse-fixture", screen)
-        screen = self.click(terminal, screen, "Cleanup Targets")
-        self.assertTrue(screen.startswith("Cleanup Targets"), screen)
+        screen = self.click(terminal, screen, "Clean up")
+        self.assertEqual(current_tab(screen), "Clean up")
         self.assertIn("DerivedData", screen)
+        screen = self.click(terminal, screen, "Projects ")
+        self.assertIn("[Projects 1]", screen)
+        self.assertIn("mouse-fixture", screen)
+        self.assertNotIn("DerivedData", screen)
+        screen = self.click(terminal, screen, "Certificates")
+        self.assertEqual(current_tab(screen), "Certificates")
         self.quit(terminal)
 
-    def test_dashboard_footer_targets_and_menu_buttons(self):
+    def test_narrow_tabs_and_status_hints_are_clickable(self):
         terminal = self.terminal(width=50)
-        screen = self.click(terminal, terminal.frame(), "Menu", last=True)
-        self.assertIn("Projects", screen)
-        screen = self.click(terminal, screen, "Cleanup Targets")
-        self.assertTrue(screen.startswith("Cleanup Targets"), screen)
-        screen = self.click(terminal, screen, "Back", last=True)
-        self.assertIn("Dashboard", screen)
-        screen = self.click(terminal, screen, "Targets", last=True)
-        self.assertTrue(screen.startswith("Cleanup Targets"), screen)
+        screen = self.click(terminal, terminal.frame(), "2 Clean")
+        self.assertEqual(current_tab(screen), "Clean")
+        screen = self.click(terminal, screen, "Keys", last=True)
+        self.assertIn("Keys", screen.splitlines()[2])
+        screen = self.click(terminal, screen, "Close", last=True)
+        self.assertEqual(current_tab(screen), "Clean")
+        screen = self.click(terminal, screen, "Review", last=True)
+        self.assertIn("Select something first", screen)
+        screen = self.click(terminal, screen, "1 Overview")
+        self.assertIn("You can free about", screen)
         self.quit(terminal)
 
     def test_target_click_toggles_selection_and_review_cannot_approve(self):
@@ -127,13 +132,13 @@ class MouseTests(unittest.TestCase):
         screen = self.click(terminal, screen, "DerivedData (all projects)")
         stale_review = self.point(screen, "Review", last=True)
         screen = self.click(terminal, screen, "Review", last=True)
-        self.assertTrue(screen.startswith("Review dry run"), screen)
+        self.assertIn("Review dry run", screen)
         self.assertIn("DerivedData (all projects)", screen)
         # Neither an old Review hitbox nor the displayed keyboard approval hint
         # may approve. An ignored mouse event must leave the review displayed.
-        for point in (stale_review, self.point(screen, "y confirm")):
+        for point in (stale_review, self.point(screen, "y Show what would happen")):
             screen = self.exchange(terminal, sgr(*point) + b"\x1b[H")
-            self.assertTrue(screen.startswith("Review dry run"), screen)
+            self.assertIn("Review dry run", screen)
             self.assertIsNone(terminal.process.poll())
             self.assert_untouched(terminal)
         screen = self.exchange(terminal, b"\x1b")
@@ -144,9 +149,10 @@ class MouseTests(unittest.TestCase):
         terminal = self.terminal(["pick"])
         screen = self.click(terminal, terminal.frame(), "DerivedData (all projects)")
         screen = self.click(terminal, screen, "Review", last=True)
-        self.assertTrue(screen.startswith("Review cleanup"), screen)
-        screen = self.click(terminal, screen, "y confirm")
-        self.assertTrue(screen.startswith("Review cleanup"), screen)
+        self.assertIn("Review cleanup", screen)
+        screen = self.click(terminal, screen, "y Clean up")
+        self.assertIn("Review cleanup", screen)
+        self.assertIsNone(terminal.process.poll())
         self.assert_untouched(terminal)
         self.exchange(terminal, b"\x1b")
         self.quit(terminal)
@@ -157,11 +163,12 @@ class MouseTests(unittest.TestCase):
         old_target = self.point(screen, "DerivedData (all projects)")
         old_review = self.point(screen, "Review", last=True)
         screen = self.exchange(terminal, b"?")
-        title = screen.splitlines()[0]
-        self.assertIn("keys", screen.lower())
+        title = screen.splitlines()[2]
+        self.assertIn("Keys", title)
         for point in (old_target, old_review):
             screen = self.exchange(terminal, sgr(*point) + b"\x1b[H")
-            self.assertEqual(screen.splitlines()[0], title)
+            self.assertEqual(screen.splitlines()[2], title)
+            self.assertIsNone(terminal.process.poll())
         screen = self.exchange(terminal, b"\x1b")
         self.assert_selected(screen, 0)
         self.quit(terminal)
@@ -169,19 +176,15 @@ class MouseTests(unittest.TestCase):
     def test_wheel_scrolls_targets_without_selecting(self):
         terminal = self.terminal(["pick"])
         screen = terminal.frame()
-        initial = re.search(r"\|\s*(\d+)/(\d+)", screen)
-        self.assertIsNotNone(initial, screen)
         point = self.point(screen, "DerivedData (all projects)")
-        for _ in range(int(initial[2]) + 1):
+        for _ in range(45):
             screen = self.exchange(terminal, sgr(*point, button=65))
-        position = re.search(r"\|\s*(\d+)/(\d+)", screen)
-        self.assertEqual(position[1], position[2])
         self.assertNotIn("DerivedData (all projects)", screen)
-        self.assertIn("TrialTool", screen)
+        self.assertRegex(screen, r">.*Notes Ad Hoc")
         self.assert_selected(screen, 0)
-        for _ in range(int(initial[2]) + 1):
+        for _ in range(45):
             screen = self.exchange(terminal, sgr(*point, button=64))
-        self.assertRegex(screen, rf"\|\s*{initial[1]}/{initial[2]}\b")
+        self.assertRegex(screen, r"> \[ \] DerivedData \(all projects\)")
         self.assert_selected(screen, 0)
         self.quit(terminal)
 
@@ -205,14 +208,14 @@ class MouseTests(unittest.TestCase):
                         b"\x1b[<" + b"1" * 128 + b";nq;1M"):
             with self.subTest(payload=payload):
                 screen = self.exchange(terminal, payload + b"\x1b[H")
-                self.assertTrue(screen.startswith("Cleanup Targets"), screen)
-                self.assertIn("DRY RUN", screen)
+                self.assertEqual(current_tab(screen), "Clean up")
+                self.assertIn("DRY RUN", screen.splitlines()[0])
                 self.assert_selected(screen, 1)
                 self.assert_untouched(terminal)
         screen = self.click(terminal, screen, "Review", last=True)
-        self.assertTrue(screen.startswith("Review dry run"), screen)
+        self.assertIn("Review dry run", screen)
         screen = self.exchange(terminal, b"\x1b[<0;y;1M\x1b[H")
-        self.assertTrue(screen.startswith("Review dry run"), screen)
+        self.assertIn("Review dry run", screen)
         self.assert_untouched(terminal)
         self.exchange(terminal, b"\x1b")
         self.quit(terminal)
@@ -233,18 +236,20 @@ class MouseTests(unittest.TestCase):
         self.assert_selected(screen, 1)
         self.quit(terminal)
 
-    def test_project_details_and_profile_choices_are_clickable(self):
-        terminal = self.terminal()
-        screen = self.click(terminal, terminal.frame(), "Projects")
-        screen = self.click(terminal, screen, "mouse-fixture")
-        self.assertTrue(screen.startswith("Project details"), screen)
+    def test_details_and_profile_choices_are_clickable(self):
+        terminal = self.terminal(["pick"])
+        screen = terminal.frame()
+        screen = self.click(terminal, screen, "Details", last=True)
+        self.assertIn("DerivedData (all projects)", screen.splitlines()[2])
+        self.assertIn("Runs", screen)
         screen = self.click(terminal, screen, "Back", last=True)
-        screen = self.click(terminal, screen, "Cleanup Targets")
-        screen = self.click(terminal, screen, "Profile", last=True)
-        self.assertTrue(screen.startswith("Select a profile"), screen)
+        self.assertEqual(current_tab(screen), "Clean up")
+        screen = self.click(terminal, screen, "Profiles", last=True)
+        self.assertIn("Select a profile", screen)
         screen = self.click(terminal, screen, "web")
-        self.assertTrue(screen.startswith("Cleanup Targets"), screen)
-        self.assertRegex(screen, r"Selected: [1-9]")
+        self.assertEqual(current_tab(screen), "Clean up")
+        self.assertIn("Added the web profile", screen)
+        self.assertRegex(screen.splitlines()[-1], r"[1-9]\d* selected|Added")
         self.quit(terminal)
 
     def test_delayed_packet_tail_cannot_confirm_cleanup(self):
@@ -254,7 +259,7 @@ class MouseTests(unittest.TestCase):
         terminal.send(b"\x1b[<0;")
         terminal.read(0.15)
         screen = self.exchange(terminal, b"y;1M" + sgr(1, 1, button=64))
-        self.assertTrue(screen.startswith("Review dry run"), screen)
+        self.assertIn("Review dry run", screen)
         self.assert_untouched(terminal)
         self.exchange(terminal, b"\x1b")
         self.quit(terminal)
@@ -264,17 +269,15 @@ class MouseTests(unittest.TestCase):
         screen = terminal.frame()
         self.assertNotIn(b"\x1b[?1000h", terminal.output)
         self.assertNotIn(b"\x1b[?1006h", terminal.output)
-        screen = self.exchange(terminal, b"\x1b[C")
-        self.assertIn("Projects", screen)
-        for key in (b"\x1b[B", b"\x1b[B", b"\r"):
-            screen = self.exchange(terminal, key)
-        self.assertTrue(screen.startswith("Cleanup Targets"), screen)
-        screen = self.click(terminal, screen, "DerivedData (all projects)")
+        screen = self.exchange(terminal, b"2")
+        self.assertEqual(current_tab(screen), "Clean")
+        screen = self.click(terminal, screen, "DerivedData")
         self.assert_selected(screen, 0)
         screen = self.exchange(terminal, b" ")
         self.assert_selected(screen, 1)
         screen = self.exchange(terminal, b"\x1b[D")
-        self.assertIn("Dashboard", screen)
+        self.assertEqual(current_tab(screen), "Overview")
+        self.assertNotIn(b"\x1b[?1000h", terminal.output)
         self.quit(terminal)
 
 

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Rendering contracts: palette neutrality, selection state and actual row hitboxes.
+# Rendering contracts: palette neutrality, glyph widths, row states, badges and
+# the hitboxes of the rendered shell (tabs, rows, chips, hints; never y).
 emulate -R zsh
 setopt pipefail
 root=${0:A:h:h}
@@ -9,67 +10,120 @@ export HOME=$fixture XDG_CONFIG_HOME=$fixture/config NO_COLOR=1
 source <(sed '/^# ---* main --/,$d' "$root/maclean")
 fail=0; checks=0
 expect() { (( checks++ )); if ! eval "$2"; then print -u2 -- "FAIL: $1"; (( fail++ )); fi; }
-expect 'NO_COLOR leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$UI_BLUE ]]'
+expect 'NO_COLOR leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$RV ]]'
 PLAIN=1; unset NO_COLOR; ui_colors
-expect '--no-color leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$UI_BLUE ]]'
-expect 'only implemented navigation remains' '[[ ${#NAV_TITLES} == 7 && $NAV_TITLES[2] == "Smart Scan" && $NAV_TITLES[3] == "Cleanup Targets" && $NAV_TITLES[4] == Projects ]]'
+expect '--no-color leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$RV ]]'
+expect 'five screens' '[[ ${#SCREENS} == 5 && $SCREENS[1] == Overview && $SCREENS[2] == "Clean up" && $SCREENS[3] == Certificates && $SCREENS[4] == History && $SCREENS[5] == Settings ]]'
+expect 'no sidebar or blue left' '(( ! $+functions[ui_nav_icon] && ! $+functions[dashboard_render] && ! $+functions[mouse_buttons] )) && [[ -z ${UI_BLUE:-} ]]'
 UI_ASCII=1
 ui_icon cursor; expect 'ASCII cursor' '[[ $REPLY == ">" ]]'
 ui_icon selected; expect 'ASCII selection' '[[ $REPLY == x ]]'
-ui_icon divider; expect 'ASCII border' '[[ $REPLY == "|" ]]'
+ui_icon unavailable; expect 'ASCII unavailable box' '[[ $REPLY == "-" ]]'
+ui_icon fill; expect 'ASCII bar fill' '[[ $REPLY == "#" ]]'
+ui_icon rule; expect 'ASCII rule' '[[ $REPLY == "-" ]]'
+ui_icon collapsed; expect 'ASCII collapsed group' '[[ $REPLY == "+" ]]'
 UI_ASCII=0
-ui_icon cursor; picker_clip 1 "$REPLY"; expect 'Unicode cursor fits one cell' '[[ $REPLY == "›" ]]'
-ui_icon selected; picker_clip 1 "$REPLY"; expect 'Unicode selection fits one cell' '[[ $REPLY == "✓" ]]'
-for nav_id in {1..7}; do
-  ui_nav_icon $nav_id; glyph=$REPLY; picker_clip 1 "$glyph"
-  expect "navigation icon $nav_id fits one cell" '[[ $REPLY == $glyph ]]'
+for glyph_name in cursor selected unavailable ok error fill track rule collapsed divider dot caret clear; do
+  ui_icon $glyph_name; glyph=$REPLY; picker_clip 1 "$glyph"
+  expect "unicode $glyph_name fits one cell" '[[ $REPLY == $glyph ]]'
 done
-UI_ASCII=1
-PROJECT_SUMMARY=('alpha  2 MB  npm' 'beta  3 MB  npm' 'gamma  4 MB  npm')
-P_NAME=(alpha beta gamma); P_PATH=(/a /b /c); P_ELIGIBLE=(1 0 0); P_PROTECTED=(no yes no)
-P_SELECTED=(1 0 0); PROJECT_CUR=1
-PANEL=(Title '' Scope Rules); PROJECT_PANEL_ROWS=()
-project_panel_rows
-expect 'selected dependency has visible state' '[[ $PANEL[5] == *"[x] Selected"* ]]'
-expect 'protection state visible' '[[ $PANEL[6] == *Protected* ]]'
-expect 'blocked dependency state visible' '[[ $PANEL[7] == *Blocked* ]]'
-expect 'project map follows actual appended rows' '[[ $PROJECT_PANEL_ROWS[5] == 1 && $PROJECT_PANEL_ROWS[7] == 3 ]]'
-PANEL=(Title '' 'Extra smart scan summary' '' Scope Rules); PROJECT_PANEL_ROWS=(); project_panel_rows
-expect 'map works after extra Smart Scan summary rows' '[[ $PROJECT_PANEL_ROWS[7] == 1 && $PROJECT_PANEL_ROWS[9] == 3 ]]'
-P_SELECTED=(0 1 0); PANEL=(); PROJECT_PANEL_ROWS=(); project_panel_rows
-expect 'selection cannot hide protection' '[[ $PANEL[2] == *"Selected / Protected"* ]]'
-P_SELECTED=(0 0 0); P_SCAN_MODE=all; PANEL=(); PROJECT_PANEL_ROWS=(); project_panel_rows
-expect 'full discovery invites fresh review' '[[ $PANEL[3] == *"Review required"* ]]'
-P_SELECTED=(1 0 0); P_SCAN_MODE=configured
-# Capture renderer without any real terminal or filesystem scan.
-screen_size() { W=100; H=24; }
+
+# A fixture list: caches, a leftover, two projects (one blocked) and profiles.
+target Xcode derived "DerivedData" "/fixture/d" : "" "next build starts from scratch"
+target Xcode derived-old "DerivedData, old" "" : "" "" 'print 1'
+target Simulators sim-erase "Erase all simulators" "/fixture/s" : "" "wipes apps"
+add_leftover "$L/Application Support/OldEditor"
+T_KB=(4000 2000 3000 5000); T_SEL=(0 0 0 0)
+CAREFUL+=(sim-erase)
+build_rows
+P_PATH=(/fixture/alpha /fixture/beta) P_NAME=(alpha beta) P_DEP=(/fixture/alpha/node_modules /fixture/beta/node_modules)
+P_KB=(2048 3072) P_ELIGIBLE=(1 0) P_PROTECTED=(no yes) P_PROCESS=(clear clear) P_GIT=(clean clean) P_WORKSPACE=(none none)
+P_REASON=('inactive by observed evidence; explicit review required' 'protected project path') P_RESTORE=('npm ci' 'npm ci') P_MANAGER=(npm npm)
+P_SCAN_MODE=configured P_SELECTED=()
+PROF_PATH=(/p/a.mobileprovision /p/b.mobileprovision) PROF_NAME=('Old App' 'Live App') PROF_STATUS=(expired ok)
+PROF_KB=(16 20) PROF_EXPIRES=(1 4102444800) PROF_HINT=('Expired.' '') PROF_APPID=(T.com.a T.com.b) PROF_UUID=(A B)
+CERT_SHA1=(AA) CERT_NAME=('Apple Development: Jane (T1)') CERT_STATUS=(expired) CERT_EXPIRES=(1) CERT_TEAM=(T1) CERT_HINT=('Make a new one.') CERT_KIND=('Apple Development') CERT_KEY=(1)
+DISK_FREE=1048576 DISK_TOTAL=4194304 SCREEN=2 CUR=1 OFF=0 P_FILTER=all MAXKB=5000
+screen_size() { W=${width:-100}; H=${height:-30}; }
 paint() { frame=("$@"); }
-NAV_PAGE=4 NAV_OPEN=0 PANEL_OFF=0 PROJECT_LOADED=1 PROJECT_SCOPE=/fixture P_SCAN_MODE=configured
-UI_MOUSE=1
-B=$'\e[1m'; C=$'\e[36m'; G=$'\e[32m'; Y=$'\e[33m'; D=$'\e[2m'; UI_BLUE=$'\e[34m'; N=$'\e[0m'
-dashboard_render
-expect 'headings carry ANSI cyan' '[[ ${frame[1]} == *$C* ]]'
-expect 'focused project carries green' '[[ ${(F)frame} == *$G*Selected* ]]'
-expect 'blocked/protected state carries yellow' '[[ ${(F)frame} == *$Y*Protected* ]]'
-expect 'mouse rows use project IDs' '[[ ${(F)UI_MOUSE_HITS} == *"project:1"* && ${(F)UI_MOUSE_HITS} == *"project:3"* ]]'
-expect 'hitbox uses exact rendered project row' '[[ ${UI_MOUSE_HITS[(r)*project:1]} == "24 7 100 7 project:1" ]]'
-PROJECT_CUR=2; dashboard_render
-protected_line=''
-for line in "${frame[@]}"; do [[ $line == *Protected* ]] && protected_line=$line; done
-expect 'focused protected project keeps warning color' '[[ $protected_line == *$B$Y*Protected* ]]'
-PROJECT_CUR=1; dashboard_render
-expect 'review cleanup is visible' '[[ ${(F)frame} == *"x Review cleanup"* ]]'
-expect 'mouse never approves deletion' '[[ ${(F)UI_MOUSE_HITS} != *" DELETE"* && ${(F)UI_MOUSE_HITS} != *" y"* ]]'
-NAV_PAGE=2; dashboard_render
-expect 'Smart Scan renders node_modules rows' '[[ ${(F)frame} == *"Project dependencies (node_modules)"*Selected* ]]'
-expect 'Smart Scan maps project rows after its summaries' '[[ $PROJECT_PANEL_ROWS[8] == 1 && ${UI_MOUSE_HITS[(r)*project:1]} == "24 10 100 10 project:1" ]]'
-NAV_PAGE=4
-NO_COLOR=1; ui_colors; dashboard_render
-expect 'plain frame carries no color escapes' '[[ ${(F)frame} != *$'"'"'\e'"'"'* ]]'
-expect 'ASCII frame carries no unicode' '[[ ${(F)frame} != *[^[:ascii:]]* ]]'
-screen_size() { W=50; H=24; }
-dashboard_render
-expect 'narrow project view has a clickable menu' '[[ ${(F)frame} == *Menu* && ${(F)UI_MOUSE_HITS} == *" tab"* ]]'
-expect 'narrow project view keeps full scan visible' '[[ ${(F)frame} == *"Scan entire Mac"* ]]'
+UI_MOUSE=1 UI_ASCII=1
+B=$'\e[1m'; C=$'\e[36m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; D=$'\e[2m'; N=$'\e[0m'; RV=$'\e[7m'
+line_with() { local l; for l in "${frame[@]}"; do [[ $l == *$1* ]] && { REPLY=$l; return 0; }; done; REPLY=; return 1; }
+clean_render
+expect 'tab row shows the current tab in reverse video' '[[ ${frame[1]} == *$RV*"Clean up"* ]]'
+expect 'tabs are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" screen:1"* && ${(F)UI_MOUSE_HITS} == *" screen:5"* ]]'
+expect 'filter chips are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" filter:projects"* && ${(F)UI_MOUSE_HITS} == *" filter:profiles"* ]]'
+expect 'status hints are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" enter"* && ${(F)UI_MOUSE_HITS} == *" q"* ]]'
+expect 'no ID column' '[[ ${(F)frame} != *derived-old* ]]'
+line_with 'Erase all simulators'
+expect 'careful rows say they delete data' '[[ $REPLY == *"! Deletes data"* ]]'
+line_with OldEditor
+expect 'leftover rows name the folder and say Trash' '[[ $REPLY == *"OldEditor"*"Application Support"* && $REPLY == *"Moves to Trash"* ]]'
+line_with alpha
+expect 'eligible project can be reinstalled later' '[[ $REPLY == *"Reinstall later"* ]]'
+line_with beta
+expect 'protected project shows why, in yellow, unselectable' '[[ $REPLY == *"! Protected"* && $REPLY == *$Y* && $REPLY == *"[-]"* ]]'
+line_with 'Old App'
+expect 'stale profile joins the list and moves to Trash' '[[ $REPLY == *"Moves to Trash"* ]]'
+expect 'working profile is not offered for cleanup' '! line_with "Live App"'
+sel_toggle c:1
+clean_render
+line_with 'DerivedData, old'
+expect 'covered child is shown as included, not selectable' '[[ $REPLY == *"Included above"* && $REPLY == *"[-]"* ]]'
+expect 'selected row shows its marker in green' '[[ ${(F)frame} == *$G"[x]"*DerivedData* ]]'
+expect 'status bar shows the running total' '[[ ${frame[-1]} == *"1 selected | about 4 MB"* ]]'
+sel_toggle c:3; CUR=3; clean_render
+line_with 'Erase all simulators'
+expect 'focused selected careful row stays yellow and bold' '[[ $REPLY == *$Y$B"Erase all simulators"* ]]'
+expect 'blocked project cannot be selected' '! sel_toggle p:2 && [[ $MSG == *"beta can"*"t be removed"* ]]'
+expect 'projects are cleaned one at a time' 'sel_toggle p:1 && (( P_SELECTED[1] == 1 ))'
+expect 'certificates are never selectable' '! sel_toggle k:1 && [[ $MSG == *"never removes certificates"* ]]'
+expect 'working profiles are never selectable' '! sel_toggle r:2'
+expect 'mouse never approves deletion' '[[ ${(F)UI_MOUSE_HITS} != *" DELETE"* && ${(F)UI_MOUSE_HITS} != *" y"* && ${(F)UI_MOUSE_HITS} != *" Y"* ]]'
+UI_MOUSE_HITS=(); mouse_hit 1 1 5 1 y; mouse_hit 1 1 5 1 Y
+expect 'y can never become a hitbox' '(( ${#UI_MOUSE_HITS} == 0 ))'
+P_FILTER=projects; width=50; clean_render
+expect 'narrow Projects filter keeps Search entire Mac visible and clickable' '[[ ${(F)frame} == *"Search entire Mac"* && ${(F)UI_MOUSE_HITS} == *" m"* ]]'
+P_FILTER=all
+for width in 150 100 80 60 45; do
+  for SCREEN in 1 2 3 4 5; do
+    tui_render
+    wide=0; for l in "${frame[@]}"; do ui_text "${l//$'\e'\[[0-9;]#m/}"; (( ${(m)#REPLY} > width )) && wide=1; done
+    expect "screen $SCREEN fits $width columns" '(( ! wide && ${#frame} <= 30 ))'
+  done
+done
+width=100
+mkdir -p ${HISTORY_FILE:h}
+today=$(date '+%Y-%m-%d')
+print -r -- "2020-03-04 09:40	leftover	Application Support/OldEditor	928 MB
+2020-03-04 09:41	project-dependencies	$HOME/Projects/old-site	412 MB
+$today 14:02	yarn	Yarn cache	16.3 GB
+$today 14:02	npm	npm cache	failed" > $HISTORY_FILE
+SCREEN=4; tui_render
+expect 'history totals what was freed' '[[ ${(F)frame} == *"Freed 17.6 GB in 3 cleanups since 4 Mar 2020"* ]]'
+expect 'history groups by time, newest first, and flags failures' '[[ ${(F)frame} == *"Today 14:02"*"npm cache"*failed*"Yarn cache"*"16.3 GB"* ]]'
+expect 'history names project folders and Trash moves' '[[ ${(F)frame} == *"node_modules in ~/Projects/old-site"* && ${(F)frame} == *"OldEditor -> Trash"* ]]'
+rm -f $HISTORY_FILE
+SCREEN=4; tui_render
+expect 'empty history says so' '[[ ${(F)frame} == *"Nothing cleaned yet"* ]]'
+SCREEN=5; DRY=0; SET_CUR=1; tui_render
+expect 'settings show values in words' '[[ ${(F)frame} == *"Dry run"*Off* && ${(F)frame} == *"How deep"*"folders"* && ${(F)frame} == *"Automatic cleanup"*Off* ]]'
+KEY=enter; settings_key
+expect 'enter toggles dry run for this session' '(( DRY == 1 )) && [[ $MSG == *"Dry run is on"* ]]'
+tui_render
+expect 'header shows the dry run badge' '[[ ${frame[1]} == *"DRY RUN"* ]]'
+KEY=enter; settings_key; MSG=
+SCREEN=3; tui_render
+expect 'certificates show what to do and never offer removal' '[[ ${(F)frame} == *"What to do"* && ${(F)frame} == *"never removes them"* ]]'
+NO_COLOR=1; ui_colors; UI_ASCII=1
+for SCREEN in 1 2 3 4 5; do
+  tui_render
+  expect "plain screen $SCREEN carries no color escapes" '[[ ${(F)frame} != *$'"'"'\e'"'"'* ]]'
+  expect "ASCII screen $SCREEN carries no unicode" '[[ ${(F)frame} != *[^[:ascii:]]* ]]'
+done
+SCREEN=2; tui_render
+expect 'NO_COLOR current tab uses brackets' '[[ ${frame[1]} == *"[Clean up]"* ]]'
+width=38; tui_render
+expect 'tiny window asks for more room' '[[ ${(F)frame} == *"Make the window bigger"* ]]'
 print "$((checks-fail)) UI style checks passed; $fail failed"
 (( fail == 0 ))

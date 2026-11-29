@@ -154,10 +154,10 @@ fi
 
 # Standard ANSI foregrounds follow the user's terminal palette and background.
 ui_colors() {
-  B= D= C= G= Y= R= N= UI_BLUE=
+  B= D= C= G= Y= R= N= RV=
   if [[ -t 1 && -z $NO_COLOR && $PLAIN == 0 ]]; then
     B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m'
-    Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m' UI_BLUE=$'\e[34m'
+    Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m' RV=$'\e[7m'
   fi
 }
 ui_colors
@@ -167,13 +167,15 @@ die() { print -u2 -- "${R}maclean:${N} $*"; exit 1; }
 (( EUID == 0 )) && die "don't run maclean with sudo. It only cleans your own user folders."
 
 # ---------------------------------------------------------------- helpers --
-typeset -A UI_HUMAN
-human() {
-  [[ -n ${UI_HUMAN[$1]} ]] && { print -rn -- "${UI_HUMAN[$1]}"; return; }
-  (( $1 < 0 )) && { print -n -- "-"; return; }
-  awk -v k="$1" 'BEGIN{ if(k>=1048576) printf "%.1f GB",k/1048576; else if(k>=1024) printf "%.0f MB",k/1024; else printf "%d KB",k }'
+human() {  # KB -> "7.7 GB", "928 MB" or "12 KB"
+  local k=${1:-0} out
+  if (( k < 0 )); then out=-
+  elif (( k >= 1048576 )); then printf -v out '%.1f GB' $(( k / 1048576.0 ))
+  elif (( k >= 1024 )); then printf -v out '%.0f MB' $(( k / 1024.0 ))
+  else out="$(( k )) KB"; fi
+  print -rn -- "$out"
 }
-free_kb() { (( DEMO )) && { print 120586240; return; }; df -k "$HOME" | awk 'NR==2{print $4}'; }
+free_kb() { (( DEMO )) && { print 72037171; return; }; df -k "$HOME" | awk 'NR==2{print $4}'; }
 fit() { local s=$1 w=$2; (( ${#s} > w )) && s="${s[1,w-1]}…"; print -rn -- "${(r:w:)s}"; }
 log() { (( DEMO )) && return 0; mkdir -p "$CONFIG_DIR" 2>/dev/null && print -r -- "$(date '+%Y-%m-%d %H:%M')	$*" >> "$HISTORY_FILE"; }
 notify() { (( NOTIFY )) && osascript -e "display notification \"$1\" with title \"maclean\"" >/dev/null 2>&1; return 0; }
@@ -425,7 +427,7 @@ DEMO_KB=(derived 8074000 derived-old 5210000 previews 2411000 devsupport 3880000
          swiftpm 2726000 pods 1153000 sim-old -1 sim-stale 1840000 sim-erase 699000 npm 12793000
          yarn 17091000 pnpm 900000 react-native 2726000 browsers 564000 gradle 17196000
          android-build-tools-old 1260000 android-images 6120000 uv 7235000 pip 92000 brew 791000
-         vscode-update 1677000 logs 523000)
+         vscode-update 1677000 logs 523000 profiles-stale 52)
 
 available() { (( DEMO )) || [[ -z ${T_NEED[$1]} ]] || (( $+commands[${T_NEED[$1]}] )); }
 idx_of() { local i; for i in {1..$#T_ID}; do [[ ${T_ID[$i]} == $1 && ${T_KIND[$i]} == cache ]] && { print $i; return; }; done; }
@@ -479,11 +481,11 @@ measure() {
   if (( UI_ASCII )); then frames=('-' '\\' '|' '/' '-' '\\' '|' '/' '-' '+'); fi
   while (( n )); do
     done_n=(${tmp}/*.done(N)); (( ${#done_n} >= n )) && break
-    [[ -t 2 ]] && printf "\r  ${C}%s${N} Measuring... %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
+    [[ -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r  ${C}%s${N} Measuring... %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
     (( tick++ )); sleep 0.08
   done
   wait 2>/dev/null
-  [[ -t 2 ]] && printf "\r\e[K" >&2
+  [[ -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r\e[K" >&2
   for i in $todo; do
     T_KB[$i]=0; [[ -f $tmp/$i ]] && T_KB[$i]=$(<$tmp/$i); T_KB[$i]=${T_KB[$i]:-0}
     [[ ${T_KB[$i]} == (-|)<-> ]] || T_KB[$i]=0
@@ -504,8 +506,9 @@ visible() {
 # Display order: groups in the order they were defined, biggest first inside.
 typeset -a ITEMS ROWS ROW_OF_ITEM
 build_rows() {
-  ITEMS=() ROWS=() ROW_OF_ITEM=()
+  ITEMS=() ROWS=() ROW_OF_ITEM=() T_IDX=()
   local -a groups; local g i k
+  for (( i=1; i<=$#T_ID; i++ )); do [[ ${T_KIND[i]} == cache ]] && T_IDX[${T_ID[i]}]=$i; done
   for g in $T_GROUP; do (( ${groups[(Ie)$g]} )) || groups+=("$g"); done
   for g in $groups; do
     local -a members=()
@@ -518,9 +521,6 @@ build_rows() {
   done
 }
 
-total_kb() { local i t=0; for i in $ITEMS; do safe $i && (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
-selected_kb() { local i t=0; for i in $ITEMS; do (( T_SEL[i] && T_KB[i] > 0 )) && (( t += T_KB[i] )); done; print $t; }
-selected_n() { local i n=0; for i in $ITEMS; do (( T_SEL[i] )) && (( n++ )); done; print $n; }
 max_kb() { local i m=1; for i in $ITEMS; do (( T_KB[i] > m )) && m=${T_KB[i]}; done; print $m; }
 
 bar() {  # kb max width
@@ -531,32 +531,9 @@ bar() {  # kb max width
   print -rn -- "${C}${(l:n::█:)}${N}${(l:rest:: :)}"
 }
 
-# One table row (used by both scan and the picker).
+# One table row for maclean scan.
 row_text() {  # idx width cursor(0/1)
   local i=$1 W=$2 cur=$3 label id note box mark
-  if [[ $4 == picker ]]; then
-    local prefix='  [ ]' value line
-    (( cur )) && prefix='> [ ]'
-    (( T_SEL[i] )) && { ui_icon selected; prefix=${prefix/\[ \]/[$REPLY]}; }
-    (( cur && ! UI_ASCII )) && prefix=${prefix/>/›}
-    picker_risk $i
-    case $REPLY in Careful) prefix+=' !' ;; Leftover) prefix+=' T' ;; esac
-    (( T_KB[i] < 0 )) && value='?' || value=$(human ${T_KB[i]})
-    line="${(r:8:)prefix} ${(l:8:)value}  "
-    if (( W >= 80 )); then
-      local id=${T_ID[i]} bars=$(( T_KB[i] > 0 ? (T_KB[i] * 10 + MAXKB - 1) / MAXKB : 0 ))
-      picker_clip 20 "$id"; line+="${(r:20:)REPLY}  "
-      (( W >= 120 )) && line+="${(l:bars::#:)}${(l:10-bars::.:)}  "
-    fi
-    line+="${T_LABEL[i]}"
-    (( W >= 120 )) && line+="  ${T_NOTE[i]}"
-    ui_text "$line"; picker_clip $W "$REPLY"
-    local tint=
-    (( T_SEL[i] )) && tint=$G
-    [[ $prefix == *'!'* ]] && tint=$Y
-    (( cur )) && tint=$B$G
-    print -rn -- "$tint$REPLY$N"; return
-  fi
   local idw=24 szw=9 barw=12
   local lw=$(( W - 2 - 4 - idw - szw - barw - 3 )); (( lw > 42 )) && lw=42; (( lw < 22 )) && lw=22
   local notew=$(( W - 2 - 4 - idw - lw - szw - barw - 4 ))
@@ -915,212 +892,2165 @@ cmd_update() {
 }
 
 # ----------------------------------------------------------------- picker --
-# The dashboard reads the latest picker measurement. Navigation never starts a
-# second filesystem scan, and none of these views executes a cleanup action.
-typeset -a NAV_TITLES=(
-  Dashboard 'Smart Scan' 'Cleanup Targets' Projects 'Cleanup History' Automation Settings
-)
-# Panel row -> project ID; shared by Smart Scan/Projects cursor and hit testing.
-typeset -A PROJECT_PANEL_ROWS
+# The interactive UI. Five screens (Overview, Clean up, Certificates, History,
+# Settings) share one shell: a tab row, two rules and a status bar with the
+# selection total and clickable key hints. Details, review, help, profiles and
+# the whole-Mac search are overlays drawn in the same shell. Rendering reads
+# the last measurement only and never scans or removes anything. Nothing is
+# removed until the paged review accepts a typed y; a project's node_modules
+# also needs a typed DELETE.
+typeset -ga SCREENS=(Overview 'Clean up' Certificates History Settings)
+typeset -ga SCREENS_SHORT=(Overview Clean Certs History Settings)
+typeset -ga CLEAN_FILTERS=(all safe careful projects leftovers profiles selected)
+typeset -gA CLEAN_FILTER_LABEL=(all All safe Safe careful Careful projects Projects
+  leftovers Leftovers profiles Profiles selected Selected)
+# Overlap is fixed instead of disclosed: a selected parent already includes its
+# children, and the two simulator cleanups act on the same devices, so only one
+# of them can be chosen. Totals never count an included child twice.
+typeset -gA T_COVERS=(derived derived-old devsupport devsupport-old)
+typeset -gA T_EXCLUSIVE=(sim-erase sim-stale sim-stale sim-erase)
+typeset -gA T_IDX CL_N CL_GTOTAL CL_GCOUNT
+typeset -ga PROF_SEL P_SELECTED BODY HINTS HINT_PIN PAGE_SRC WRAP CL_ROWS CL_STOPS CR_ROWS CR_STOPS OV_LOOK SET_ROWS
 
 # These glyphs occupy one terminal cell; no private-use / Nerd Font symbols.
 ui_icon() {
+  local u a
   case $1 in
-    cursor) REPLY='>'; (( UI_ASCII )) || REPLY='›' ;;
-    selected) REPLY='x'; (( UI_ASCII )) || REPLY='✓' ;;
-    rule) REPLY='-'; (( UI_ASCII )) || REPLY='─' ;;
-    divider) REPLY='|'; (( UI_ASCII )) || REPLY='│' ;;
+    cursor) u='›' a='>' ;;
+    selected) u='✓' a='x' ;;
+    unavailable) u='–' a='-' ;;
+    ok) u='✓' a='ok' ;;
+    error) u='✗' a='x' ;;
+    link) u='→' a='->' ;;
+    fill) u='█' a='#' ;;
+    track) u='░' a='.' ;;
+    rule) u='─' a='-' ;;
+    collapsed) u='▸' a='+' ;;
+    ellipsis) u='…' a='...' ;;
+    divider) u='│' a='|' ;;
+    dot) u='·' a='|' ;;
+    prev) u='‹' a='<' ;;
+    next) u='›' a='>' ;;
+    caret) u='▏' a='_' ;;
+    clear) u='×' a='x' ;;
+    *) u=$1 a=$1 ;;
   esac
-}
-
-ui_nav_icon() {
-  local -a glyphs=('◇' '◎' '□' '≡' '↺' '↻' '∷') plain=('#' '*' '-' '+' '<' '@' ':')
-  REPLY=${glyphs[$1]}
-  (( UI_ASCII )) && REPLY=${plain[$1]}
-  return 0
-}
-
-# Clip plain text before applying styling, never count ANSI escapes as cells.
-ui_line() {
-  local width=$1 text=$2 style=$3
-  ui_text "$text"; picker_clip $width "$REPLY"
-  REPLY="$style$REPLY$N"
-}
-
-project_panel_rows() {
-  local project_index project_mark project_state dependency_size
-  for (( project_index=1; project_index<=${#PROJECT_SUMMARY}; project_index++ )); do
-    project_mark='  [ ]'
-    (( project_index == PROJECT_CUR )) && { ui_icon cursor; project_mark="$REPLY [ ]"; }
-    if [[ ${P_PROTECTED[project_index]} == yes ]]; then project_state=Protected
-    elif [[ ${P_PROCESS[project_index]} == active ]]; then project_state=Active
-    elif [[ ${P_PROCESS[project_index]} == unknown ]]; then project_state=Unknown
-    elif [[ ${P_ELIGIBLE[project_index]} == 1 ]]; then project_state=Available
-    elif [[ ${P_SCAN_MODE:-configured} == all ]]; then project_state='Review required'
-    else project_state=Blocked; fi
-    if (( ${P_SELECTED[project_index]:-${P_SEL[project_index]:-0}} )); then
-      ui_icon selected; project_mark=${project_mark/\[ \]/[$REPLY]}
-      [[ $project_state == Available ]] && project_state=Selected || project_state="Selected / $project_state"
-    fi
-    local state_width=$(( ${#project_state}>9 ? ${#project_state} : 9 ))
-    PANEL+=("$project_mark ${(r:state_width:)project_state} ${PROJECT_SUMMARY[project_index]}")
-    PROJECT_PANEL_ROWS[${#PANEL}]=$project_index
-  done
-  (( ${#PROJECT_SUMMARY} )) || PANEL+=("No projects found")
-}
-
-project_panel_section() {
-  if (( PROJECT_LOADED )); then
-    if [[ ${P_SCAN_MODE:-configured} == all ]]; then
-      PANEL+=("Entire Mac | ${P_SCAN_STATUS:-completed} | Read-only"
-        "Limitations ${P_SCAN_LIMITED:-0} | v Scan report")
-    else
-      PANEL+=("Folders   $PROJECT_SCOPE"
-        "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem | Directory links skipped")
-    fi
-    project_panel_rows
-    PANEL+=("" "Estimated sizes. Cleanup review revalidates each selected path."
-      "Space selects dependencies | x Review cleanup | b Preview")
-  else PANEL+=("${PROJECT_VIEW[@]}"); fi
+  if (( ${UI_ASCII:-0} )); then REPLY=$a; else REPLY=$u; fi
 }
 
 ui_text() {
   local value=${1//[[:cntrl:]]/?}
-  (( UI_ASCII )) && value=${value//[^ -~]/?}
+  if (( ${UI_ASCII:-0} )); then
+    value=${${${${value//→/->}//…/...}//·/|}//—/-}
+    value=${value//[^ -~]/?}
+  fi
   REPLY=$value
 }
 
-dashboard_sample() {
-  local disk
-  disk=$(LC_ALL=C df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $2, $3, $4}')
-  local -a sizes=(${=disk})
-  CAPACITY= USED= AVAILABLE=
-  if [[ ${sizes[1]} == <1-> && ${sizes[2]} == <-> && ${sizes[3]} == <-> ]]; then
-    CAPACITY=$(human $sizes[1]); USED=$(human $sizes[2]); AVAILABLE=$(human $sizes[3])
-    USAGE_PERCENT=$(( 100 * sizes[2] / sizes[1] ))
-  fi
-  local i largest=0 entry
-  local -a ranked
-  SCAN_TABLE=()
-  for i in $ITEMS; do
-    ranked+=("$(printf '%015d' $(( T_KB[i] > 0 ? T_KB[i] : 0 ))):$i")
-    safe $i && (( T_KB[i] > largest )) && largest=$T_KB[i]
-  done
-  for entry in ${(On)ranked}; do
-    i=${entry#*:}
-    picker_risk $i
-    SCAN_TABLE+=("$(printf '%9s  %-8s  %s' "$(human ${T_KB[i]})" "$REPLY" "${T_LABEL[i]}")")
-  done
-  LARGEST_CACHE=$(human $largest)
-  SCANNED_AT=$(date '+%Y-%m-%d %H:%M:%S')
-  RECENT_ACTIVITY='No recorded cleanup'
-  if [[ -s $HISTORY_FILE ]]; then
-    local record=$(tail -n 1 "$HISTORY_FILE")
-    local -a fields=("${(@ps:\t:)record}")
-    ui_text "${fields[1]}  ${fields[2]}  ${fields[4]}"
-    RECENT_ACTIVITY=$REPLY
-  fi
-  SCHEDULE_STATE='None configured'
-  if [[ -f $LAUNCH_PLIST ]]; then
-    if launchctl print "gui/$UID/$LAUNCH_LABEL" >/dev/null 2>&1; then
-      SCHEDULE_STATE='1 loaded'
-    else
-      SCHEDULE_STATE='Configured; load unverified'
-    fi
-  fi
+# zsh's prompt truncation counts terminal cells (including wide characters).
+# Escape prompt syntax and replace terminal controls in paths and custom labels.
+picker_clip() {
+  setopt localoptions nopromptsubst nopromptbang promptpercent
+  local width=$1 value=${2//[[:cntrl:]]/ } fmt
+  (( width > 0 )) || { REPLY=; return; }
+  fmt="%${width}>>${value//\%/%%}%>>"
+  REPLY=${(%)fmt}
 }
 
-dashboard_lines() {
-  local name=$NAV_TITLES[NAV_PAGE] selected=$(selected_kb)
-  PANEL=("$name" "")
-  PROJECT_PANEL_ROWS=()
-  case $name in
-    Dashboard)
-      if [[ -n $CAPACITY ]]; then
-        local bw=$(( W >= 120 ? 36 : W >= 80 ? 24 : W >= 50 ? 16 : 8 ))
-        local fill=$(( USAGE_PERCENT * bw / 100 ))
-        local meter="${(l:fill::█:)}${(l:bw-fill::░:)}"
-        (( UI_ASCII )) && meter="${(l:fill::#:)}${(l:bw-fill::.:)}"
-        if (( W >= 80 )); then
-          PANEL+=("Available          Used               Capacity"
-                  "$(printf '%-19s%-18s%s' "$AVAILABLE" "$USED" "$CAPACITY")")
-        else PANEL+=("Available   $AVAILABLE" "Used        $USED of $CAPACITY"); fi
-        PANEL+=("$meter  $USAGE_PERCENT% used")
-      else
-        PANEL+=("Disk capacity unavailable")
-      fi
-      PANEL+=("" "Cleanup targets   ${#ITEMS}" "Largest safe cache   ~$LARGEST_CACHE"
-        "Selected size   ~$(human $selected)" "Target sizes can overlap."
-        "Last scan   $SCANNED_AT")
-      (( CACHE_AGE > 0 )) && PANEL+=("Cached sizes up to $(( (CACHE_AGE+59)/60 )) min old")
-      PANEL+=("" "Recent cleanup" "$RECENT_ACTIVITY" "Schedules   $SCHEDULE_STATE"
-        "Projects / protected   ${PROJECT_COUNTS:-Unmeasured}" ""
-        "Scan tool caches and project dependencies."
-        "Review each selection before cleanup.")
-      ;;
-    'Smart Scan')
-      PANEL+=("Last scan   $SCANNED_AT" "")
-      PANEL+=("Project dependencies (node_modules)")
-      project_panel_section
-      PANEL+=("" "Measured targets (tool caches)" "${SCAN_TABLE[@]}")
-      (( ${#SCAN_TABLE} )) || PANEL+=("No targets detected")
-      ;;
-    Projects)
-      project_panel_section
-      ;;
-    'Cleanup History')
-      if [[ -s $HISTORY_FILE ]]; then
-        local record
-        while IFS= read -r record; do
-          ui_text "${record//$'\t'/  }"; PANEL+=("$REPLY")
-        done < <(tail -n 40 "$HISTORY_FILE")
-      else PANEL+=("No recorded cleanup"); fi ;;
-    Automation) PANEL+=("Schedule   $SCHEDULE_STATE" "" "maclean schedule status");;
-    Settings) PANEL+=("Colors   Terminal palette (NO_COLOR / --no-color)" "Icons   $UI_ICONS (ascii supported)" "Mouse   $UI_MOUSE (click buttons or use keys)" "Layout   Responsive dashboard" "Cache lifetime   $CACHE_TTL seconds" "Minimum age   $AGE_DAYS days" "Dry run   $DRY" "" "Config file" "$CONFIG_FILE");;
-    *) PANEL+=("Unavailable in this version.");;
+ui_clip() {  # width text -> REPLY, cut with an ellipsis when it does not fit
+  local w=$1 t=$2 e
+  if (( ${(m)#t} <= w )); then REPLY=$t; return; fi
+  ui_icon ellipsis; e=$REPLY
+  if (( w <= ${#e} )); then picker_clip $w "$t"; return; fi
+  picker_clip $(( w - ${#e} )) "$t"; REPLY+=$e
+}
+
+ui_midclip() {  # width text -> REPLY keeping both ends (paths)
+  local w=$1 t=$2 e keep
+  if (( ${(m)#t} <= w )); then REPLY=$t; return; fi
+  ui_icon ellipsis; e=$REPLY
+  keep=$(( w - ${#e} ))
+  if (( keep < 4 )); then ui_clip $w "$t"; return; fi
+  REPLY="${t[1,keep/2]}$e${t[-(keep-keep/2),-1]}"
+}
+
+ui_home() { local p=$1; [[ $p == "$HOME" || $p == "$HOME/"* ]] && p="~${p#$HOME}"; REPLY=$p; }
+ui_date() { if (( ${1:-0} > 0 )); then strftime -s REPLY '%f %b %Y' $1; else REPLY='-'; fi; }
+
+hum() {  # KB -> REPLY in GB/MB/KB, without starting a process
+  local k=${1:-0}
+  if (( k < 0 )); then REPLY=-
+  elif (( k >= 1048576 )); then printf -v REPLY '%.1f GB' $(( k / 1048576.0 ))
+  elif (( k >= 1024 )); then printf -v REPLY '%.0f MB' $(( k / 1024.0 ))
+  else REPLY="$k KB"; fi
+}
+
+# One line at a time: LN holds the styled text and LNW its width in cells.
+# Every piece is cleaned and clipped first, so no line is wider than LNMAX.
+ln_new() { LN= LNW=0 LNMAX=$W; }
+ln_put() {  # style text [right limit column]
+  local style=$1 text limit=${3:-${LNMAX:-$W}} room
+  ui_text "$2"; text=$REPLY
+  room=$(( limit - LNW ))
+  (( room > 0 )) || return 0
+  if (( ${(m)#text} > room )); then ui_clip $room "$text"; text=$REPLY; fi
+  [[ -n $text ]] || return 0
+  if [[ -n $style ]]; then LN+="$style$text$N"; else LN+=$text; fi
+  (( LNW += ${(m)#text} ))
+}
+ln_to() {  # pad with spaces up to a column
+  local col=$1 n
+  (( col > ${LNMAX:-$W} )) && col=${LNMAX:-$W}
+  (( col > LNW )) || return 0
+  n=$(( col - LNW )); LN+=${(l:n:: :)}; LNW=$col
+}
+ln_right() {  # style text right edge: put text so it ends at the right edge
+  local w
+  ui_text "$2"; w=${(m)#REPLY}
+  (( $3 - w > LNW )) || return 0
+  ln_to $(( $3 - w )); ln_put "$1" "$2" $3
+}
+
+wrap_text() {  # width hang text -> WRAP: word-wrapped lines, later lines indented by hang
+  local w=$1 hang=$2 rest=${3//[[:cntrl:]]/ } cut pos lead pad
+  WRAP=()
+  (( w < 8 )) && w=8
+  (( hang > w - 16 )) && hang=2
+  pad=${(l:hang:: :)}
+  lead=${rest%%[^ ]*}
+  while (( ${(m)#rest} > w )); do
+    cut=${rest[1,w+1]}
+    pos=${cut[(I) ]}
+    if (( pos > ${#lead} + 1 )); then
+      WRAP+=("${rest[1,pos-1]}"); rest=$pad${rest[pos+1,-1]}
+    else
+      WRAP+=("${rest[1,w]}"); rest=$pad${rest[w+1,-1]}
+    fi
+    lead=$pad
+    [[ $rest == $pad ]] && { rest=; break; }
+  done
+  [[ -n ${rest// /} ]] && WRAP+=("$rest")
+  return 0
+}
+
+# One function sets every width-dependent choice for a frame.
+ui_layout() {
+  LY_TABS=full; (( W < 71 )) && LY_TABS=short; (( W < 50 )) && LY_TABS=current
+  LY_BAR=10; (( W < 100 )) && LY_BAR=6; (( W < 80 )) && LY_BAR=0
+  LY_BADGE=16; (( W < 80 )) && LY_BADGE=13; (( W < 50 )) && LY_BADGE=0
+  LY_PANE=0; (( W >= 130 )) && LY_PANE=38
+  LY_INFO=0; (( W >= 80 && H >= 20 && ! LY_PANE )) && LY_INFO=2
+  LY_BODY=$(( H - 4 ))
+  LY_SMALL=0; (( W < 40 || H < 10 )) && LY_SMALL=1
+  return 0
+}
+
+disk_sample() {  # one source for free space on every screen (demo mode included)
+  local -a s
+  DISK_TOTAL=0 DISK_FREE=0
+  if (( DEMO )); then DISK_TOTAL=482754560 DISK_FREE=$(free_kb)
+  else
+    s=(${=$(LC_ALL=C df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $2, $4}')})
+    [[ ${s[1]} == <1-> && ${s[2]} == <-> ]] && DISK_TOTAL=${s[1]} DISK_FREE=${s[2]}
+  fi
+  FREE=$DISK_FREE
+}
+
+# ---------------------------------------------------------- selection model --
+# Row keys: c:N a target or leftover (T_*), p:N a project (P_*), r:N a
+# provisioning profile (PROF_*), k:N a signing certificate, w:0 intermediates.
+row_kb() {
+  local i=${1#*:}
+  case $1 in
+    c:*) REPLY=${T_KB[i]:-0} ;;
+    p:*) REPLY=${P_KB[i]:--1} ;;
+    r:*) REPLY=${PROF_KB[i]:-0} ;;
+    *) REPLY=0 ;;
   esac
 }
 
-tui_projects_publish() {
-    P_SELECTED=()
-    PROJECT_SUMMARY=()
-    local project_index dependency_size
-    for (( project_index=1; project_index<=${#P_PATH}; project_index++ )); do
-      UI_HUMAN[${P_KB[project_index]}]=$(human ${P_KB[project_index]})
-      dependency_size=${UI_HUMAN[${P_KB[project_index]}]}
-      [[ -n ${P_DEP[project_index]} ]] || dependency_size=missing
-      PROJECT_SUMMARY+=("${P_NAME[project_index]}  $dependency_size  ${P_MANAGER[project_index]}")
+row_name() {  # key -> REPLY: plain label
+  local i=${1#*:}
+  case $1 in
+    c:*) REPLY=${T_LABEL[i]}; [[ ${T_KIND[i]} == leftover ]] && REPLY=${T_LABEL[i]:t} ;;
+    p:*) REPLY=${P_NAME[i]} ;;
+    r:*) REPLY=${PROF_NAME[i]} ;;
+    k:*) REPLY=${CERT_NAME[i]} ;;
+    w:*) REPLY='Apple intermediate certificates' ;;
+    *) REPLY= ;;
+  esac
+}
+
+row_cover() {  # key -> success when a selected item already includes it; REPLY=that key, COVER=included|overlap
+  local i=${1#*:} id p j
+  REPLY= COVER=
+  case $1 in
+    c:*)
+      [[ ${T_KIND[i]} == cache ]] || return 1
+      id=${T_ID[i]}
+      for p in ${(k)T_COVERS}; do
+        (( ${${(As: :)T_COVERS[$p]}[(Ie)$id]} )) || continue
+        j=${T_IDX[$p]}
+        [[ -n $j ]] && (( ${T_SEL[j]:-0} )) && { REPLY=c:$j COVER=included; return 0; }
+      done
+      p=${T_EXCLUSIVE[$id]}
+      if [[ -n $p ]]; then
+        j=${T_IDX[$p]}
+        [[ -n $j ]] && (( ${T_SEL[j]:-0} )) && { REPLY=c:$j COVER=overlap; return 0; }
+      fi ;;
+    r:*)
+      j=${T_IDX[profiles-stale]}
+      [[ -n $j ]] && (( ${T_SEL[j]:-0} )) && { REPLY=c:$j COVER=included; return 0; } ;;
+  esac
+  return 1
+}
+
+kb_nested() {  # T index: success when another visible item already holds its size
+  local id=${T_ID[$1]} p j
+  [[ ${T_KIND[$1]} == cache ]] || return 1
+  for p in ${(k)T_COVERS}; do
+    (( ${${(As: :)T_COVERS[$p]}[(Ie)$id]} )) || continue
+    j=${T_IDX[$p]}
+    [[ -n $j ]] && (( ${ITEMS[(Ie)$j]} )) && return 0
+  done
+  p=${T_EXCLUSIVE[$id]}
+  [[ -n $p ]] || return 1
+  j=${T_IDX[$p]}
+  [[ -n $j ]] && (( ${ITEMS[(Ie)$j]} )) || return 1
+  (( T_KB[j] > T_KB[$1] || (T_KB[j] == T_KB[$1] && j < $1) ))
+}
+
+sel_stats() {  # SEL_N, SEL_KB, SEL_UNKNOWN over the whole selection, without double counting
+  local i
+  SEL_N=0 SEL_KB=0 SEL_UNKNOWN=0
+  for i in $ITEMS; do
+    (( ${T_SEL[i]:-0} )) || continue
+    row_cover c:$i && continue
+    (( SEL_N++ ))
+    if (( T_KB[i] < 0 )); then (( SEL_UNKNOWN++ )); else (( SEL_KB += T_KB[i] )); fi
+  done
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
+    (( ${PROF_SEL[i]:-0} )) || continue
+    row_cover r:$i && continue
+    (( SEL_N++, SEL_KB += ${PROF_KB[i]:-0} ))
+  done
+  for (( i=1; i<=$#P_PATH; i++ )); do
+    (( ${P_SELECTED[i]:-0} )) || continue
+    (( SEL_N++ ))
+    if (( ${P_KB[i]:--1} < 0 )); then (( SEL_UNKNOWN++ )); else (( SEL_KB += P_KB[i] )); fi
+  done
+}
+selected_n() { sel_stats; print $SEL_N; }
+selected_kb() { sel_stats; print $SEL_KB; }
+total_kb() { local i t=0; for i in $ITEMS; do safe $i && (( T_KB[i] > 0 )) && ! kb_nested $i && (( t += T_KB[i] )); done; print $t; }
+
+sel_summary() {  # REPLY: "3 selected · about 21.4 GB", empty when nothing is selected
+  local dot size
+  sel_stats
+  REPLY=
+  (( SEL_N )) || return 0
+  ui_icon dot; dot=$REPLY
+  if (( SEL_KB > 0 )); then
+    hum $SEL_KB; size=$REPLY
+    if (( W >= 70 )); then REPLY="$SEL_N selected $dot about $size"; else REPLY="$SEL_N selected $dot $size"; fi
+    (( SEL_UNKNOWN )) && REPLY+=" + $SEL_UNKNOWN unknown"
+  else
+    REPLY="$SEL_N selected $dot size unknown"
+  fi
+}
+
+sel_clear() {
+  local i
+  for (( i=1; i<=$#T_SEL; i++ )); do T_SEL[i]=0; done
+  P_SELECTED=() PROF_SEL=()
+}
+
+sel_drop_children() {  # T index that was just selected: unselect what it already includes
+  local id=${T_ID[$1]} c j
+  for c in ${=T_COVERS[$id]} ${T_EXCLUSIVE[$id]}; do
+    j=${T_IDX[$c]}; [[ -n $j ]] && T_SEL[j]=0
+  done
+  [[ $id == profiles-stale ]] && PROF_SEL=()
+  return 0
+}
+
+say() { MSG_STYLE=$1 MSG=$2; }
+
+sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
+  local key=$1 i=${1#*:} j name
+  case $key in
+    c:*)
+      if (( ${T_SEL[i]:-0} )); then T_SEL[i]=0; return 0; fi
+      if row_cover $key; then
+        row_name $REPLY; name=$REPLY
+        if [[ $COVER == included ]]; then say "$Y" "Already included in $name."
+        else say "$Y" "Overlaps $name. Choose one of the two."; fi
+        return 1
+      fi
+      T_SEL[i]=1; sel_drop_children $i ;;
+    p:*)
+      if (( ${P_SELECTED[i]:-0} )); then P_SELECTED[i]=0; return 0; fi
+      project_block $i
+      if [[ -n $REPLY && $REPLY != whole_mac ]]; then
+        block_copy $REPLY
+        say "$Y" "${P_NAME[i]} can't be removed: $BLOCK_SAY. Press i for details."
+        return 1
+      fi
+      for (( j=1; j<=$#P_PATH; j++ )); do
+        if (( ${P_SELECTED[j]:-0} )); then
+          P_SELECTED[j]=0; say "$Y" "Projects are cleaned one at a time. Switched to ${P_NAME[i]}."
+        fi
+      done
+      P_SELECTED[i]=1 ;;
+    r:*)
+      if (( ${PROF_SEL[i]:-0} )); then PROF_SEL[i]=0; return 0; fi
+      if row_cover $key; then say "$Y" "Already included in all stale profiles."; return 1; fi
+      if ! certs_stale $i; then
+        if [[ ${PROF_STATUS[i]} == unreadable ]]; then say "$Y" "maclean can't read this profile, so it won't trash it."
+        else say "$Y" "This profile still works, so maclean won't trash it."; fi
+        return 1
+      fi
+      PROF_SEL[i]=1 ;;
+    k:*|w:*)
+      if (( LY_INFO || LY_PANE )); then say "$Y" 'maclean never removes certificates. Follow "What to do" below.'
+      else say "$Y" 'maclean never removes certificates. Press i for what to do.'; fi
+      return 1 ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+sel_all_safe() {  # a: select every safe cache (parents only); toggles off when all are selected
+  local i all=1
+  for i in $ITEMS; do
+    safe $i && ! kb_nested $i && ! row_cover c:$i && (( ! T_SEL[i] )) && all=0
+  done
+  for i in $ITEMS; do
+    safe $i || continue
+    if (( all )); then T_SEL[i]=0
+    elif ! kb_nested $i && ! row_cover c:$i; then T_SEL[i]=1; sel_drop_children $i; fi
+  done
+  if (( all )); then say "" "Safe caches unselected."; else sel_stats; hum $SEL_KB; say "$G" "Selected every safe cache: about $REPLY."; fi
+}
+
+# Projects: P_REASON stays the CLI's free text; the UI maps it to a short code.
+project_block() {  # project index -> REPLY code, empty when it can be removed
+  local i=$1 r=${P_REASON[$1]}
+  REPLY=
+  if [[ ${P_SCAN_MODE:-configured} == all ]]; then REPLY=whole_mac; return 0; fi
+  (( ${P_ELIGIBLE[i]:-0} )) && return 0
+  case $r in
+    *'process cwd active'*) REPLY=in_use ;;
+    *'process cwd'*) REPLY=cant_check ;;
+    *'scan incomplete'*) REPLY=incomplete ;;
+    *protect*|*'Application bundle'*) REPLY=protected ;;
+    *'Git state dirty'*) REPLY=git_changes ;;
+    *'recent source'*|*'future activity'*) REPLY=recent ;;
+    *workspace*) REPLY=workspace ;;
+    *'tracked Git'*) REPLY=tracked ;;
+    *'dependencies are missing'*) REPLY=missing ;;
+    *lockfile*|*packageManager*|*package.json*|*'package manager'*) REPLY=no_lock ;;
+    *symlink*|*'not a directory'*|*filesystem*|*boundary*|*'shared store'*|*nested*|*hardlinked*) REPLY=unsafe_path ;;
+    *) REPLY=cant_check ;;
+  esac
+}
+
+block_copy() {  # code -> BLOCK_BADGE, BLOCK_SHORT, BLOCK_WHY, BLOCK_DO, BLOCK_SAY
+  BLOCK_DO=
+  case $1 in
+    in_use) BLOCK_BADGE='! In use' BLOCK_SHORT='! In use'
+      BLOCK_WHY='A running program has files open here.' BLOCK_DO='Quit it (editor, dev server, terminal), then press r.'
+      BLOCK_SAY='a running program is using it' ;;
+    cant_check|incomplete) BLOCK_BADGE="! Can't check" BLOCK_SHORT="! Can't check"
+      BLOCK_WHY="maclean can't tell whether a program is using this folder, so it won't remove it."
+      BLOCK_DO='Close editors and terminals open in this project, then press r.'
+      [[ $1 == incomplete ]] && BLOCK_WHY="Part of the scan couldn't be read." BLOCK_DO='See the scan report (v).'
+      BLOCK_SAY="maclean can't tell if a program is using it" ;;
+    git_changes) BLOCK_BADGE='! Has changes' BLOCK_SHORT='! Changes'
+      BLOCK_WHY='The project has uncommitted Git changes.' BLOCK_DO='Commit or stash them first.'
+      BLOCK_SAY='it has uncommitted Git changes' ;;
+    recent) BLOCK_BADGE='! Used recently' BLOCK_SHORT='! Recent'
+      BLOCK_WHY="Files here changed in the last ${PROJECT_INACTIVE_DAYS:-60} days."
+      BLOCK_DO='Wait, or lower PROJECT_INACTIVE_DAYS in the config file (press e in Settings).'
+      BLOCK_SAY='it was used recently' ;;
+    protected) BLOCK_BADGE='! Protected' BLOCK_SHORT='! Protected'
+      BLOCK_WHY='You protected this folder in settings, or it belongs to an app.' BLOCK_DO='Remove it from PROJECT_PROTECTED_PATHS in the config file.'
+      BLOCK_SAY='it is protected' ;;
+    workspace) BLOCK_BADGE='! Shared workspace' BLOCK_SHORT='! Workspace'
+      BLOCK_WHY='Other packages share these dependencies.' BLOCK_DO='Clean it from the workspace root with your package tool.'
+      BLOCK_SAY='other packages share these dependencies' ;;
+    tracked) BLOCK_BADGE='! In Git' BLOCK_SHORT='! In Git'
+      BLOCK_WHY="node_modules is committed to Git. maclean won't touch it."
+      BLOCK_SAY='node_modules is committed to Git' ;;
+    unsafe_path) BLOCK_BADGE='! Unusual folder' BLOCK_SHORT='! Unusual'
+      BLOCK_WHY="The path contains a link, a nested install or a different disk. maclean won't touch it."
+      BLOCK_SAY='the folder is unusual (a link or a different disk)' ;;
+    no_lock) BLOCK_BADGE="! Can't restore" BLOCK_SHORT='! No lock'
+      BLOCK_WHY="maclean can't tell how to reinstall these dependencies (it needs one package.json and one lockfile)."
+      BLOCK_SAY="maclean can't tell how to reinstall it" ;;
+    missing) BLOCK_BADGE='No node_modules' BLOCK_SHORT='Nothing'
+      BLOCK_WHY='There is no node_modules folder to remove.' BLOCK_SAY='there is nothing to remove' ;;
+    whole_mac) BLOCK_BADGE='Review needed' BLOCK_SHORT='Review'
+      BLOCK_WHY='Found by Search entire Mac. maclean checks it again when you review.' BLOCK_SAY='it needs a review' ;;
+    *) BLOCK_BADGE= BLOCK_SHORT= BLOCK_WHY= BLOCK_SAY= ;;
+  esac
+}
+
+# ------------------------------------------------------------------ shell --
+shell_begin() {  # start a frame; returns 1 after painting the too-small notice
+  screen_size; ui_layout
+  mouse_frame_begin
+  BODY=() HINTS=() HINT_PIN=('?' q) STATUS_LEFT= STATUS_STYLE=
+  LNMAX=$W
+  if (( LY_SMALL )); then shell_small; return 1; fi
+  return 0
+}
+
+shell_small() {
+  local -a out; local line
+  wrap_text $(( W > 4 ? W - 2 : 2 )) 0 "Make the window bigger to use maclean (at least 40 x 10)."
+  for line in "${WRAP[@]}"; do out+=(" $line"); done
+  out+=("" " ${B}q${N} Quit")
+  mouse_hit 2 ${#out} 7 ${#out} q
+  (( ${#out} > H )) && out=("${(@)out[1,H]}")
+  local UI_MOUSE_FRAME=1
+  paint "${out[@]}"
+}
+
+shell_header() {  # LN: app name, tabs (hitboxes screen:N) and free space on the right
+  local i label x rw text dot
+  local -a right
+  ln_new; LNMAX=$W
+  case $LY_TABS in
+    full)
+      ln_put "$B" " maclean"; ln_put "" "  "
+      for (( i=1; i<=5; i++ )); do
+        x=$(( LNW + 1 ))
+        if (( i == ${SCREEN:-1} )); then
+          if [[ -n $RV ]]; then ln_put "$C$B$RV" " ${SCREENS[i]} "; else ln_put "$B" "[${SCREENS[i]}]"; fi
+        else ln_put "" " ${SCREENS[i]} "; fi
+        mouse_hit $x 1 $LNW 1 "screen:$i"
+        (( i < 5 )) && ln_put "" " "
+      done ;;
+    short)
+      if (( W >= 64 )); then ln_put "$B" " maclean"; ln_put "" "  "; else ln_put "" " "; fi
+      for (( i=1; i<=5; i++ )); do
+        x=$(( LNW + 1 )); label="$i ${SCREENS_SHORT[i]}"
+        if (( i == ${SCREEN:-1} )); then
+          if [[ -n $RV ]]; then ln_put "$C$B$RV" " $label "; else ln_put "$B" "[$label]"; fi
+        else ln_put "" "$label"; fi
+        mouse_hit $x 1 $LNW 1 "screen:$i"
+        (( i < 5 )) && ln_put "" " "
+      done ;;
+    *)
+      ln_put "$B" " maclean"; ln_put "" "  "
+      ui_icon prev; x=$(( LNW + 1 )); ln_put "$C" "$REPLY"; mouse_hit $x 1 $LNW 1 backtab
+      ln_put "$B" " ${SCREENS[${SCREEN:-1}]} "
+      ui_icon next; x=$(( LNW + 1 )); ln_put "$C" "$REPLY"; mouse_hit $x 1 $LNW 1 tab
+      (( W >= 46 )) && ln_put "$D" "  1-5" ;;
+  esac
+  # Right side, most important last so it is the last thing dropped.
+  hum ${DISK_FREE:-0}; (( ${DISK_FREE:-0} > 0 )) && right+=("free:$REPLY free")
+  (( DEMO )) && right+=("demo:DEMO")
+  (( DRY )) && right+=("dry:DRY RUN")
+  ui_icon dot; dot=$REPLY
+  while (( ${#right} )); do
+    text=${(pj: $dot :)${right[@]#*:}}
+    rw=${(m)#text}
+    (( LNW + 2 + rw + 1 <= W )) && break
+    shift right
+  done
+  (( ${#right} )) || return 0
+  ln_to $(( W - 1 - rw ))
+  for (( i=1; i<=${#right}; i++ )); do
+    (( i > 1 )) && ln_put "$D" " $dot "
+    case ${right[i]%%:*} in
+      dry) ln_put "$Y$B" "${right[i]#*:}" ;;
+      demo) ln_put "$D" "${right[i]#*:}" ;;
+      *) ln_put "" "${right[i]#*:}" ;;
+    esac
+  done
+}
+
+shell_status() {  # LN: selection or message on the left, key hints on the right
+  local left lstyle i w total=0 count=0 reserve avail x key label
+  local -a acts labs keep
+  if [[ -n $MSG ]]; then left=$MSG lstyle=$MSG_STYLE
+  elif [[ -n $STATUS_LEFT ]]; then left=$STATUS_LEFT lstyle=$STATUS_STYLE
+  else sel_summary; left=$REPLY lstyle=$G; fi
+  for (( i=1; i+1<=${#HINTS}; i+=2 )); do acts+=("${HINTS[i]}"); labs+=("${HINTS[i+1]}"); done
+  ui_text "$left"; reserve=${(m)#REPLY}
+  for (( i=1; i<=${#acts}; i++ )); do
+    (( ${HINT_PIN[(Ie)${acts[i]}]} )) || continue
+    keep[i]=1; (( total += ${(m)#labs[i]} + (count ? 3 : 0), count++ ))
+  done
+  # Messages and the review's y line win over optional hints.
+  if [[ -n $MSG || -n $STATUS_LEFT ]]; then (( reserve > W - total - 5 )) && reserve=$(( W - total - 5 ))
+  else (( reserve > 34 )) && reserve=34; (( W < 70 && reserve > 20 )) && reserve=20; fi
+  (( reserve < 0 )) && reserve=0
+  avail=$(( W - 2 - (reserve ? reserve + 2 : 0) ))
+  for (( i=1; i<=${#acts}; i++ )); do
+    (( ${keep[i]:-0} )) && continue
+    w=$(( ${(m)#labs[i]} + (count ? 3 : 0) ))
+    (( total + w <= avail )) || continue
+    keep[i]=1; (( total += w, count++ ))
+  done
+  ln_new; LNMAX=$W
+  ln_put "" " "
+  ln_put "$lstyle" "$left" $(( W - total - (total ? 3 : 1) ))
+  (( count )) || return 0
+  ln_to $(( W - 1 - total ))
+  count=0
+  for (( i=1; i<=${#acts}; i++ )); do
+    (( ${keep[i]:-0} )) || continue
+    (( count++ )) && ln_put "" "   "
+    x=$(( LNW + 1 )); label=${labs[i]}
+    if [[ $label == *' '* ]]; then key=${label%% *}; label=${label#* }; ln_put "$B" "$key"; ln_put "" " $label"
+    else ln_put "$B" "$label"; fi
+    mouse_hit $x $H $LNW $H "${acts[i]}"
+  done
+}
+
+shell_paint() {  # the frame's hitboxes survive this paint (paint clears them otherwise)
+  local -a out; local k n=$(( W - 2 )) rule UI_MOUSE_FRAME=1
+  shell_header; out+=("$LN")
+  ui_icon rule; rule=" ${D}${(pl:n::$REPLY:)}${N}"
+  out+=("$rule")
+  for (( k=1; k<=LY_BODY; k++ )); do out+=("${BODY[k]}"); done
+  out+=("$rule")
+  shell_status; out+=("$LN")
+  MSG= MSG_STYLE=
+  paint "${out[@]}"
+}
+
+body_line() { BODY+=("$LN"); }
+body_text() {  # style text: one clipped body line
+  ln_new; ln_put "$1" "$2"; BODY+=("$LN")
+}
+body_hit() {  # action [x1 x2]: hitbox on the body line about to be added
+  local row=$(( ${#BODY} + 3 ))
+  (( row <= LY_BODY + 2 )) || return 0
+  mouse_hit ${2:-1} $row ${3:-$W} $row "$1"
+}
+
+tui_busy() {  # a frame that says what is happening
+  shell_begin || return 0
+  BODY=("")
+  body_text "$B" "  $1"
+  shell_paint
+}
+
+# --------------------------------------------------------------- overview --
+overview_sample() {  # SAFE_TOTAL_KB, OV_CATS ("kb:group", biggest first) and OV_LOOK lines
+  local i g k n kb days look
+  local -A cat
+  local -a ranked dlist rt
+  SAFE_TOTAL_KB=0 OV_CATS=() OV_LOOK=()
+  for i in $ITEMS; do
+    safe $i && (( T_KB[i] > 0 )) || continue
+    kb_nested $i && continue
+    (( SAFE_TOTAL_KB += T_KB[i], cat[${T_GROUP[i]}] += T_KB[i] ))
+  done
+  for g in ${(k)cat}; do ranked+=("$(printf '%015d' ${cat[$g]}):$g"); done
+  OV_CATS=(${${(On)ranked}##0#})
+  # Worth a look: action|warn(0/1)|text|link
+  n=0 kb=0 dlist=()
+  for i in $ITEMS; do
+    [[ ${T_ID[i]} == runtime-* ]] || continue
+    (( n++, kb += T_KB[i] > 0 ? T_KB[i] : 0 ))
+    [[ ${T_NOTE[i]} == (#b)*'used '(<->)' days'* ]] && dlist+=(${match[1]})
+  done
+  if (( n )); then
+    hum $kb
+    look="$n simulator runtime$( (( n > 1 )) && print -n s), $REPLY"
+    dlist=(${(n)dlist})
+    if (( W >= 90 && ${#dlist} == n && n <= 3 )); then
+      if (( n == 1 )); then look+=", not used in ${dlist[1]} days"
+      else look+=", not used in ${(j:, :)dlist[1,-2]} and ${dlist[-1]} days"; fi
+    fi
+    OV_LOOK+=("careful|1|$look|Clean up")
+  fi
+  cert_counts
+  local bad=$CC_BAD soon=$CC_SOON soonest=$CC_SOONEST
+  if (( bad )); then OV_LOOK+=("certs|1|$bad signing certificate$( (( bad > 1 )) && print -n s) need$( (( bad == 1 )) && print -n s) attention|Certificates")
+  elif (( soon )); then OV_LOOK+=("certs|1|$soon signing certificate$( (( soon > 1 )) && print -n s) expire$( (( soon == 1 )) && print -n s) in $soonest days|Certificates"); fi
+  n=0 kb=0
+  for (( i=1; i<=$#PROF_PATH; i++ )); do certs_stale $i && (( n++, kb += PROF_KB[i] )); done
+  if (( n )); then hum $kb; OV_LOOK+=("profiles|0|$n provisioning profile$( (( n > 1 )) && print -n s) $( (( n > 1 )) && print -n are || print -n is) expired or unused, $REPLY|Certificates"); fi
+  n=0 kb=0
+  for i in $ITEMS; do [[ ${T_KIND[i]} == leftover ]] && (( n++, kb += T_KB[i] )); done
+  if (( n )); then hum $kb; OV_LOOK+=("leftovers|0|$n folder$( (( n > 1 )) && print -n s) left by apps you deleted, $REPLY|Clean up"); fi
+  n=0 kb=0
+  for (( i=1; i<=$#P_PATH; i++ )); do [[ -n ${P_DEP[i]} ]] && (( n++, kb += P_KB[i] > 0 ? P_KB[i] : 0 )); done
+  if [[ ${P_SCAN_STATUS:-} == failed && ${P_SCAN_MODE:-configured} == configured ]]; then
+    OV_LOOK+=("projects|1|Couldn't scan ${PROJECT_SCOPE:-your project folders}|Clean up")
+  elif (( n )); then hum $kb; OV_LOOK+=("projects|0|$n project$( (( n > 1 )) && print -n s) $( (( n > 1 )) && print -n have || print -n has) node_modules, $REPLY|Clean up"); fi
+  (( OV_CUR > ${#OV_LOOK} )) && OV_CUR=${#OV_LOOK}
+  return 0
+}
+
+schedule_state() {  # REPLY: Off, "Weekly, Monday 11:00 · light profile" or a warning
+  local when
+  REPLY=Off
+  if (( DEMO )); then (( ${DEMO_SCHEDULE:-0} )) && REPLY="Weekly, Monday 11:00 $1 $SCHEDULE_PROFILE profile"; return 0; fi
+  [[ -f $LAUNCH_PLIST ]] || return 0
+  when=$(sed -n 's/.*<!-- when: \(.*\) -->.*/\1/p' "$LAUNCH_PLIST" 2>/dev/null | head -1)
+  if ! launchctl print "gui/$UID/$LAUNCH_LABEL" >/dev/null 2>&1; then REPLY='! Set up but not loaded'; return 0; fi
+  when=${when/every Monday at/Weekly, Monday}; when=${when/every day at/Daily,}; when=${when/on the 1st of every month at/Monthly, 1st,}
+  when=${when/, profile /$1 }
+  REPLY="${when:-On} profile"
+}
+
+last_cleanup() {  # REPLY: "12 Nov, freed 18.2 GB" or Never
+  local -a lines f; local stamp kb=0 line
+  REPLY=Never
+  [[ -s $HISTORY_FILE ]] || return 0
+  lines=(${(f)"$(tail -n 200 "$HISTORY_FILE" 2>/dev/null)"})
+  (( ${#lines} )) || return 0
+  f=("${(@ps:\t:)lines[-1]}"); stamp=${f[1]}
+  for line in "${(@Oa)lines}"; do
+    f=("${(@ps:\t:)line}")
+    [[ ${f[1]} == "$stamp" ]] || break
+    size_to_kb "${f[4]}"; (( kb += REPLY ))
+  done
+  hist_when "$stamp" short; local when=$REPLY
+  hum $kb; REPLY="$when, freed $REPLY"
+}
+
+size_to_kb() {  # "7.7 GB" -> KB in REPLY (0 for failed or unknown)
+  local v=${1%% *} u=${1##* }
+  REPLY=0
+  [[ $v == <->(.<->|) ]] || return 0
+  case $u in
+    GB) printf -v REPLY '%.0f' $(( v * 1048576 )) ;;
+    MB) printf -v REPLY '%.0f' $(( v * 1024 )) ;;
+    KB) printf -v REPLY '%.0f' $v ;;
+  esac
+}
+
+overview_render() {
+  shell_begin || return 0
+  overview_sample
+  local i g kb used=0 pct=0 bw fill rest bar_style dot link warn text act need tight=0 catw labw max name sched last k
+  local -a parts cats
+  ui_icon dot; dot=$REPLY
+  need=$(( 11 + (${#OV_CATS} > 5 ? 5 : ${#OV_CATS}) + (${#OV_LOOK} ? ${#OV_LOOK} : 1) ))
+  (( need > LY_BODY )) && tight=1
+  (( tight )) || BODY+=("")
+  if (( DISK_TOTAL > 0 )); then
+    (( used = DISK_TOTAL - DISK_FREE, pct = used * 100 / DISK_TOTAL ))
+    hum $DISK_FREE; text="$REPLY free of "; hum $DISK_TOTAL; text+=$REPLY
+    if (( W >= 80 )); then body_text "" "  Disk   $text"; else body_text "" "  $text"; fi
+    bw=$(( W - 18 )); (( bw > 80 )) && bw=80; (( bw < 8 )) && bw=8
+    fill=$(( pct * bw / 100 )); rest=$(( bw - fill ))
+    bar_style=$G; (( pct >= 80 )) && bar_style=$Y; (( pct >= 90 )) && bar_style=$R
+    ln_new; ln_put "" "  "
+    ui_icon fill; ln_put "$bar_style" "${(pl:fill::$REPLY:)}"
+    ui_icon track; ln_put "$D" "${(pl:rest::$REPLY:)}"
+    ln_put "" "   $pct% used"; body_line
+  else
+    body_text "$Y" "  Couldn't read disk size."
+  fi
+  BODY+=("")
+  if (( SAFE_TOTAL_KB > 0 )); then
+    hum $SAFE_TOTAL_KB; body_text "$B" "  You can free about $REPLY safely"
+    (( tight )) || body_text "$D" "  These caches rebuild or download again on their own."
+    (( tight )) || BODY+=("")
+    cats=("${OV_CATS[@]}")
+    if (( ${#cats} > 5 )); then
+      kb=0; for g in "${cats[@]:4}"; do (( kb += ${g%%:*} )); done
+      cats=("${cats[@]:0:4}" "$kb:Other")
+    fi
+    max=${${cats[1]%%:*}:-1}; (( max < 1 )) && max=1
+    if (( W >= 64 )); then
+      labw=16 catw=$(( W - 40 )); (( catw > 40 )) && catw=40; (( catw < 4 )) && catw=4
+      for g in "${cats[@]}"; do
+        kb=${g%%:*} name=${g#*:}
+        ln_new; ln_put "" "    $name" $(( 4 + labw ))
+        hum $kb; ln_to $(( 4 + labw + 1 )); ln_right "" "$REPLY" $(( 4 + labw + 9 ))
+        fill=$(( (kb * catw + max - 1) / max )); (( fill < 1 )) && fill=1
+        ui_icon fill; ln_to $(( 4 + labw + 11 )); ln_put "$C" "${(pl:fill::$REPLY:)}"
+        body_line
+      done
+    else
+      parts=()
+      for g in "${cats[@]:0:3}"; do hum ${g%%:*}; parts+=("${g#*:} ${REPLY% GB}"); done
+      (( ${#cats} > 3 )) && parts+=(more)
+      text=${(pj: $dot :)parts}; body_text "" "    $text"
+    fi
+  else
+    body_text "" "  Nothing to clean right now. Caches are small or already clean."
+  fi
+  BODY+=("")
+  body_text "$B" "  Worth a look"
+  ui_icon link; link=$REPLY
+  if (( ! ${#OV_LOOK} )); then body_text "$D" "    Nothing needs a look."; fi
+  for (( k=1; k<=${#OV_LOOK}; k++ )); do
+    act=${OV_LOOK[k]%%|*}; text=${OV_LOOK[k]#*|}; warn=${text%%|*}; text=${text#*|}
+    g=${text##*|}; text=${text%|*}
+    (( W < 64 )) && g=${g/Certificates/Certs}
+    body_hit "look:$k"
+    ln_new
+    if (( k == OV_CUR )); then ui_icon cursor; ln_put "$C$B" "  $REPLY "; else ln_put "" "    "; fi
+    if (( warn )); then ln_put "$Y" "!  "; else ln_put "" "   "; fi
+    if (( W >= 64 )); then
+      ln_put "$( (( k == OV_CUR )) && print -n $B)" "$text" $(( W - ${#g} - ${#link} - 4 ))
+      ln_right "$C" "$link $g" $(( W - 1 ))
+    else ln_put "$( (( k == OV_CUR )) && print -n $B)" "$text"; fi
+    body_line
+  done
+  BODY+=("")
+  last_cleanup; last=$REPLY
+  schedule_state "$dot"; sched=$REPLY
+  [[ $sched == Off ]] && (( W >= 90 )) && sched="Off $dot set it up in Settings"
+  ln_new; ln_put "$D" "  Last cleanup"; ln_put "" "   $last"
+  if (( W >= 64 )); then
+    ln_to $(( W >= 100 ? 50 : LNW + 4 )); ln_put "$D" "Schedule"; ln_put "" "   $sched"
+    body_line
+  else
+    body_line; ln_new; ln_put "$D" "  Schedule"; ln_put "" "       $sched"; body_line
+  fi
+  (( ${#BODY} > LY_BODY )) && BODY=("${(@)BODY[1,LY_BODY]}")
+  if (( OV_CUR )); then HINTS=(enter 'enter Open' a 'a Select all safe caches' '?' '? Keys' q 'q Quit')
+  else HINTS=(enter 'enter Choose what to clean' a 'a Select all safe caches' '?' '? Keys' q 'q Quit'); fi
+  (( W < 80 )) && HINTS=(enter 'enter Choose' a 'a Select safe' '?' '? Keys' q 'q Quit')
+  shell_paint
+}
+
+overview_open() {  # Worth-a-look line -> its screen and filter
+  local act=${OV_LOOK[$1]%%|*}
+  case $act in
+    careful) SCREEN=2 P_FILTER=careful CUR=1 OFF=0 ;;
+    leftovers) SCREEN=2 P_FILTER=leftovers CUR=1 OFF=0 ;;
+    projects) SCREEN=2 P_FILTER=projects CUR=1 OFF=0 ;;
+    certs|profiles) SCREEN=3 ;;
+  esac
+}
+
+overview_key() {
+  case $KEY in
+    look:<->) OV_CUR=${KEY#look:}; overview_open $OV_CUR ;;
+    up|k) (( OV_CUR > 0 )) && (( OV_CUR-- )) ;;
+    down|j) (( OV_CUR < ${#OV_LOOK} )) && (( OV_CUR++ )) ;;
+    home|g) OV_CUR=0 ;;
+    end|G) OV_CUR=${#OV_LOOK} ;;
+    enter|right) if (( OV_CUR )); then overview_open $OV_CUR; else SCREEN=2; fi ;;
+    esc|left|backspace) OV_CUR=0 ;;
+  esac
+}
+
+# --------------------------------------------------------------- clean up --
+# ITEMS is also the cleanup engine's input. View state (filter, search, sort,
+# collapsed groups) never changes what the review counts or what a run does.
+typeset -a P_COLLAPSED
+P_QUERY='' P_FILTER=all P_SORT=size
+
+clean_group() {  # key -> REPLY group id, REPLY2 its title
+  local i=${1#*:}
+  case $1 in
+    p:*) REPLY=__projects ;;
+    r:*) REPLY=__profiles ;;
+    c:*)
+      if [[ ${T_KIND[i]} == leftover ]]; then REPLY=__leftovers
+      elif [[ ${T_ID[i]} == profiles-stale ]]; then REPLY=__profiles
+      else REPLY=${T_GROUP[i]}; fi ;;
+  esac
+}
+clean_group_title() {
+  case $1 in
+    __projects) REPLY=Projects ;;
+    __leftovers) REPLY='Leftovers from deleted apps' ;;
+    __profiles) REPLY='Provisioning profiles' ;;
+    *) REPLY=$1 ;;
+  esac
+}
+
+clean_kind() {  # key -> REPLY filter category
+  local i=${1#*:}
+  case $1 in
+    p:*) REPLY=projects ;;
+    r:*) REPLY=profiles ;;
+    c:*)
+      if [[ ${T_KIND[i]} == leftover ]]; then REPLY=leftovers
+      elif [[ ${T_ID[i]} == profiles-stale ]]; then REPLY=profiles
+      elif safe $i; then REPLY=safe
+      else REPLY=careful; fi ;;
+  esac
+}
+
+clean_badge() {  # key -> BADGE, BADGE_SHORT, BADGE_STYLE, ROW_STYLE, ROW_OK (selectable)
+  local key=$1 i=${1#*:} kind
+  BADGE= BADGE_SHORT= BADGE_STYLE= ROW_STYLE= ROW_OK=1
+  if row_cover $key; then
+    if [[ $COVER == included ]]; then BADGE='Included above' BADGE_SHORT=Included
+    else BADGE='Overlaps' BADGE_SHORT=Overlaps; fi
+    BADGE_STYLE=$D ROW_STYLE=$D ROW_OK=0
+    return 0
+  fi
+  clean_kind $key; kind=$REPLY
+  case $kind in
+    safe) BADGE=Safe BADGE_SHORT=Safe ;;
+    careful) BADGE='! Deletes data' BADGE_SHORT='! Data' BADGE_STYLE=$Y
+      (( ${T_SEL[i]:-0} )) && ROW_STYLE=$Y ;;
+    leftovers|profiles) BADGE='Moves to Trash' BADGE_SHORT=Trash ;;
+    projects)
+      project_block $i
+      if [[ -z $REPLY ]]; then BADGE='Reinstall later' BADGE_SHORT=Reinstall
+      else
+        block_copy $REPLY; BADGE=$BLOCK_BADGE BADGE_SHORT=$BLOCK_SHORT
+        if [[ $REPLY != whole_mac ]]; then ROW_OK=0 BADGE_STYLE=$Y ROW_STYLE=$Y; fi
+      fi ;;
+  esac
+}
+
+clean_match() {  # key query -> success when the row matches the search (ids match too)
+  local i=${1#*:} text
+  [[ -n $2 ]] || return 0
+  case $1 in
+    c:*) text="${T_ID[i]} ${T_LABEL[i]} ${T_GROUP[i]} ${T_NOTE[i]} ${T_PATHS[i]}" ;;
+    p:*) text="${P_NAME[i]} ${P_PATH[i]} node_modules ${P_MANAGER[i]}" ;;
+    r:*) text="${PROF_NAME[i]} ${PROF_APPID[i]} ${PROF_STATUS[i]} provisioning profile" ;;
+  esac
+  [[ ${text:l} == *"$2"* ]]
+}
+
+clean_keys() {  # every row the Clean up list can show, before filtering
+  local i
+  CL_ALL=()
+  for i in $ITEMS; do CL_ALL+=(c:$i); done
+  for (( i=1; i<=$#P_PATH; i++ )); do [[ -n ${P_DEP[i]} ]] && CL_ALL+=(p:$i); done
+  for (( i=1; i<=$#PROF_PATH; i++ )); do certs_stale $i && CL_ALL+=(r:$i); done
+  return 0
+}
+
+clean_view() {  # CL_ROWS (h:group and item keys), CL_STOPS, CL_N counts, group totals
+  local key g q=${P_QUERY:l} kind sel kb name sortkey i
+  local -a order members CL_ALL
+  local -A gm
+  CL_ROWS=() CL_STOPS=() CL_N=() CL_GTOTAL=() CL_GCOUNT=()
+  clean_keys
+  for key in $CL_ALL; do
+    clean_match $key "$q" || continue
+    clean_kind $key; kind=$REPLY
+    sel=0; row_selected $key && sel=1
+    (( CL_N[all]++, CL_N[$kind]++ ))
+    (( sel )) && (( CL_N[selected]++ ))
+    case $P_FILTER in
+      all) ;;
+      selected) (( sel )) || continue ;;
+      *) [[ $kind == $P_FILTER ]] || continue ;;
+    esac
+    clean_group $key; g=$REPLY
+    (( ${order[(Ie)$g]} )) || order+=("$g")
+    row_kb $key; kb=$REPLY
+    row_name $key; name=${${REPLY:l}//|/}
+    case $P_SORT in
+      name) sortkey=$name ;;
+      kind) clean_badge $key; sortkey="${BADGE:l}|$name" ;;
+      *) sortkey=$(printf '%015d' $(( kb > 0 ? 999999999999999 - kb : 999999999999999 ))) ;;
+    esac
+    gm[$g]+="${sortkey}|$key"$'\n'
+    (( CL_GCOUNT[$g]++ ))
+    if [[ $key == c:* ]] && kb_nested ${key#c:}; then :
+    elif [[ $key == r:* && -n ${T_IDX[profiles-stale]} ]] && (( ${ITEMS[(Ie)${T_IDX[profiles-stale]}]} )); then :
+    elif (( kb > 0 )); then (( CL_GTOTAL[$g] += kb )); fi
+  done
+  # Caches first in their defined order, then projects, leftovers and profiles.
+  local -a sorted=()
+  for g in $order; do [[ $g == __* ]] || sorted+=("$g"); done
+  for g in __projects __leftovers __profiles; do (( ${order[(Ie)$g]} )) && sorted+=("$g"); done
+  for g in $sorted; do
+    CL_ROWS+=("h:$g")
+    if (( ${P_COLLAPSED[(Ie)$g]} )); then CL_STOPS+=(${#CL_ROWS}); continue; fi
+    members=("${(@f)gm[$g]}"); members=(${members:#})
+    members=("${(@o)members}")
+    for key in $members; do CL_ROWS+=("${key##*|}"); CL_STOPS+=(${#CL_ROWS}); done
+  done
+  (( CUR > ${#CL_STOPS} )) && CUR=${#CL_STOPS}
+  (( CUR < 1 )) && CUR=1
+  return 0
+}
+
+row_selected() {
+  local i=${1#*:}
+  case $1 in
+    c:*) (( ${T_SEL[i]:-0} )) ;;
+    p:*) (( ${P_SELECTED[i]:-0} )) ;;
+    r:*) (( ${PROF_SEL[i]:-0} )) ;;
+    *) return 1 ;;
+  esac
+}
+
+clean_focus() {  # REPLY: key of the focused row, or h:group
+  REPLY=${CL_ROWS[${CL_STOPS[CUR]:-0}]}
+}
+
+clean_cols() {  # column positions for list width LW
+  CL_TAIL=0
+  (( LY_BAR )) && (( CL_TAIL += 2 + LY_BAR ))
+  (( LY_BADGE )) && (( CL_TAIL += 2 + LY_BADGE ))
+  CL_SZW=9; (( W < 80 )) && CL_SZW=8
+  CL_SZEND=$(( LW - 1 - CL_TAIL ))
+  CL_NAMEEND=$(( CL_SZEND - CL_SZW - 1 ))
+}
+
+clean_row() {  # key focused -> LN (width LW)
+  local key=$1 cur=$2 i=${1#*:} name sub kb size box bstyle nstyle fill
+  clean_badge $key
+  row_kb $key; kb=$REPLY
+  sub=
+  case $key in
+    c:*) name=${T_LABEL[i]}
+         [[ ${T_KIND[i]} == leftover ]] && { name=${T_LABEL[i]:t}; sub=${T_LABEL[i]:h}; } ;;
+    p:*) name=${P_NAME[i]}; ui_home "${P_PATH[i]:h}"; sub=$REPLY ;;
+    r:*) name=${PROF_NAME[i]}
+         case ${PROF_STATUS[i]} in
+           expired) ui_date ${PROF_EXPIRES[i]}; sub="expired $REPLY" ;;
+           orphaned) sub='no certificate' ;;
+           superseded) sub='older copy' ;;
+         esac ;;
+  esac
+  ln_new; LNMAX=$LW
+  if (( cur )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
+  if (( ! ROW_OK )); then ui_icon unavailable; box="[$REPLY]" bstyle=$D
+  elif row_selected $key; then ui_icon selected; box="[$REPLY]" bstyle=$G
+  else box='[ ]' bstyle=; fi
+  [[ -n $ROW_STYLE && $ROW_STYLE != $D ]] && bstyle=$ROW_STYLE
+  ln_put "$bstyle" "$box"; ln_put "" " "
+  nstyle=$ROW_STYLE; (( cur )) && nstyle+=$B
+  (( ! LY_BADGE )) && [[ $BADGE == '!'* ]] && name="! $name"
+  ln_put "$nstyle" "$name" $CL_NAMEEND
+  [[ -n $sub ]] && ln_put "$D" "  $sub" $CL_NAMEEND
+  if (( kb < 0 )); then if (( W >= 80 )); then size=unknown; else size='?'; fi
+  else hum $kb; size=$REPLY; fi
+  ln_to $(( CL_NAMEEND + 1 ))
+  ln_right "$ROW_STYLE" "$size" $CL_SZEND
+  if (( LY_BAR )); then
+    ln_to $(( CL_SZEND + 2 ))
+    if (( kb > 0 && ROW_OK )); then
+      fill=$(( (kb * LY_BAR + MAXKB - 1) / MAXKB )); (( fill < 1 )) && fill=1; (( fill > LY_BAR )) && fill=$LY_BAR
+      ui_icon fill; ln_put "$C" "${(pl:fill::$REPLY:)}"
+    fi
+  fi
+  if (( LY_BADGE )); then
+    ln_to $(( LW - 1 - LY_BADGE ))
+    if (( LY_BADGE >= 16 )); then ln_put "$BADGE_STYLE" "$BADGE"; else ln_put "$BADGE_STYLE" "$BADGE_SHORT"; fi
+  fi
+  ln_to $LW
+}
+
+clean_head() {  # group focused -> LN
+  local g=$1 cur=$2 title
+  clean_group_title $g; title=$REPLY
+  ln_new; LNMAX=$LW
+  if (( cur )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
+  if (( ${P_COLLAPSED[(Ie)$g]} )); then
+    ui_icon collapsed; ln_put "$B" "$REPLY $title (${CL_GCOUNT[$g]:-0})" $CL_NAMEEND
+  else ln_put "$B" "$title" $CL_NAMEEND; fi
+  if (( ${CL_GTOTAL[$g]:-0} > 0 )); then hum ${CL_GTOTAL[$g]}; ln_to $(( CL_NAMEEND + 1 )); ln_right "$B" "$REPLY" $CL_SZEND; fi
+  ln_to $LW
+}
+
+clean_chips() {  # the filter chips row (or the search line) -> body line
+  local f label x more=0 n start k right dot
+  local -a seq
+  ln_new; LNMAX=$W
+  if (( ${SEARCHING:-0} )); then
+    ui_icon caret
+    ln_put "" "  Search: "; ln_put "$B" "$P_QUERY"; ln_put "$C" "$REPLY"
+    ln_put "$D" "   "; ln_put "$B" "enter"; ln_put "" " Keep   "; ln_put "$B" "esc"; ln_put "" " Cancel"
+    body_line; return 0
+  fi
+  right=0; [[ $P_FILTER == projects ]] && right=1
+  ln_put "" " "
+  local limit=$(( W - (right ? (W >= 100 ? 36 : 21) : (W >= 60 ? 12 : 11)) )) need=1
+  [[ -n $P_QUERY ]] && (( limit -= ${#P_QUERY} + 6 ))
+  for f in $CLEAN_FILTERS; do (( need += ${#CLEAN_FILTER_LABEL[$f]} + ${#${CL_N[$f]:-0}} + 4 )); done
+  # Chips keep their places when they fit; otherwise the active one leads.
+  seq=($CLEAN_FILTERS)
+  if (( need > limit )); then
+    start=${CLEAN_FILTERS[(Ie)$P_FILTER]}
+    seq=("${(@)CLEAN_FILTERS[start,-1]}" "${(@)CLEAN_FILTERS[1,start-1]}")
+  fi
+  ui_icon ellipsis; local ellw=$(( ${#REPLY} + 1 ))
+  for f in $seq; do
+    n=${CL_N[$f]:-0}
+    label="${CLEAN_FILTER_LABEL[$f]} $n"
+    k=$ellw; [[ $f == ${seq[-1]} ]] && k=0
+    (( LNW + ${#label} + 3 + k > limit )) && { more=1; break; }
+    ln_put "" " "
+    x=$(( LNW + 1 ))
+    if [[ $f == $P_FILTER ]]; then
+      if [[ -n $RV ]]; then ln_put "$B$RV" " $label "; else ln_put "$B" "[$label]"; fi
+    elif (( n == 0 )); then ln_put "$D" " $label "
+    else ln_put "" " $label "; fi
+    mouse_hit $x 3 $LNW 3 "filter:$f"
+  done
+  (( more )) && { ui_icon ellipsis; ln_put "$D" " $REPLY"; }
+  if [[ -n $P_QUERY ]]; then
+    ui_icon clear; x=$(( LNW + 3 ))
+    ln_put "$C" "  \"$P_QUERY\" $REPLY" $(( limit + ${#P_QUERY} + 6 )); mouse_hit $x 3 $LNW 3 clearq
+  fi
+  if (( right )); then
+    if (( W >= 100 )); then
+      x=$(( W - 34 )); ln_to $(( x - 1 )); ln_put "$B" m; ln_put "" " Search entire Mac"; mouse_hit $x 3 $LNW 3 m
+      x=$(( LNW + 4 )); ln_put "" "   "; ln_put "$B" v; ln_put "" " Scan report"; mouse_hit $x 3 $LNW 3 v
+    else
+      x=$(( W - 19 )); ln_to $(( x - 1 )); ln_put "$B" m; ln_put "" " Search entire Mac"; mouse_hit $x 3 $LNW 3 m
+    fi
+  elif (( W >= 60 )); then
+    x=$(( W - 9 )); ln_to $(( x - 1 )); ln_put "$B" /; ln_put "" " Search"; mouse_hit $x 3 $LNW 3 /
+  else
+    x=$(( W - 8 )); ln_to $(( x - 1 )); ln_put "$B" f; ln_put "" " Filter"; mouse_hit $x 3 $LNW 3 f
+  fi
+  body_line
+}
+
+clean_empty() {  # REPLY: message for an empty list
+  local scope=${PROJECT_SCOPE:-your project folders}
+  if [[ -n $P_QUERY ]]; then REPLY="Nothing matches \"$P_QUERY\".  esc Clear search"
+  elif [[ $P_FILTER == projects ]]; then
+    if [[ ${P_SCAN_STATUS:-} == cancelled ]]; then REPLY="Search stopped. Showing projects from $scope only."
+    elif [[ ${P_SCAN_STATUS:-} == failed ]]; then project_scan_error; REPLY=$REPLY
+    else REPLY="No projects with node_modules in $scope.  m Search entire Mac   5 Settings"; fi
+  elif [[ $P_FILTER == selected ]]; then REPLY='Nothing selected yet. Space selects, a selects all safe caches.'
+  elif [[ $P_FILTER == all ]] && (( ! ${CL_N[all]:-0} )); then REPLY='Nothing to clean. Your caches are already small.'
+  else REPLY="Nothing in ${CLEAN_FILTER_LABEL[$P_FILTER]} right now."; fi
+}
+
+project_scan_error() {
+  local scope=${PROJECT_SCOPE:-your project folders} why=${P_SCAN_ERROR:-the scan failed}
+  [[ $why == *'scan root'* ]] && why="the folder is missing or can't be read"
+  [[ $why == *'permission denied'* ]] && why='permission denied'
+  REPLY="Couldn't scan $scope: $why. Give your terminal Full Disk Access, or change folders in Settings."
+}
+
+clean_render() {
+  shell_begin || return 0
+  local listh n r row key cur g focus k
+  LW=$W; (( LY_PANE )) && LW=$(( W - LY_PANE - 2 ))
+  clean_view
+  clean_cols
+  clean_chips
+  listh=$(( LY_BODY - 1 - (LY_INFO ? LY_INFO + 1 : 0) ))
+  (( listh < 1 )) && listh=1
+  # Bars scale to the largest row in view.
+  MAXKB=1
+  for row in $CL_ROWS; do [[ $row == h:* ]] && continue; row_kb $row; (( REPLY > MAXKB )) && MAXKB=$REPLY; done
+  r=${CL_STOPS[CUR]:-1}
+  (( OFF > ${#CL_ROWS} - listh )) && OFF=$(( ${#CL_ROWS} - listh ))
+  (( OFF < 0 )) && OFF=0
+  (( r <= OFF + 1 )) && OFF=$(( r > 1 ? r - 2 : 0 ))
+  (( r > OFF + listh )) && OFF=$(( r - listh ))
+  clean_focus; focus=$REPLY
+  PAGE_LINES=()
+  if (( LY_PANE )) && [[ $focus != h:* && -n $focus ]]; then
+    details_pairs $focus; details_src $(( LY_PANE - 1 )); page_wrap $(( LY_PANE - 1 ))
+    PAGE_LINES=("t	$DP_TITLE" "d	$DP_KIND" "" "${PAGE_LINES[@]}")
+  fi
+  if (( ! ${#CL_STOPS} )); then
+    clean_empty
+    BODY+=("")
+    wrap_text $(( LW - 4 )) 2 "$REPLY"
+    for row in "${WRAP[@]}"; do ln_new; LNMAX=$LW; ln_put "" "  $row"; ln_to $LW; body_line; done
+  fi
+  for (( n=OFF+1; n<=OFF+listh && n<=${#CL_ROWS}; n++ )); do
+    row=${CL_ROWS[n]}
+    k=${CL_STOPS[(Ie)$n]}
+    cur=0; (( n == r && ${#CL_STOPS} )) && cur=1
+    (( k )) && body_hit "row:$k" 1 $LW
+    if [[ $row == h:* ]]; then clean_head ${row#h:} $cur; else clean_row $row $cur; fi
+    body_line
+  done
+  while (( ${#BODY} < 1 + listh )); do BODY+=("${(l:LW:: :)}"); done
+  (( ${#BODY} > 1 + listh )) && BODY=("${(@)BODY[1,1+listh]}")
+  if (( LY_PANE )); then
+    local divider pad=${(l:LW:: :)}
+    ui_icon divider; divider=$REPLY
+    for (( n=2; n<=LY_BODY; n++ )); do
+      page_line "${PAGE_LINES[n-1]}" $(( LY_PANE - 1 ))
+      BODY[n]="${BODY[n]:-$pad}$D$divider$N $LN"
     done
-    PROJECT_LOADED=1; PROJECT_CUR=1; PANEL_OFF=0
-    local protected=0 entry
-    for entry in "${P_PROTECTED[@]}"; do [[ $entry == yes ]] && (( protected++ )); done
-    PROJECT_COUNTS="${#P_PATH} / $protected"
+  fi
+  if (( LY_INFO )); then
+    BODY+=("")
+    if [[ $P_FILTER == projects && ${P_SCAN_STATUS:-} != failed ]]; then
+      if [[ ${P_SCAN_MODE:-configured} == all ]]; then
+        body_text "$D" "  Searched the entire Mac. Each project is checked again when you review it. v Scan report"
+      else
+        body_text "$D" "  Looked in ${PROJECT_SCOPE:-~/Projects}, up to $PROJECT_SCAN_MAX_DEPTH folders deep. Press m to search the entire Mac."
+      fi
+      if [[ $focus == p:* ]]; then info_text $focus; body_text "" "  $REPLY"; fi
+    elif [[ -n $focus && $focus != h:* ]]; then
+      info_text $focus
+      wrap_text $(( W - 4 )) 0 "$REPLY"
+      body_text "" "  ${WRAP[1]}"
+      (( ${#WRAP} > 1 )) && body_text "" "  ${WRAP[2]}"
+    fi
+  fi
+  if (( W >= 100 )); then HINTS=(enter 'enter Review' space 'space Select' i 'i Details' p 'p Profiles' '?' '? Keys' q 'q Quit')
+  else HINTS=(enter 'enter Review' space 'space Select' '?' '? Keys' q 'q Quit'); fi
+  (( LY_PANE )) && HINTS=(enter 'enter Review' space 'space Select' / '/ Search' f 'f Filter' '?' '? Keys' q 'q Quit')
+  shell_paint
+}
+
+info_text() {  # key -> REPLY: one plain-language note about the row
+  local key=$1 i=${1#*:} cmd
+  case $key in
+    c:*)
+      if [[ ${T_KIND[i]} == leftover ]]; then
+        REPLY="${T_LABEL[i]:t}: a folder in ~/Library/${T_LABEL[i]:h} that matches no installed app (a best guess). It moves to the Trash, so you can put it back."
+      elif [[ ${T_ID[i]} == profiles-stale ]]; then
+        REPLY="All provisioning profiles that expired, lost their certificate or have a newer copy. They move to the Trash; Xcode downloads fresh ones when needed."
+      else
+        cmd_text $i; cmd=$REPLY
+        REPLY=${T_LABEL[i]}
+        [[ -n ${T_NOTE[i]} ]] && REPLY+=": ${(U)T_NOTE[i][1]}${T_NOTE[i][2,-1]}."
+        safe $i || REPLY="! Deletes data. $REPLY"
+        (( T_KB[i] < 0 )) && REPLY+=" Size is unknown until it runs."
+        REPLY+=" Runs: $cmd"
+      fi ;;
+    p:*)
+      project_block $i
+      if [[ -z $REPLY ]]; then REPLY="${P_NAME[i]}: node_modules hasn't been used in ${PROJECT_INACTIVE_DAYS:-60} days. Reinstall later with: ${P_RESTORE[i]#From the project directory: }"
+      else block_copy $REPLY; REPLY="${P_NAME[i]}: $BLOCK_WHY $BLOCK_DO"; fi ;;
+    r:*) REPLY="${PROF_NAME[i]}: ${PROF_HINT[i]:-Nothing to do.}" ;;
+  esac
+}
+
+cmd_text() {  # T index -> REPLY: the command with home folders shortened
+  local c=${T_CMD[$1]} t='~'
+  c=${c//\"/}
+  c=${c//\$\{\(f\)\$\(*\)\}/(each matching folder)}
+  c=${c//\$DEV/$t/Library/Developer}; c=${c//\$L/$t/Library}; c=${c//\$HOME/$t}
+  REPLY=$c
+}
+
+picker_collapse() {
+  local row=${CL_ROWS[${CL_STOPS[CUR]:-0}]} group n
+  case $row in
+    h:*) group=${row#h:} ;;
+    '') return ;;
+    *) clean_group $row; group=$REPLY ;;
+  esac
+  n=${P_COLLAPSED[(Ie)$group]}
+  if (( n )); then P_COLLAPSED[n]=()
+  else P_COLLAPSED+=("$group"); fi
+  clean_view
+  n=${CL_ROWS[(Ie)h:$group]}
+  for (( CUR=1; CUR <= ${#CL_STOPS}; CUR++ )); do (( CL_STOPS[CUR] >= n )) && break; done
+}
+
+picker_search() {
+  local original=$P_QUERY SEARCHING=1
+  while true; do
+    clean_render
+    read_key
+    case $KEY in
+      enter) return ;;
+      esc) P_QUERY=$original; return ;;
+      backspace) P_QUERY=${P_QUERY[1,-2]} ;;
+      space) P_QUERY+=' ' ;;
+      eof) return ;;
+      ?) [[ $KEY == [[:print:]] ]] && P_QUERY+=$KEY ;;
+    esac
+    CUR=1; OFF=0
+  done
+}
+
+clean_filter_step() {  # +1 / -1
+  local n=${CLEAN_FILTERS[(Ie)$P_FILTER]}
+  (( n += $1 ))
+  (( n > ${#CLEAN_FILTERS} )) && n=1
+  (( n < 1 )) && n=${#CLEAN_FILTERS}
+  P_FILTER=${CLEAN_FILTERS[n]}; CUR=1; OFF=0
+}
+
+clean_key() {
+  local row clicked=0 page=$(( LY_BODY > 6 ? LY_BODY - 4 : 1 ))
+  if [[ $KEY == row:<-> ]] && (( ${KEY#row:} >= 1 && ${KEY#row:} <= ${#CL_STOPS} )); then
+    CUR=${KEY#row:}; KEY=space; clicked=1
+  fi
+  case $KEY in
+    filter:*) P_FILTER=${KEY#filter:}; CUR=1; OFF=0 ;;
+    clearq) P_QUERY=; CUR=1; OFF=0 ;;
+    up|k|mousewheelup) (( CUR > 1 )) && (( CUR-- )) ;;
+    down|j|mousewheeldown) (( CUR < ${#CL_STOPS} )) && (( CUR++ )) ;;
+    pgup) CUR=$(( CUR - page )); (( CUR < 1 )) && CUR=1 ;;
+    pgdn) CUR=$(( CUR + page )); (( CUR > ${#CL_STOPS} )) && CUR=${#CL_STOPS} ;;
+    home|g) CUR=1 ;;
+    end|G) CUR=${#CL_STOPS} ;;
+    space)
+      clean_focus; row=$REPLY
+      if [[ $row == h:* ]]; then picker_collapse
+      elif [[ -n $row ]]; then
+        sel_toggle $row
+        (( ! clicked )) && [[ $P_FILTER != selected ]] && (( CUR < ${#CL_STOPS} )) && (( CUR++ ))
+      fi ;;
+    /) picker_search ;;
+    f) clean_filter_step 1 ;;
+    F) clean_filter_step -1 ;;
+    s) case $P_SORT in size) P_SORT=name ;; name) P_SORT=kind ;; *) P_SORT=size ;; esac
+       say "" "Sorted by $P_SORT."; CUR=1; OFF=0 ;;
+    c) picker_collapse ;;
+    i|right) clean_focus; [[ -n $REPLY && $REPLY != h:* ]] && details_show $REPLY ;;
+    m) P_FILTER=projects CUR=1 OFF=0; tui_projects_entire_mac ;;
+    v) tui_projects_report ;;
+    esc|left|backspace)
+      if [[ -n $P_QUERY ]]; then P_QUERY=; CUR=1; OFF=0
+      else SCREEN=1; fi ;;
+  esac
+}
+
+# --------------------------------------------------------------- overlays --
+# Page sources are "tag<TAB>hang<TAB>text". Tags: t title, h bold, w warning,
+# r danger, g done, d dim, n plain, m plain then dim after a \x1f mark.
+page_wrap() {  # width: PAGE_SRC -> PAGE_LINES ("tag<TAB>text"), word-wrapped
+  local w=$1 entry tag hang text line
+  PAGE_LINES=()
+  for entry in "${PAGE_SRC[@]}"; do
+    if [[ $entry != *$'\t'*$'\t'* ]]; then tag=n hang=2 text=$entry
+    else tag=${entry%%$'\t'*}; entry=${entry#*$'\t'}; hang=${entry%%$'\t'*}; text=${entry#*$'\t'}; fi
+    if [[ -z $text ]]; then PAGE_LINES+=(""); continue; fi
+    if [[ $tag == m ]]; then PAGE_LINES+=("m	$text"); continue; fi
+    wrap_text $w $hang "$text"
+    for line in "${WRAP[@]}"; do PAGE_LINES+=("$tag	$line"); done
+  done
+}
+
+page_line() {  # "tag<TAB>text" width -> LN
+  local tag=${1%%$'\t'*} text=${1#*$'\t'} style
+  ln_new; LNMAX=$2
+  [[ $1 == *$'\t'* ]] || { tag=n text=$1; }
+  case $tag in
+    t|h) style=$B ;; w) style=$Y$B ;; r) style=$R$B ;; g) style=$G ;; d) style=$D ;; y) style=$Y ;; *) style= ;;
+  esac
+  if [[ $tag == m ]]; then
+    ln_put "" "${text%%$'\x1f'*}"
+    [[ $text == *$'\x1f'* ]] && ln_put "$D" "${text#*$'\x1f'}"
+  else ln_put "$style" "$text"; fi
+  return 0
+}
+
+# A page advances at most one screen. Review only accepts y while its last page
+# is on screen. Any resize reflows and restarts at the first page.
+picker_pages() {  # mode title source... (or one "@function args" that fills PAGE_SRC)
+  local mode=$1 title=$2; shift 2
+  local offset=0 prev_w=-1 prev_h=-1 body last pages page before_w before_h n kind=$PAGES_KIND
+  local UI_MOUSE_FRAME=1
+  local -a lines
+  PAGES_KEY=
+  while true; do
+    shell_begin || {
+      read_key
+      case $KEY in resize|'') continue ;; q|Q|eof) QUIT=1; return 1 ;; *) return 1 ;; esac
+    }
+    if (( prev_w != W || prev_h != H )); then
+      offset=0 prev_w=$W prev_h=$H
+      if [[ ${1:-} == @* ]]; then ${=${1#@}}; else PAGE_SRC=("$@"); fi
+      page_wrap $(( W - 2 ))
+      lines=("${PAGE_LINES[@]}")
+    fi
+    body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
+    last=$(( offset + body ))
+    pages=$(( (${#lines} + body - 1) / body )); (( pages < 1 )) && pages=1
+    page=$(( offset / body + 1 ))
+    BODY=()
+    ln_new; ln_put "$B" "  $title"
+    if (( pages > 1 )); then ln_right "$D" "Page $page of $pages" $(( W - 1 ))
+    elif [[ -n $kind ]]; then ln_right "$D" "$kind" $(( W - 1 )); fi
+    body_line; BODY+=("")
+    for (( n=offset+1; n<=last && n<=${#lines}; n++ )); do page_line "${lines[n]}" $W; body_line; done
+    HINT_PIN=(esc '?')
+    case $mode in
+      review)
+        if (( last >= ${#lines} )); then
+          STATUS_LEFT=$REVIEW_GO STATUS_STYLE=$R$B
+          HINTS=(); (( pages > 1 )) && HINTS+=(pgup 'pgup Previous page')
+          HINTS+=(esc 'esc Back to list' '?' '? Keys')
+        else
+          n=$(( pages - page ))
+          STATUS_LEFT="Read every page to continue. $n more page$( (( n > 1 )) && print -n s)." STATUS_STYLE=
+          (( W < 70 )) && STATUS_LEFT="Read every page. $n more."
+          HINTS=(pgdn 'pgdn Next page' esc 'esc Back to list' '?' '? Keys')
+        fi ;;
+      help) HINT_PIN=(esc q); HINTS=(); (( pages > 1 )) && HINTS+=(pgdn 'pgdn More'); HINTS+=(esc 'esc Close' q 'q Quit') ;;
+      *)
+        HINTS=()
+        (( ${PAGES_SELECT:-0} )) && HINTS+=(space 'space Select')
+        (( pages > 1 )) && HINTS+=(pgdn 'pgdn More')
+        HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
+    esac
+    shell_paint
+    before_w=$W; before_h=$H
+    read_key
+    screen_size
+    (( W == before_w && H == before_h )) || continue
+    case $KEY in
+      down|j|pgdn|mousewheeldown) (( last < ${#lines} )) && offset=$last ;;
+      space) if [[ $mode != review ]] && (( ${PAGES_SELECT:-0} )); then PAGES_KEY=space; return 1; fi
+             (( last < ${#lines} )) && offset=$last ;;
+      up|k|pgup|mousewheelup) offset=$(( offset > body ? offset - body : 0 )) ;;
+      home|g) offset=0 ;;
+      end|G) while (( offset + body < ${#lines} )); do (( offset += body )); done ;;
+      ''|resize|tick) ;;
+      y|Y)
+        if [[ $mode == review ]]; then
+          (( last >= ${#lines} )) && return 0
+          say "$Y" "Read every page first: press pgdn."
+        fi ;;
+      '?') [[ $mode == help ]] || help_overlay; (( QUIT )) && return 1 ;;
+      q|Q|eof) QUIT=1; return 1 ;;
+      esc|left|backspace|enter) [[ $mode == review && $KEY == enter ]] && continue; return 1 ;;
+      screen:<->|tab|backtab) PAGES_KEY=$KEY; return 1 ;;
+      *) [[ $mode == review ]] && continue; PAGES_KEY=$KEY; return 1 ;;
+    esac
+  done
+}
+
+# Details: label/value pairs for any row (overlay, or the pane at 130+ columns).
+details_pairs() {  # key -> DP ("label<TAB>value", value lines split by newline), DP_TITLE, DP_KIND, DP_SELECT
+  local key=$1 i=${1#*:} v p ok
+  local -a paths
+  DP=() DP_TITLE= DP_KIND= DP_SELECT=0
+  ui_icon ok; ok=$REPLY
+  case $key in
+    c:*)
+      DP_TITLE=${T_LABEL[i]}
+      if (( T_KB[i] < 0 )); then v='unknown (measured when it runs)'; else hum ${T_KB[i]}; v=$REPLY; fi
+      if [[ ${T_KIND[i]} == leftover ]]; then
+        DP_TITLE=${T_LABEL[i]:t} DP_KIND='Leftover folder' DP_SELECT=1
+        ui_home "${T_PATHS[i]}"
+        DP+=("Size	$v" "Folder	$REPLY"
+          "What it is	A folder in ~/Library/${T_LABEL[i]:h} that matches no installed app. This is a best guess."
+          "After cleanup	It moves to the Trash. Put it back from the Trash if you need it."
+          "Keep it	Add ${T_LABEL[i]:t} to ~/.config/maclean/keep to never list it again.")
+      elif [[ ${T_ID[i]} == profiles-stale ]]; then
+        DP_KIND='Provisioning profiles' DP_SELECT=1
+        DP+=("Size	$v" "What it is	Every provisioning profile that expired, lost its certificate or has a newer copy."
+          "After cleanup	The files move to the Trash. Xcode downloads fresh ones when needed."
+          "ID	${T_ID[i]}")
+      else
+        DP_SELECT=1
+        if safe $i; then DP_KIND='Safe cache'; else DP_KIND='! Deletes data'; fi
+        paths=()
+        for p in "${(@s:|:)T_PATHS[i]}"; do [[ -n $p ]] && { ui_home "$p"; paths+=("$REPLY"); }; done
+        DP+=("Size	$v")
+        (( ${#paths} )) && DP+=("Where	${(pj:\n:)paths}")
+        [[ -n ${T_NOTE[i]} ]] && DP+=("What it is	${(U)T_NOTE[i][1]}${T_NOTE[i][2,-1]}.")
+        if safe $i; then DP+=("After cleanup	It rebuilds or downloads again on its own when a tool needs it.")
+        else DP+=("After cleanup	This removes data, not just a cache. It is never selected for you."); fi
+        cmd_text $i; DP+=("Runs	$REPLY")
+        [[ -n ${T_NEED[i]} ]] && DP+=("Needs	${T_NEED[i]}")
+        DP+=("ID	${T_ID[i]}")
+      fi ;;
+    p:*)
+      DP_TITLE=${P_NAME[i]} DP_KIND=Project
+      if (( ${P_KB[i]:--1} < 0 )); then v='unknown'; else hum ${P_KB[i]}; v="$REPLY of node_modules"; fi
+      ui_home "${P_PATH[i]}"
+      DP+=("Size	$v" "Folder	$REPLY" "Package tool	${P_MANAGER[i]}")
+      project_block $i
+      if [[ -z $REPLY ]]; then DP_SELECT=1; DP+=("Status	Ready to remove")
+      elif [[ $REPLY == whole_mac ]]; then DP_SELECT=1; block_copy $REPLY; DP+=("Status	Review needed" "Why	$BLOCK_WHY")
+      else block_copy $REPLY; DP+=("Status	! Can't remove right now" "Why	$BLOCK_WHY"); [[ -n $BLOCK_DO ]] && DP+=("What to do	$BLOCK_DO"); fi
+      DP+=("After cleanup	${P_RESTORE[i]}")
+      local -a checks=()
+      case ${P_PROCESS[i]} in clear) checks+=("$ok No program is using it") ;; active) checks+=("! A program is using it") ;; *) checks+=("! Couldn't check running programs") ;; esac
+      case ${P_GIT[i]} in clean|none) checks+=("$ok No uncommitted Git changes") ;; dirty) checks+=("! Uncommitted Git changes") ;; *) checks+=("! Couldn't read Git state") ;; esac
+      [[ ${P_REASON[i]} == *recent* ]] && checks+=("! Used in the last ${PROJECT_INACTIVE_DAYS:-60} days") || checks+=("$ok Not changed in ${PROJECT_INACTIVE_DAYS:-60} days")
+      [[ ${P_PROTECTED[i]} == no ]] && checks+=("$ok Not protected in settings") || checks+=("! Protected")
+      [[ ${P_WORKSPACE[i]} == none ]] && checks+=("$ok Not part of a shared workspace") || checks+=("! Part of a ${P_WORKSPACE[i]} workspace")
+      DP+=("Checks	${(pj:\n:)checks}") ;;
+    r:*)
+      DP_TITLE=${PROF_NAME[i]} DP_KIND='Provisioning profile'
+      certs_stale $i && DP_SELECT=1
+      prof_badge $i
+      DP+=("Status	$BADGE")
+      [[ -n ${PROF_HINT[i]} ]] && DP+=("What to do	${PROF_HINT[i]}") || DP+=("What to do	Nothing to do.")
+      DP+=("App ID	${PROF_APPID[i]:--}" "Team	${PROF_TEAM[i]:--}")
+      ui_date ${PROF_EXPIRES[i]}; DP+=("Expires	$REPLY")
+      hum ${PROF_KB[i]:-0}; DP+=("Size	$REPLY")
+      ui_home "${PROF_PATH[i]}"; DP+=("File	$REPLY")
+      [[ -n ${PROF_UUID[i]} ]] && DP+=("UUID	${PROF_UUID[i]}") ;;
+    k:*)
+      DP_TITLE=${CERT_NAME[i]} DP_KIND='Signing certificate'
+      cert_badge $i
+      DP+=("Status	$BADGE")
+      cert_hint $i; DP+=("What to do	$REPLY")
+      DP+=("Kind	${CERT_KIND[i]}" "Team	${CERT_TEAM[i]:--}")
+      ui_date ${CERT_EXPIRES[i]}; DP+=("Expires	$REPLY")
+      (( CERT_KEY[i] )) && DP+=("Private key	On this Mac") || DP+=("Private key	Missing")
+      DP+=("SHA-1	${CERT_SHA1[i]}" "Removing	maclean never removes certificates or keys.") ;;
+    w:*)
+      DP_TITLE='Apple intermediate certificates' DP_KIND='Report only'
+      wwdr_text; DP+=("Status	$REPLY")
+      [[ -n $CERTS_WWDR_HINT ]] && DP+=("What to do	$CERTS_WWDR_HINT") || DP+=("What to do	Nothing to do.")
+      local -a ws=()
+      for (( p=1; p<=$#WWDR_NAME; p++ )); do ui_date ${WWDR_EXPIRES[p]}; ws+=("${WWDR_GEN[p]} in ${WWDR_KEYCHAIN[p]}, ${WWDR_STATUS[p]/ok/valid until} $REPLY"); done
+      (( ${#ws} )) && DP+=("Installed	${(pj:\n:)ws}") ;;
+  esac
+}
+
+details_src() {  # width: DP -> PAGE_SRC (label column when there is room, stacked otherwise)
+  local w=$1 pair label value lw=0 line first tag
+  PAGE_SRC=()
+  for pair in "${DP[@]}"; do (( ${#pair%%$'\t'*} > lw )) && lw=${#pair%%$'\t'*}; done
+  (( lw > 16 )) && lw=16
+  for pair in "${DP[@]}"; do
+    label=${pair%%$'\t'*} value=${pair#*$'\t'}
+    first=1
+    if (( w >= 48 )); then
+      for line in "${(@f)value}"; do
+        tag=n; [[ $line == '!'* ]] && tag=y
+        if (( first )); then PAGE_SRC+=("$tag	$(( lw + 4 ))	  ${(r:lw:)label}  $line")
+        else PAGE_SRC+=("$tag	$(( lw + 4 ))	  ${(l:lw:)}  $line"); fi
+        first=0
+      done
+      [[ $label == (Status|Why|What to do) && $pair == *$'\t!'* ]] && :
+    else
+      PAGE_SRC+=("d	0	$label")
+      for line in "${(@f)value}"; do tag=n; [[ $line == '!'* ]] && tag=y; PAGE_SRC+=("$tag	2	  $line"); done
+    fi
+  done
+}
+
+details_show() {  # key: overlay with everything about one row
+  local key=$1 PAGES_SELECT PAGES_KIND
+  details_pairs $key
+  PAGES_SELECT=$DP_SELECT PAGES_KIND=$DP_KIND
+  picker_pages detail "$DP_TITLE" "@details_overlay_src $key"
+  [[ $PAGES_KEY == space ]] && sel_toggle $key
+  return 0
+}
+details_overlay_src() { details_pairs $1; details_src $(( W - 2 )); }
+
+help_overlay() {
+  local PAGES_KIND=
+  picker_pages help Keys @help_src
+}
+
+help_src() {
+  local -a k=(
+    '1-5' 'Go to screen 1 to 5'
+    'tab  shift-tab' 'Next or previous screen'
+    'up down  j k' 'Move the cursor'
+    'pgup pgdn  g G' 'Page, or jump to start or end'
+    'space' 'Select or unselect the row'
+    'enter' 'Review, open or change'
+    'x' 'Review what you selected'
+    'i  right' 'Details of the row'
+    'esc  left' 'Back to Overview'
+    '/' 'Search in Clean up'
+    'f  F' 'Next or previous filter'
+    's' 'Sort by size, name or kind'
+    'c' 'Collapse or expand a group'
+    'a' 'Select all safe caches'
+    'n' 'Clear the selection'
+    'p' 'Add a profile'
+    'd' 'Dry run on or off'
+    'r' 'Measure or check again'
+    'm  v' 'Search entire Mac, scan report'
+    'e' 'Open the config file'
+    '?' 'These keys'
+    'q' 'Quit'
+  )
+  local n half colw i left right
+  PAGE_SRC=()
+  if (( W >= 80 )); then
+    half=$(( (${#k} / 2 + 1) / 2 )); colw=$(( (W - 6) / 2 )); (( colw > 50 )) && colw=50
+    for (( i=1; i<=half; i++ )); do
+      left="${(r:15:)k[2*i-1]} ${k[2*i]}"
+      ui_clip $(( colw - 1 )) "$left"; left=${(r:colw:)REPLY}
+      right=
+      if (( i + half <= ${#k} / 2 )); then
+        right="${(r:15:)k[2*(i+half)-1]} ${k[2*(i+half)]}"; ui_clip $(( colw - 1 )) "$right"; right=$REPLY
+      fi
+      PAGE_SRC+=("n	0	  $left  $right")
+    done
+  else
+    for (( i=1; i<=${#k}/2; i++ )); do PAGE_SRC+=("n	18	  ${(r:15:)k[2*i-1]} ${k[2*i]}"); done
+  fi
+  PAGE_SRC+=("" "h	2	  Safety"
+    "n	2	  Nothing is removed until you read the whole review and type y. Project folders also need DELETE typed. \"! Deletes data\" items are never selected for you. Leftovers and profiles go to the Trash. Certificates are never removed.")
+}
+
+# Profiles add their safe targets (parents only). Careful ones are never added.
+tui_profile() {
+  local -a names=("${(@ko)PROFILES}")
+  local n i k pos=1 offset body count kb sel=0 id tail dot
+  local UI_MOUSE_FRAME=1
+  ui_icon dot; dot=$REPLY
+  while true; do
+    shell_begin || { read_key; [[ $KEY == (resize|'') ]] && continue; return; }
+    body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
+    offset=$(( (pos - 1) / body * body ))
+    body_text "$B" "  Select a profile"; BODY+=("")
+    for (( i=offset+1; i<=$#names && i<=offset+body; i++ )); do
+      n=${names[i]}
+      profile_items $n; count=$PI_N kb=$PI_KB
+      body_hit "profile:$i"
+      ln_new
+      if (( i == pos )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
+      ln_put "$( (( i == pos )) && print -n $B)" "${(r:10:)n}"
+      hum $kb
+      tail="$count item$( (( count != 1 )) && print -n s) $dot $REPLY"
+      (( W >= 70 )) && ln_put "$D" " ${PROFILE_DESC[$n]}" $(( W - ${#tail} - 3 ))
+      ln_right "" "$tail" $(( W - 1 ))
+      body_line
+    done
+    HINT_PIN=(esc '?'); HINTS=(enter 'enter Add to selection' esc 'esc Cancel' '?' '? Keys')
+    shell_paint
+    read_key
+    case $KEY in
+      profile:<->) i=${KEY#profile:}; (( i>=1 && i<=${#names} )) || continue; pos=$i; break ;;
+      up|k|mousewheelup) (( pos > 1 )) && (( pos-- )) ;;
+      down|j|mousewheeldown) (( pos < $#names )) && (( pos++ )) ;;
+      <1-9>) (( KEY <= $#names )) || return; pos=$KEY; break ;;
+      enter) break ;;
+      resize|''|tick) ;;
+      q|Q|eof) QUIT=1; return ;;
+      *) return ;;
+    esac
+  done
+  profile_items ${names[pos]} apply
+  say "$G" "Added the ${names[pos]} profile: $PI_N safe item$( (( PI_N != 1 )) && print -n s). Items marked ! are never added by profiles."
+}
+
+profile_items() {  # name [apply] -> PI_N, PI_KB: the safe visible targets it adds (parents only)
+  local i id p j
+  local -a pick
+  resolve "$1" 2>/dev/null
+  for i in $RESOLVED; do
+    (( ${ITEMS[(Ie)$i]} )) && safe $i || continue
+    pick+=($i)
+  done
+  PI_N=0 PI_KB=0
+  for i in $pick; do
+    id=${T_ID[i]}
+    # a parent in the same profile, or already selected, includes this one
+    for p in ${(k)T_COVERS}; do
+      (( ${${(As: :)T_COVERS[$p]}[(Ie)$id]} )) || continue
+      j=${T_IDX[$p]}
+      [[ -n $j ]] && { (( ${pick[(Ie)$j]} )) || (( T_SEL[j] )); } && continue 2
+    done
+    (( PI_N++ )); (( T_KB[i] > 0 )) && (( PI_KB += T_KB[i] ))
+    [[ $2 == apply ]] && { T_SEL[i]=1; sel_drop_children $i; }
+  done
+  return 0
+}
+
+# Review: grouped by consequence; covered children are listed as not included.
+review_src() {
+  local i key kb size w=$(( W - 2 )) nw cw item cons n
+  local -a data trash safe_ notinc proj
+  local data_kb=0 trash_kb=0 safe_kb=0 dot unknown=0
+  ui_icon dot; dot=$REPLY
+  sel_stats
+  for i in $ITEMS; do
+    (( T_SEL[i] )) || continue
+    row_cover c:$i && continue
+    (( T_KB[i] < 0 )) && (( unknown++ ))
+    if [[ ${T_KIND[i]} == leftover || ${T_ID[i]} == profiles-stale ]]; then trash+=(c:$i); (( T_KB[i] > 0 )) && (( trash_kb += T_KB[i] ))
+    elif safe $i; then safe_+=(c:$i); (( T_KB[i] > 0 )) && (( safe_kb += T_KB[i] ))
+    else data+=(c:$i); (( T_KB[i] > 0 )) && (( data_kb += T_KB[i] )); fi
+  done
+  for i in $ITEMS; do row_cover c:$i && notinc+=(c:$i); done
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
+    (( ${PROF_SEL[i]:-0} )) || continue
+    row_cover r:$i && continue
+    trash+=(r:$i); (( trash_kb += PROF_KB[i] ))
+  done
+  for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && proj+=(p:$i); done
+  nw=$(( w * 2 / 5 )); (( nw > 40 )) && nw=40; (( nw < 16 )) && nw=16
+  cw=$(( w - 6 - nw - 9 - 3 ))
+  PAGE_SRC=()
+  n=$(( ${#data} + ${#trash} + ${#safe_} ))
+  hum $(( data_kb + trash_kb + safe_kb )); size=$REPLY
+  local summary
+  if (( n )); then
+    summary="You're about to free about $size from $n item$( (( n > 1 )) && print -n s)"
+    (( unknown )) && summary+=" and $unknown of unknown size"
+    summary+='.'
+  else summary='Only one project is selected.'; fi
+  if (( DRY )); then summary+=' Dry run: nothing will be changed.'
+  else summary+=' Nothing happens until you press y.'; fi
+  PAGE_SRC+=("n	2	  $summary" "")
+  if (( ${#data} )); then
+    hum $data_kb; (( data_kb )) || REPLY='size unknown'
+    PAGE_SRC+=("w	2	  ! Deletes data you may want $dot ${#data} item$( (( ${#data} > 1 )) && print -n s) $dot $REPLY")
+    for key in $(review_order $data); do review_item $key careful; done
+  fi
+  if (( ${#trash} )); then
+    hum $trash_kb; PAGE_SRC+=("h	2	  Moves to Trash $dot ${#trash} item$( (( ${#trash} > 1 )) && print -n s) $dot $REPLY")
+    for key in $(review_order $trash); do review_item $key trash; done
+  fi
+  if (( ${#safe_} )); then
+    hum $safe_kb; PAGE_SRC+=("h	2	  Rebuilds on its own $dot ${#safe_} item$( (( ${#safe_} > 1 )) && print -n s) $dot $REPLY")
+    for key in $(review_order $safe_); do review_item $key safe; done
+  fi
+  if (( ${#notinc} )); then
+    PAGE_SRC+=("" "d	2	  Not included")
+    for key in $notinc; do
+      row_name $key; item=$REPLY; row_cover $key; row_name $REPLY
+      PAGE_SRC+=("d	6	      $item $dot already covered by $REPLY")
+    done
+  fi
+  if (( ${#proj} )); then
+    PAGE_SRC+=("" "h	2	  Separate approval: one project")
+    for key in $proj; do review_item $key project; done
+  fi
+  REVIEW_GO="y Clean up $n item$( (( n != 1 )) && print -n s) (type y)"
+  (( DRY )) && REVIEW_GO='y Show what would happen (type y)'
+  (( ! n && ${#proj} )) && REVIEW_GO='y Continue to the DELETE step (type y)'
+  (( W < 70 )) && REVIEW_GO="${REVIEW_GO% (type y)}"
+  return 0
+}
+
+review_order() {  # keys -> biggest first
+  local key; local -a r
+  for key in "$@"; do row_kb $key; r+=("$(printf '%015d' $(( REPLY > 0 ? 999999999999999 - REPLY : 999999999999999 ))):$key"); done
+  print -r -- ${${(o)r}#*:}
+}
+
+review_item() {  # key kind -> PAGE_SRC lines
+  local key=$1 kind=$2 i=${1#*:} name size cons w=$(( W - 2 )) nw cw
+  nw=$(( w * 2 / 5 - 3 )); (( nw > 40 )) && nw=40; (( nw < 13 )) && nw=13
+  cw=$(( w - 6 - nw - 12 - 3 ))
+  row_name $key; name=$REPLY
+  case $key in
+    c:*) [[ ${T_KIND[i]} == leftover ]] && name+=" (${T_LABEL[i]:h})" ;;
+    r:*) name+=' (profile)' ;;
+  esac
+  row_kb $key
+  if (( REPLY < 0 )); then size='size unknown'; else hum $REPLY; size=$REPLY; fi
+  case $kind in
+    careful) cons=${T_NOTE[i]}; [[ -n $cons ]] && cons="${(U)cons[1]}${cons[2,-1]}."; cons+=" This removes data, not just a cache." ;;
+    trash) if [[ $key == r:* ]]; then ui_home "${PROF_PATH[i]}"; else ui_home "${T_PATHS[i]}"; fi; cons=$REPLY
+           [[ ${T_ID[i]} == profiles-stale && $key == c:* ]] && cons='Every expired, orphaned or superseded profile' ;;
+    safe) cmd_text $i; cons=$REPLY ;;
+    project) cons="You'll type DELETE for this one after the items above are done." ;;
+  esac
+  ui_clip $nw "$name"; name=${(r:nw:)REPLY}
+  if (( W < 70 )); then
+    PAGE_SRC+=("n	6	      $name ${(l:12:)size}")
+    [[ $kind == (careful|project) ]] && PAGE_SRC+=("y	6	      $cons")
+    return 0
+  fi
+  case $kind in
+    careful|project) PAGE_SRC+=("n	$(( 6 + nw + 15 ))	      $name${(l:12:)size}   $cons") ;;
+    trash) ui_midclip $cw "$cons"; PAGE_SRC+=("m	0	      $name${(l:12:)size}   "$'\x1f'"$REPLY") ;;
+    *) ui_clip $cw "$cons"; PAGE_SRC+=("m	0	      $name${(l:12:)size}   "$'\x1f'"$REPLY") ;;
+  esac
+}
+
+tui_confirm() {
+  sel_stats
+  (( SEL_N )) || return 1
+  local title='Review cleanup' PAGES_KIND=
+  (( DRY )) && title='Review dry run'
+  picker_pages review "$title" @review_src
+}
+
+tui_review() {  # enter / x on any screen
+  sel_stats
+  if (( ! SEL_N )); then say "$Y" 'Select something first: space selects, a selects all safe caches.'; return 1; fi
+  tui_confirm && RUN=1
+  case $PAGES_KEY in screen:<->) SCREEN=${PAGES_KEY#screen:} ;; esac
+  return 0
+}
+
+# ----------------------------------------------------------- certificates --
+# Report only, except provisioning profiles that certs_stale accepts: those can
+# join the selection and move to the Trash after the review.
+cert_badge() {  # cert index -> BADGE BADGE_SHORT BADGE_STYLE
+  local i=$1 g days
+  case ${CERT_STATUS[i]} in
+    ok) ui_icon ok; g=$REPLY; BADGE="$g OK" BADGE_SHORT="$g OK" BADGE_STYLE=$G ;;
+    expiring) days=$(( (CERT_EXPIRES[i] - EPOCHSECONDS) / 86400 ))
+      BADGE="! Expires in $days days" BADGE_SHORT="! $days days left" BADGE_STYLE=$Y ;;
+    duplicate) BADGE='! Older copy' BADGE_SHORT='! Older copy' BADGE_STYLE=$Y ;;
+    not-apple) ui_icon unavailable; BADGE="$REPLY Not from Apple" BADGE_SHORT="$REPLY Not Apple" BADGE_STYLE=$D ;;
+    *) ui_icon error; g=$REPLY
+      case ${CERT_STATUS[i]} in
+        expired) BADGE="$g Expired" BADGE_SHORT="$g Expired" ;;
+        revoked) BADGE="$g Revoked" BADGE_SHORT="$g Revoked" ;;
+        untrusted) BADGE="$g Not trusted" BADGE_SHORT="$g Not trusted" ;;
+        no-key) BADGE="$g Private key missing" BADGE_SHORT="$g No key" ;;
+        key-unusable) BADGE="$g Key blocked for codesign" BADGE_SHORT="$g Key blocked" ;;
+        *) BADGE="$g ${CERT_STATUS[i]}" BADGE_SHORT=$BADGE ;;
+      esac
+      BADGE_STYLE=$R ;;
+  esac
+}
+
+prof_badge() {  # profile index -> BADGE BADGE_SHORT BADGE_STYLE
+  local i=$1 g days
+  ui_icon error; g=$REPLY
+  case ${PROF_STATUS[i]} in
+    ok) ui_icon ok; BADGE="$REPLY OK" BADGE_SHORT=$BADGE BADGE_STYLE=$G ;;
+    expiring) days=$(( (PROF_EXPIRES[i] - EPOCHSECONDS) / 86400 ))
+      BADGE="! Expires in $days days" BADGE_SHORT="! $days days left" BADGE_STYLE=$Y ;;
+    expired) BADGE="$g Expired" BADGE_SHORT=$BADGE BADGE_STYLE=$R ;;
+    orphaned) BADGE="$g No certificate" BADGE_SHORT="$g No cert" BADGE_STYLE=$R ;;
+    superseded) BADGE="$g Older copy" BADGE_SHORT=$BADGE BADGE_STYLE=$R ;;
+    *) BADGE="? Can't read" BADGE_SHORT=$BADGE BADGE_STYLE=$D ;;
+  esac
+}
+
+cert_hint() {  # cert index -> REPLY: what to do
+  local i=$1
+  if [[ ${CERT_STATUS[i]} == ok ]]; then ui_date ${CERT_EXPIRES[i]}; REPLY="Nothing to do. Valid until $REPLY."
+  else REPLY=${CERT_HINT[i]:-Nothing to do.}; fi
+}
+
+wwdr_text() {  # REPLY: one line about the Apple intermediates
+  local i; local -a gens
+  for (( i=1; i<=$#WWDR_GEN; i++ )); do [[ ${WWDR_STATUS[i]} == ok ]] && gens+=(${WWDR_GEN[i]}); done
+  gens=(${(ou)gens})
+  if [[ -n $CERTS_WWDR_HINT ]]; then ui_icon error; REPLY="$REPLY $CERTS_WWDR_HINT"; WWDR_STYLE=$R
+  elif (( ${#gens} )); then
+    ui_icon ok
+    if (( ${#gens} == 1 )); then REPLY="$REPLY Worldwide Developer Relations ${gens[1]} is installed."
+    else REPLY="$REPLY Worldwide Developer Relations ${(j:, :)gens[1,-2]} and ${gens[-1]} are installed."; fi
+    WWDR_STYLE=$G
+  else ui_icon unavailable; REPLY="$REPLY None installed. Only needed to sign Apple apps."; WWDR_STYLE=$D; fi
+}
+
+cert_counts() {  # CC_BAD (certificates and intermediates that need attention), CC_SOON, CC_SOONEST days, CC_STALE profiles
+  local i d
+  CC_BAD=0 CC_SOON=0 CC_SOONEST=999999 CC_STALE=0
+  for (( i=1; i<=$#CERT_STATUS; i++ )); do
+    if [[ ${CERT_STATUS[i]} == expiring ]]; then
+      (( CC_SOON++ )); d=$(( (CERT_EXPIRES[i] - EPOCHSECONDS) / 86400 )); (( d < CC_SOONEST )) && CC_SOONEST=$d
+    elif certs_problem ${CERT_STATUS[i]}; then (( CC_BAD++ )); fi
+  done
+  [[ -n $CERTS_WWDR_HINT ]] && (( CC_BAD++ ))
+  (( CERTS_KEYCHAIN_OK )) || (( CC_BAD++ ))
+  for (( i=1; i<=$#PROF_PATH; i++ )); do certs_stale $i && (( CC_STALE++ )); done
+  return 0
+}
+
+cert_rank() {  # status -> REPLY sort rank (problems first)
+  case $1 in
+    ok) REPLY=3 ;; not-apple) REPLY=4 ;; expiring|duplicate) REPLY=2 ;; unreadable) REPLY=2 ;; *) REPLY=1 ;;
+  esac
+}
+
+cert_view() {  # CR_ROWS: s:text section, e:style:text message, b blank, k:N, w:0, r:N; CR_STOPS
+  local i; local -a keyed
+  CR_ROWS=() CR_STOPS=()
+  CR_ROWS+=(top b)
+  CR_ROWS+=("s:Signing certificates")
+  if (( ! CERTS_KEYCHAIN_OK )); then CR_ROWS+=("e:y:! Couldn't read the login keychain. It may be locked. Unlock it in Keychain Access, then press r.")
+  elif (( ! $#CERT_SHA1 )); then CR_ROWS+=("e::No signing certificates in your login keychain. That's fine if you don't build for Apple devices."); fi
+  keyed=()
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do cert_rank ${CERT_STATUS[i]}; keyed+=("$REPLY:$(printf '%012d' ${CERT_EXPIRES[i]:-0}):k:$i"); done
+  for i in ${(o)keyed}; do CR_ROWS+=("${i#*:*:}"); CR_STOPS+=(${#CR_ROWS}); done
+  CR_ROWS+=(b "s:Apple intermediate certificates" w:0); CR_STOPS+=(${#CR_ROWS})
+  CR_ROWS+=(b "s:Provisioning profiles")
+  (( $#PROF_PATH )) || CR_ROWS+=("e::No provisioning profiles on this Mac.")
+  keyed=()
+  for (( i=1; i<=$#PROF_PATH; i++ )); do cert_rank ${PROF_STATUS[i]}; keyed+=("$REPLY:$(printf '%012d' ${PROF_EXPIRES[i]:-0}):r:$i"); done
+  for i in ${(o)keyed}; do CR_ROWS+=("${i#*:*:}"); CR_STOPS+=(${#CR_ROWS}); done
+  (( CERT_CUR > ${#CR_STOPS} )) && CERT_CUR=${#CR_STOPS}
+  (( CERT_CUR < 1 )) && CERT_CUR=1
+  return 0
+}
+
+cert_row() {  # row focused -> LN (width LW)
+  local row=$1 cur=$2 i=${1#*:} name mid date box bstyle nstyle
+  local datew=11 midw=0 badgew=22
+  (( LW < 100 )) && badgew=16
+  (( LW >= 100 )) && midw=12
+  ln_new; LNMAX=$LW
+  if (( cur )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
+  nstyle=; (( cur )) && nstyle=$B
+  case $row in
+    k:*)
+      cert_badge $i; name=${CERT_NAME[i]} mid=${CERT_TEAM[i]}
+      (( midw )) && [[ -n $mid && $name == *" ($mid)" ]] && name=${name% \($mid\)}
+      ui_date ${CERT_EXPIRES[i]}; date=$REPLY
+      ln_put "" "  " ;;
+    r:*)
+      prof_badge $i; name=${PROF_NAME[i]} mid=${PROF_APPID[i]#*.}
+      (( LW >= 100 )) && midw=22
+      ui_date ${PROF_EXPIRES[i]}; date=$REPLY
+      if (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i; then ui_icon selected; box="[$REPLY]" bstyle=$G
+      elif certs_stale $i && ! row_cover r:$i; then box='[ ]' bstyle=
+      else ui_icon unavailable; box="[$REPLY]" bstyle=$D; fi
+      ln_put "$bstyle" "$box"; ln_put "" " " ;;
+    w:*)
+      wwdr_text; name=$REPLY; ln_put "" "  "; ln_put "$WWDR_STYLE${nstyle}" "$name"; ln_to $LW; return 0 ;;
+  esac
+  local end=$(( LW - 1 - badgew - 2 - (LW >= 80 ? datew + 2 : 0) - (midw ? midw + 2 : 0) ))
+  ln_put "$nstyle" "$name" $end
+  if (( midw )); then ln_to $(( end + 2 )); ln_put "$D" "$mid" $(( end + 2 + midw )); fi
+  if (( LW >= 80 )); then ln_to $(( LW - 1 - badgew - 2 - datew )); ln_put "" "$date"; fi
+  ln_to $(( LW - 1 - badgew ))
+  if (( LW >= 100 )); then ln_put "$BADGE_STYLE" "$BADGE"; else ln_put "$BADGE_STYLE" "$BADGE_SHORT"; fi
+  ln_to $LW
+}
+
+cert_render() {
+  shell_begin || return 0
+  local listh n r row k cur focus stale=0 i dot text boxh=0
+  ui_icon dot; dot=$REPLY
+  LW=$W; (( LY_PANE )) && LW=$(( W - LY_PANE - 2 ))
+  cert_view
+  cert_counts; stale=$CC_STALE
+  (( LY_INFO )) && boxh=4
+  listh=$(( LY_BODY - boxh ))
+  r=${CR_STOPS[CERT_CUR]:-1}
+  (( CERT_OFF > ${#CR_ROWS} - listh )) && CERT_OFF=$(( ${#CR_ROWS} - listh ))
+  (( CERT_OFF < 0 )) && CERT_OFF=0
+  (( r <= CERT_OFF + 2 )) && CERT_OFF=$(( r > 3 ? r - 3 : 0 ))
+  (( r > CERT_OFF + listh )) && CERT_OFF=$(( r - listh ))
+  focus=${CR_ROWS[r]}
+  PAGE_LINES=()
+  if (( LY_PANE )) && [[ $focus == [krw]:* ]]; then
+    details_pairs $focus; details_src $(( LY_PANE - 1 )); page_wrap $(( LY_PANE - 1 ))
+    PAGE_LINES=("t	$DP_TITLE" "d	$DP_KIND" "" "${PAGE_LINES[@]}")
+  fi
+  for (( n=CERT_OFF+1; n<=CERT_OFF+listh && n<=${#CR_ROWS}; n++ )); do
+    row=${CR_ROWS[n]}
+    k=${CR_STOPS[(Ie)$n]}; cur=0; (( n == r )) && cur=1
+    (( k )) && body_hit "crow:$k" 1 $LW
+    ln_new; LNMAX=$LW
+    case $row in
+      top)
+        ln_put "$B" "  Code signing"; ln_to 22
+        if (( CC_BAD || CC_SOON || stale )); then
+          text=
+          (( CC_BAD + CC_SOON )) && text="$(( CC_BAD + CC_SOON )) need$( (( CC_BAD + CC_SOON == 1 )) && print -n s) attention"
+          (( CC_BAD + CC_SOON && stale )) && text+=" $dot "
+          (( stale )) && text+="$stale profile$( (( stale > 1 )) && print -n s) can go to Trash"
+          ln_put "$Y" "$text"
+        else ln_put "$G" "All good $dot nothing to clean"; fi
+        if (( LW >= 90 && CERTS_AT > 0 )); then strftime -s text '%H:%M' $CERTS_AT; ln_right "$D" "Checked at $text" $(( LW - 1 )); fi ;;
+      b) ;;
+      s:Signing*)
+        ln_put "$B" "  ${row#s:}"
+        (( LW >= 70 )) && ln_put "$D" "  $dot  maclean only reports these, it never removes them" ;;
+      s:Provisioning*)
+        ln_put "$B" "  ${row#s:} $dot $#PROF_PATH"
+        (( stale && LW >= 80 )) && ln_right "$D" "Space selects the ones you can trash" $(( LW - 1 )) ;;
+      s:*) ln_put "$B" "  ${row#s:}" ;;
+      e:*) text=${row#e:}; ln_put "${${text%%:*}:+$Y}" "    ${text#*:}" ;;
+      *) cert_row $row $cur ;;
+    esac
+    ln_to $LW
+    body_line
+  done
+  while (( ${#BODY} < listh )); do BODY+=("${(l:LW:: :)}"); done
+  if (( LY_PANE )); then
+    local divider pad=${(l:LW:: :)}
+    ui_icon divider; divider=$REPLY
+    for (( n=1; n<=LY_BODY; n++ )); do
+      page_line "${PAGE_LINES[n]}" $(( LY_PANE - 1 ))
+      BODY[n]="${BODY[n]:-$pad}$D$divider$N $LN"
+    done
+  fi
+  if (( boxh )) && [[ $focus == [krw]:* ]]; then
+    BODY+=("")
+    row_name $focus
+    body_text "$B" "  What to do $dot $REPLY"
+    case $focus in
+      k:*) cert_hint ${focus#k:} ;;
+      r:*) i=${focus#r:}; REPLY=${PROF_HINT[i]:-Nothing to do.}; certs_stale $i && REPLY="It no longer works. Safe to move to Trash: press space. ${PROF_HINT[i]}" ;;
+      w:*) REPLY=${CERTS_WWDR_HINT:-Nothing to do.} ;;
+    esac
+    wrap_text $(( W - 4 )) 0 "$REPLY"
+    body_text "" "  ${WRAP[1]}"
+    (( ${#WRAP} > 1 )) && body_text "" "  ${WRAP[2]}"
+  fi
+  HINTS=(enter 'enter Review' space 'space Select' r 'r Check again' '?' '? Keys' q 'q Quit')
+  (( ! boxh && ! LY_PANE )) && HINTS=(enter 'enter Review' space 'space Select' i 'i Details' r 'r Check again' '?' '? Keys' q 'q Quit')
+  shell_paint
+}
+
+cert_refresh() {
+  local -a keep; local i
+  for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && keep+=("${PROF_PATH[i]}"); done
+  tui_busy 'Checking your keychain and profiles...'
+  certs_collect >/dev/null 2>&1 || _certs_reset
+  CERTS_AT=$EPOCHSECONDS
+  PROF_SEL=()
+  for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${keep[(Ie)${PROF_PATH[i]}]} )) && certs_stale $i && PROF_SEL[i]=1; done
+  i=${T_IDX[profiles-stale]}; [[ -n $i ]] && T_KB[i]=$CERTS_STALE_KB
+  say "$G" 'Checked again.'
+}
+
+cert_key() {
+  local row
+  [[ $KEY == crow:<-> ]] && { CERT_CUR=${KEY#crow:}; KEY=space; }
+  case $KEY in
+    up|k|mousewheelup) (( CERT_CUR > 1 )) && (( CERT_CUR-- )) ;;
+    down|j|mousewheeldown) (( CERT_CUR < ${#CR_STOPS} )) && (( CERT_CUR++ )) ;;
+    pgup|home|g) CERT_CUR=1 ;;
+    pgdn|end|G) CERT_CUR=${#CR_STOPS} ;;
+    space) row=${CR_ROWS[${CR_STOPS[CERT_CUR]:-0}]}; [[ -n $row ]] && sel_toggle $row ;;
+    i|right) row=${CR_ROWS[${CR_STOPS[CERT_CUR]:-0}]}; [[ -n $row ]] && details_show $row ;;
+    esc|left|backspace) SCREEN=1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- history --
+hist_when() {  # "2026-11-12 11:00" [short] -> REPLY: Today 11:00, 12 Nov 11:00, 12 Nov 2024
+  local stamp=$1 t today
+  REPLY=$stamp
+  strftime -r -s t '%Y-%m-%d %H:%M' "$stamp" 2>/dev/null || return 0
+  strftime -s today '%Y-%m-%d' $EPOCHSECONDS
+  if [[ ${stamp%% *} == $today ]]; then
+    [[ $2 == short ]] && REPLY=Today || REPLY="Today ${stamp##* }"
+  elif [[ ${stamp[1,4]} == ${today[1,4]} ]]; then
+    strftime -s REPLY '%f %b' $t; [[ $2 == short ]] || REPLY+=" ${stamp##* }"
+  else strftime -s REPLY '%f %b %Y' $t; fi
+}
+
+history_render() {
+  shell_begin || return 0
+  local -a lines f rows; local line total=0 groups=0 prev= first= what when freed n k listh dot link
+  ui_icon dot; dot=$REPLY; ui_icon link; link=$REPLY
+  [[ -s $HISTORY_FILE ]] && lines=(${(f)"$(tail -n 500 "$HISTORY_FILE" 2>/dev/null)"})
+  if (( ! ${#lines} )); then
+    BODY+=(""); body_text "" "  Nothing cleaned yet. What you clean shows up here."
+    HINTS=(esc 'esc Overview' '?' '? Keys' q 'q Quit'); shell_paint; return 0
+  fi
+  for line in "${(@Oa)lines}"; do
+    f=("${(@ps:\t:)line}")
+    [[ -n ${f[1]} ]] || continue
+    if [[ ${f[1]} != "$prev" ]]; then (( groups++ )); prev=${f[1]}; hist_when "${f[1]}"; when=$REPLY; else when=; fi
+    first=${f[1]}
+    case ${f[2]} in
+      project-dependencies) ui_home "${f[3]}"; what="node_modules in $REPLY" ;;
+      provisioning-profile|leftover) what="${f[3]} $link Trash" ;;
+      *) what=${f[3]:-${f[2]}} ;;
+    esac
+    freed=${f[4]}; size_to_kb "$freed"; (( total += REPLY ))
+    rows+=("$when"$'\t'"$what"$'\t'"$freed")
+  done
+  hist_when "$first" short
+  hum $total
+  BODY+=("")
+  body_text "$B" "  Freed $REPLY in $groups cleanup$( (( groups != 1 )) && print -n s) since $( hist_when "$first" short; print -rn -- $REPLY )"
+  BODY+=("")
+  local whenw=20 freedw=9
+  (( W < 64 )) && whenw=0
+  ln_new; ln_put "$D" "  "
+  (( whenw )) && { ln_put "$D" "When"; ln_to $(( 2 + whenw )); }
+  ln_put "$D" "What"; ln_right "$D" "Freed" $(( W - 2 )); body_line
+  listh=$(( LY_BODY - ${#BODY} ))
+  (( HIST_OFF > ${#rows} - listh )) && HIST_OFF=$(( ${#rows} - listh ))
+  (( HIST_OFF < 0 )) && HIST_OFF=0
+  for (( n=HIST_OFF+1; n<=${#rows} && ${#BODY}<LY_BODY; n++ )); do
+    f=("${(@ps:\t:)rows[n]}")
+    if (( ! whenw )) && [[ -n ${f[1]} ]]; then body_text "$D" "  ${f[1]}"; (( ${#BODY} < LY_BODY )) || break; fi
+    ln_new; ln_put "" "  "
+    (( whenw )) && { ln_put "" "${f[1]}"; ln_to $(( 2 + whenw )); }
+    ln_put "" "${f[2]}" $(( W - freedw - 4 ))
+    if [[ ${f[3]} == failed ]]; then ln_right "$Y" failed $(( W - 2 )); else ln_right "" "${f[3]}" $(( W - 2 )); fi
+    body_line
+  done
+  HINTS=(down '↑↓ Scroll' esc 'esc Overview' '?' '? Keys' q 'q Quit')
+  (( UI_ASCII )) && HINTS[2]='up/down Scroll'
+  shell_paint
+}
+
+history_key() {
+  case $KEY in
+    up|k|mousewheelup) (( HIST_OFF > 0 )) && (( HIST_OFF-- )) ;;
+    down|j|mousewheeldown) (( HIST_OFF++ )) ;;
+    pgup|home|g) HIST_OFF=0 ;;
+    pgdn) (( HIST_OFF += LY_BODY - 4 )) ;;
+    end|G) HIST_OFF=999999 ;;
+    esc|left|backspace) SCREEN=1 ;;
+  esac
+}
+
+# --------------------------------------------------------------- settings --
+settings_rows() {  # SET_ROWS: "section" or "id|label|value|note"; changes last for this session
+  local dot roots=() r prot
+  ui_icon dot; dot=$REPLY
+  for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; roots+=("$REPLY"); done
+  prot=none; (( ${#PROJECT_PROTECTED_PATHS} )) && prot="${#PROJECT_PROTECTED_PATHS} folder$( (( ${#PROJECT_PROTECTED_PATHS} > 1 )) && print -n s)"
+  schedule_state "$dot"
+  SET_ROWS=(
+    "-Cleaning"
+    "dry|Dry run|$( (( DRY )) && print -n On || print -n Off)|Show what would happen without changing anything"
+    "age|Age for \"not used\" items|$AGE_DAYS days|DerivedData, device support and simulators"
+    "ttl|Remember sizes for|$(( CACHE_TTL / 60 )) min|Press r anywhere to measure again"
+    "-Schedule"
+    "schedule|Automatic cleanup|$REPLY|enter: weekly on Monday 11:00 with the $SCHEDULE_PROFILE profile"
+    "-Projects"
+    "roots|Folders to scan|${(j:, :)roots}|edit file"
+    "depth|How deep|$PROJECT_SCAN_MAX_DEPTH folders|edit file"
+    "inactive|Projects unused for|$PROJECT_INACTIVE_DAYS days|edit file"
+    "protected|Protected folders|$prot|edit file"
+    "-Display"
+    "mouse|Mouse|$( (( UI_MOUSE )) && print -n On || print -n Off)|Click rows, tabs and key hints"
+    "symbols|Symbols|$( [[ $UI_ICONS == ascii ]] && print -n ASCII || print -n Auto)|ASCII is used when the terminal can't show symbols"
+  )
+}
+
+settings_render() {
+  shell_begin || return 0
+  local row n k=0 id label value note lw=28 dot
+  settings_rows
+  local -a stops
+  for (( n=1; n<=${#SET_ROWS}; n++ )); do [[ ${SET_ROWS[n]} == -* ]] || stops+=($n); done
+  (( SET_CUR > ${#stops} )) && SET_CUR=${#stops}
+  (( SET_CUR < 1 )) && SET_CUR=1
+  (( W < 80 )) && lw=22
+  for (( n=1; n<=${#SET_ROWS}; n++ )); do
+    row=${SET_ROWS[n]}
+    if [[ $row == -* ]]; then
+      (( ${#BODY} + 2 < LY_BODY )) || break
+      body_text "$B" "  ${row#-}"; continue
+    fi
+    (( ++k ))
+    id=${row%%|*}; row=${row#*|}; label=${row%%|*}; row=${row#*|}; value=${row%%|*}; note=${row#*|}
+    (( ${#BODY} < LY_BODY - 1 )) || break
+    body_hit "set:$k"
+    ln_new
+    if (( k == SET_CUR )); then ui_icon cursor; ln_put "$C$B" "  $REPLY "; else ln_put "" "    "; fi
+    ln_put "$( (( k == SET_CUR )) && print -n $B)" "$label" $(( 4 + lw ))
+    ln_to $(( 4 + lw + 1 ))
+    if [[ $value == '!'* ]]; then ln_put "$Y" "$value"; else ln_put "" "$value"; fi
+    if (( W >= 80 )); then
+      ln_to $(( 4 + lw + 13 ))
+      [[ $id == dry ]] && (( DRY != ${SET_START_DRY:-$DRY} )) && note='This session only'
+      ln_put "$D" "$note"
+    fi
+    body_line
+  done
+  if (( ${#BODY} + 2 <= LY_BODY )); then
+    BODY+=("")
+    ui_home "$CONFIG_FILE"
+    body_text "$D" "  Saved in $REPLY. Edit that file for folders and protected paths."
+  fi
+  HINTS=(enter 'enter Change' e 'e Open config file' '?' '? Keys' q 'q Quit')
+  if [[ -n ${CONFIRM_TEXT:-} ]]; then
+    STATUS_LEFT=$CONFIRM_TEXT STATUS_STYLE=$Y HINT_PIN=(esc) HINTS=(y 'y Yes' esc 'esc No')
+  fi
+  shell_paint
+}
+
+settings_change() {
+  local id=$1 out dot
+  case $id in
+    dry) DRY=$(( 1 - DRY )); (( DRY )) && say "$Y" 'Dry run is on. Nothing will be changed.' || say "" 'Dry run is off.' ;;
+    age)
+      case $AGE_DAYS in 7) AGE_DAYS=14 ;; 14) AGE_DAYS=30 ;; 30) AGE_DAYS=60 ;; 60) AGE_DAYS=90 ;; *) AGE_DAYS=7 ;; esac
+      tui_refresh; say "$G" "Measured again with $AGE_DAYS days (this session only)." ;;
+    ttl) case $CACHE_TTL in 0) CACHE_TTL=600 ;; 600) CACHE_TTL=3600 ;; *) CACHE_TTL=0 ;; esac
+      say "" "Sizes are remembered for $(( CACHE_TTL / 60 )) minutes (this session only)." ;;
+    mouse) UI_MOUSE=$(( 1 - UI_MOUSE ))
+      if (( UI_MOUSE )); then print -rn -- $'\e[?1000h\e[?1006h'; say "" 'Mouse is on.'
+      else print -rn -- $'\e[?1000l\e[?1006l'; mouse_clear; say "" 'Mouse is off. Your terminal can select text again.'; fi ;;
+    symbols) if [[ $UI_ICONS == ascii ]]; then UI_ICONS=auto; [[ ${LC_ALL:-${LC_CTYPE:-$LANG}} == *[uU][tT][fF]* ]] && UI_ASCII=0
+             else UI_ICONS=ascii UI_ASCII=1; fi
+             say "" "Symbols: ${UI_ICONS/ascii/ASCII}." ;;
+    schedule) settings_schedule ;;
+    *) say "" 'Edit the config file to change this: press e.' ;;
+  esac
+}
+
+settings_schedule() {
+  local on=0 out
+  schedule_state ''; [[ $REPLY != Off ]] && on=1
+  if (( on )); then CONFIRM_TEXT='Turn off automatic cleanup?'
+  else CONFIRM_TEXT="Turn on weekly cleanup (Monday 11:00, $SCHEDULE_PROFILE profile)?"; fi
+  settings_render
+  CONFIRM_TEXT=
+  read_key
+  [[ $KEY == [yY] ]] || { say "" 'Schedule unchanged.'; return 0; }
+  if (( DEMO )); then DEMO_SCHEDULE=$(( 1 - on )); say "$G" 'Demo mode: the schedule only changed on screen.'; return 0; fi
+  if (( on )); then out=$( ARGS=(off); cmd_schedule 2>&1 )
+  else out=$( ARGS=(weekly); PROFILE_OPT=; cmd_schedule 2>&1 ); fi
+  out=${${(f)out}[1]}; out=${out//$'\e'\[[0-9;]#m/}
+  say "$G" "${out## #}"
+}
+
+settings_key() {
+  local id
+  settings_rows
+  local -a ids; local row
+  for row in $SET_ROWS; do [[ $row == -* ]] || ids+=(${row%%|*}); done
+  [[ $KEY == set:<-> ]] && { SET_CUR=${KEY#set:}; KEY=enter; }
+  case $KEY in
+    up|k|mousewheelup) (( SET_CUR > 1 )) && (( SET_CUR-- )) ;;
+    down|j|mousewheeldown) (( SET_CUR < ${#ids} )) && (( SET_CUR++ )) ;;
+    home|g|pgup) SET_CUR=1 ;;
+    end|G|pgdn) SET_CUR=${#ids} ;;
+    enter|space) settings_change ${ids[SET_CUR]} ;;
+    e) tui_edit_config ;;
+    esc|left|backspace) SCREEN=1 ;;
+  esac
+}
+
+tui_edit_config() {
+  local editor=${VISUAL:-${EDITOR:-vi}}
+  mkdir -p "$CONFIG_DIR" 2>/dev/null
+  tui_restore
+  ${=editor} "$CONFIG_FILE" < $TTY > $TTY
+  tui_enter
+  say "" 'Restart maclean to use the changed config file.'
+}
+
+# --------------------------------------------------------- projects (TUI) --
+tui_scan_projects() {  # configured roots; warnings go to the scan report, not the screen
+  local err line r PALL_OPT=0
+  local -a roots
+  err=$(mktemp -t maclean-ui 2>/dev/null) || err=/dev/null
+  P_SCAN_ERROR=
+  if ! projects_scan 2> "$err"; then
+    line=$(grep -v '^$' "$err" 2>/dev/null | tail -n 1)
+    P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
+    P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
+    P_SCAN_MODE=configured P_SCAN_STATUS=failed
+    P_SCAN_ERROR=${line#maclean projects: }
+    P_SCAN_WARNINGS=("$P_SCAN_ERROR")
+  fi
+  [[ $err == /dev/null ]] || rm -f -- "$err"
+  P_SELECTED=()
+  for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; roots+=("$REPLY"); done
+  PROJECT_SCOPE=${(j:, :)roots}
   return 0
 }
 
 tui_projects_report() {
-  local -a report
-  local root warning
-  report=("Mode   ${P_SCAN_MODE:-configured}" "Status   ${P_SCAN_STATUS:-completed}"
-    "Projects   ${#P_PATH}" "Reported limitations   ${P_SCAN_LIMITED:-0}")
-  for root in "${_P_ROOTS[@]}"; do report+=("Scan root   $root"); done
-  [[ ${P_SCAN_MODE:-configured} == all ]] && report+=("Discovery has no depth limit. Cleanup requires a fresh selected-project review.")
-  for warning in "${P_SCAN_WARNINGS[@]}"; do report+=("$warning"); done
-  picker_pages detail "Project scan report" "${report[@]}"
+  local -a report; local root warning
+  local PAGES_KIND='Read only'
+  if [[ ${P_SCAN_MODE:-configured} == all ]]; then report=("n	14	  Searched      Entire Mac (every disk you can read, no depth limit)")
+  else report=("n	14	  Searched      ${PROJECT_SCOPE:-~/Projects}, up to $PROJECT_SCAN_MAX_DEPTH folders deep"); fi
+  report+=("n	14	  Result        ${P_SCAN_STATUS:-completed}" "n	14	  Projects      ${#P_PATH}"
+    "n	14	  Skipped       ${P_SCAN_LIMITED:-0} folder(s) macOS blocked or couldn't read")
+  for root in "${_P_ROOTS[@]}"; do ui_home "$root"; report+=("n	14	  Disk/folder   $REPLY"); done
+  [[ ${P_SCAN_MODE:-configured} == all ]] && report+=("" "n	2	  Search entire Mac only reads folders. Each project is checked again before anything is removed.")
+  (( ${#P_SCAN_WARNINGS} )) && report+=("" "h	2	  Notes")
+  for warning in "${P_SCAN_WARNINGS[@]}"; do report+=("d	4	  $warning"); done
+  picker_pages report 'Scan report' "${report[@]}"
 }
 
-tui_projects_progress() {
-  screen_size
-  local UI_MOUSE_FRAME=1
-  mouse_frame_begin
-  local -a out=("Scan entire Mac")
-  ui_text "Progress   $1"; picker_clip $W "$REPLY"
-  (( H>=3 )) && out+=("$REPLY")
-  (( H>=4 )) && out+=("Read-only discovery | Elapsed ${2:-0}s")
-  (( H>=5 )) && out+=("Esc cancels")
-  mouse_buttons $((${#out}+1)) esc Cancel
-  out+=("$REPLY")
-  picker_frame "${out[@]}"
+tui_projects_progress() {  # progress-file text, seconds
+  shell_begin || return 0
+  local p=$1 root done_n total found mins
+  BODY+=("")
+  body_text "$B" "  Search entire Mac for projects"
+  BODY+=("")
+  if [[ $p == (#b)'root: '(*)' | roots completed: '(<->)/(<->)' | projects completed: '(<->) ]]; then
+    root=${match[1]} done_n=${match[2]} total=${match[3]} found=${match[4]}
+    ui_home "$root"; root=$REPLY
+    printf -v mins '%d:%02d' $(( ${2:-0} / 60 )) $(( ${2:-0} % 60 ))
+    body_text "" "  Looking in $root ...   $found project$( (( found != 1 )) && print -n s) so far $( ui_icon dot; print -rn -- $REPLY ) $mins"
+    body_text "$D" "  Disk $(( done_n < total ? done_n + 1 : total )) of $total"
+  else
+    body_text "" "  Finding disks to search..."
+  fi
+  BODY+=("")
+  body_text "$D" "  This only reads folders. Nothing is removed. Folders macOS blocks are skipped."
+  HINT_PIN=(esc) HINTS=(esc 'esc Stop')
+  shell_paint
 }
 
 # Terminate only the scan worker and descendants found in a PID/PPID snapshot.
@@ -1160,7 +3090,7 @@ tui_projects_stop_worker() {
 
 tui_projects_entire_mac() {
   local tmp worker=0 result=1 cancelled=0 progress='' previous='' redraw=1 started=$EPOCHSECONDS tick=-1
-  local UI_POLL=1 UI_POLL_TIMEOUT=0.1 PALL_OPT=1
+  local UI_POLL=1 UI_POLL_TIMEOUT=0.1 PALL_OPT=1 UI_MOUSE_FRAME=1
   setopt localoptions localtraps
   tmp=$(mktemp -d -t maclean-projectscan) || return 1
   chmod 700 "$tmp" || return 1
@@ -1183,7 +3113,7 @@ tui_projects_entire_mac() {
     worker=$!
     } 2> "$tmp/job-notices"
     while [[ ! -f $tmp/done ]]; do
-      progress='Discovering accessible volumes...'
+      progress=
       [[ -r $tmp/progress ]] && progress=$(<"$tmp/progress")
       if [[ $progress != "$previous" ]] || (( redraw || tick!=EPOCHSECONDS )); then
         tui_projects_progress "$progress" $((EPOCHSECONDS-started))
@@ -1197,22 +3127,23 @@ tui_projects_entire_mac() {
       if ! kill -0 $worker 2>/dev/null && [[ ! -f $tmp/done ]]; then break; fi
     done
     if (( cancelled )); then
-      P_SCAN_MODE=all; P_SCAN_STATUS=cancelled
-      P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0
-      PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS=Cancelled
-      PROJECT_VIEW=("Scan entire Mac cancelled" "Partial measurements discarded.")
+      tui_projects_stop_worker $worker; worker=0
+      tui_busy "Search stopped. Showing projects from ${PROJECT_SCOPE:-~/Projects} again..."
+      tui_scan_projects
+      P_SCAN_STATUS=cancelled
+      say "$Y" "Search stopped. Showing projects from ${PROJECT_SCOPE:-~/Projects} only."
     elif [[ -f $tmp/done && $(<"$tmp/done") == 0 ]] && projects_scan_import "$tmp/result"; then
       result=0
-      tui_projects_publish
+      P_SELECTED=()
+      say "$G" "Searched the entire Mac: ${#P_PATH} project$( (( ${#P_PATH} != 1 )) && print -n s) found. Each one is checked again when you review it."
     else
-      PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS="Scan failed"
-      PROJECT_VIEW=("Scan entire Mac failed" "Open Scan report for limitations.")
       P_SCAN_MODE=all; P_SCAN_STATUS=failed
-      P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0
+      P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0; P_SELECTED=()
       if [[ -s $tmp/errors ]]; then
         local error=$(tail -n 1 "$tmp/errors")
         P_SCAN_WARNINGS+=("$error")
       fi
+      say "$Y" "Search entire Mac failed. Press v for the scan report."
     fi
   } always {
     tui_projects_stop_worker $worker
@@ -1222,28 +3153,10 @@ tui_projects_entire_mac() {
   return $result
 }
 
-tui_projects_scan() {
-  paint "Scanning configured project roots..."
-  if projects_scan; then
-    tui_projects_publish
-  else
-    P_SCAN_STATUS=failed
-    PROJECT_LOADED=0; PROJECT_SUMMARY=(); PROJECT_COUNTS="Scan failed"
-    PROJECT_VIEW=("Project scan failed. Check configured roots and permissions.")
-  fi
-  local scan_root
-  local -a displayed_roots
-  for scan_root in "${_P_ROOTS[@]}"; do displayed_roots+=("${scan_root/#$HOME/~}"); done
-  PROJECT_SCOPE="${(j:, :)displayed_roots}"
-  if (( ! PROJECT_LOADED )); then
-    PROJECT_VIEW+=("Folders   $PROJECT_SCOPE" "Depth $PROJECT_SCAN_MAX_DEPTH | Same filesystem")
-  fi
-}
-
 # Review one selection using fresh configured-scope evidence. The child owns all
 # scan arrays; discovery records in the picker are never cleanup authorization.
 tui_project_cleanup() {
-  local index=$1 mode=${2:-} selected result=1 resume=${UI_ENTERED:-0} acknowledged worker=0
+  local index=$1 mode=${2:-} selected result=1 resume=${UI_ENTERED:-0} worker=0
   [[ $index == <-> && ( -z $mode || $mode == preview ) ]] &&
     (( index>=1 && index<=${#P_PATH} )) || return 2
   selected=${P_PATH[index]}
@@ -1257,6 +3170,9 @@ tui_project_cleanup() {
     print -u2 'maclean: cannot restore terminal for dependency review'
     return 1
   fi
+  ui_text "${P_NAME[index]}"
+  print -r -- ""
+  print -r -- "  Remove node_modules from $REPLY"
   (
     local PALL_OPT=0 PROOT_OPT=$selected PPATH_OPT=$selected PTYPE_OPT=node
     local JSON=0 YES=0 DRY=${DRY:-0}
@@ -1276,10 +3192,10 @@ tui_project_cleanup() {
   if [[ $mode != preview ]] && (( ! DRY )); then
     P_ELIGIBLE[index]=0
     P_REASON[index]='cleanup review completed; refresh selected project metadata'
-    (( index<=${#PROJECT_SUMMARY} )) && PROJECT_SUMMARY[index]+=' (refresh needed)'
   fi
-  print -r -- 'Press Enter to return to maclean.'
-  IFS= read -r acknowledged < "$TTY"
+  print -r -- ''
+  print -r -- 'Press Enter to return to maclean, or q to quit.'
+  IFS= read -r TUI_ANSWER < "$TTY" || TUI_ANSWER=q
   if (( resume )); then
     UI_ENTERED=1
     tput smcup 2>/dev/null
@@ -1291,123 +3207,56 @@ tui_project_cleanup() {
   return $result
 }
 
-tui_project_detail() {
-  local i=$1
-  (( i>=1 && i<=${#P_PATH} )) || return
-  picker_pages project "Project details" "${P_NAME[i]}" "${P_PATH[i]}" \
-    "Dependencies   ${P_DEP[i]:-missing}" "Package manager   ${P_MANAGER[i]}" \
-    "Estimated size   $(human ${P_KB[i]})" "Git state   ${P_GIT[i]}" \
-    "Process status   ${P_PROCESS[i]}" "Protection   ${P_PROTECTED[i]}" \
-    "Workspace   ${P_WORKSPACE[i]}" "${P_REASON[i]}" \
-    "Restoration instruction   ${P_RESTORE[i]}"
-  case $KEY in
-    x) P_SELECTED=(); P_SELECTED[i]=1; tui_project_cleanup "$i" ;;
-    b) P_SELECTED=(); P_SELECTED[i]=1; tui_project_cleanup "$i" preview ;;
-  esac
-}
-
-tui_smart_scan() {
-  local refresh=${1:-0} previous_scope=${P_SCAN_MODE:-configured}
-  (( refresh )) && picker_refresh
-  if [[ $previous_scope == all ]] && (( refresh )); then tui_projects_entire_mac
-  elif (( ! PROJECT_LOADED || refresh )); then tui_projects_scan; fi
-  SMART_SCAN_DONE=1
-}
-
-tui_selected_project_review() {
-  local mode=${1:-} index selected=0
-  for (( index=1; index<=${#P_PATH}; index++ )); do
-    (( ${P_SELECTED[index]:-0} )) && { selected=$index; break; }
+# ------------------------------------------------------------- running it --
+run_profiles() {  # profile file paths approved in the review; each moves to the Trash
+  local p i name kb found mark='✓' bad=0 stamp=$(date +%Y%m%d-%H%M%S) arrow='→'
+  (( UI_ASCII )) && { mark=ok; arrow='->'; }
+  print ""
+  if (( DRY )); then
+    for p in "$@"; do ui_text "${p:t}"; print "  ${D}would move to Trash${N}  $REPLY"; done
+    return 0
+  fi
+  if (( ! DEMO )); then
+    # Fresh evidence: a profile is moved only if it is still stale right now.
+    certs_collect >/dev/null 2>&1 || { print "  ${Y}!${N} Couldn't read the provisioning profiles, so none were moved."; return 1; }
+  fi
+  for p in "$@"; do
+    found=0
+    for (( i=1; i<=$#PROF_PATH; i++ )); do [[ ${PROF_PATH[i]} == "$p" ]] && { found=$i; break; }; done
+    name=${p:t} kb=0
+    (( found )) && name=${PROF_NAME[found]} kb=${PROF_KB[found]}
+    ui_text "$name"; name=$REPLY
+    if (( DEMO )); then sleep 0.2
+    elif (( ! found )) || ! certs_trash_one $found "$stamp"; then
+      printf "  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$name" 46)" "not moved: it changed or is in use"
+      log "provisioning-profile	$name	failed"; bad=1; continue
+    fi
+    printf "  ${G}$mark${N} %-46s ${D}%s${N}\n" "$(fit "$name $arrow Trash" 46)" "$(human $kb)"
+    log "provisioning-profile	$name	$(human $kb)"
   done
-  (( selected )) || selected=$PROJECT_CUR
-  (( selected>=1 && selected<=${#P_PATH} )) || {
-    picker_pages detail "Choose a project" "Scan for dependencies, then select a detected project."
-    return 1
-  }
-  P_SELECTED=(); P_SELECTED[selected]=1
-  tui_project_cleanup "$selected" "$mode"
+  print "  ${D}Moved profiles stay in the Trash until you empty it.${N}"
+  return $bad
 }
 
-tui_open_section() {
-  NAV_PAGE=$1; NAV_CURSOR=$1; NAV_OPEN=0; PANEL_OFF=0
-  VIEW=dashboard
-  (( NAV_PAGE == 3 )) && VIEW=picker
-  (( NAV_PAGE == 2 && ! SMART_SCAN_DONE )) && tui_smart_scan
-  (( NAV_PAGE == 4 && ! PROJECT_LOADED )) && tui_projects_scan
+tui_run() {  # after the review's y: caches, then profiles, then the one project (typed DELETE)
+  local -a chosen profs; local i proj=0
+  for i in $ITEMS; do (( T_SEL[i] )) && ! row_cover c:$i && chosen+=($i); done
+  for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i && profs+=("${PROF_PATH[i]}"); done
+  for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && { proj=$i; break; }; done
+  (( ${#chosen} )) && run_targets $chosen
+  (( ${#profs} )) && run_profiles $profs
+  TUI_ANSWER=
+  if (( proj )); then
+    tui_project_cleanup $proj
+  else
+    print -r -- ''
+    print -r -- 'Press Enter to return to maclean, or q to quit.'
+    IFS= read -r TUI_ANSWER < $TTY || TUI_ANSWER=q
+  fi
   return 0
 }
 
-dashboard_render() {
-  screen_size
-  local UI_MOUSE_FRAME=1
-  mouse_frame_begin
-  if (( H < 4 )); then paint 'Enlarge terminal'; return; fi
-  local -a PANEL out
-  dashboard_lines
-  local sidebar=$(( W >= 80 ? (W >= 120 ? 25 : 20) : 0 ))
-  local height=$(( H-3 )) row col idx current navstart=1 panel_index project_hit
-  local focus=$NAV_PAGE tint divider cursor
-  (( NAV_OPEN )) && focus=$NAV_CURSOR
-  (( focus > height )) && navstart=$((focus-height+1))
-  (( PANEL_OFF > ${#PANEL}-height )) && PANEL_OFF=$(( ${#PANEL}-height ))
-  (( PANEL_OFF < 0 )) && PANEL_OFF=0
-  ui_icon divider; divider=$REPLY
-  ui_icon cursor; cursor=$REPLY
-  local title="Maclean  $VERSION"
-  (( DEMO )) && title+="  Demo"
-  (( DRY )) && title+="  Dry run"
-  (( W >= 80 )) && title+="    Developer Storage Toolkit"
-  ui_line $W "$title" "$B$C"; out+=("$REPLY")
-  local guidance="Click or arrows choose  Enter opens  Esc back"
-  (( W<60 )) && guidance="Arrows move  Enter open  Esc back"
-  (( (NAV_PAGE == 4 || NAV_PAGE == 2) && PROJECT_LOADED && ! NAV_OPEN )) &&
-    guidance="Space select  Enter details  x Review cleanup  b Preview"
-  ui_line $W "$guidance" "$D"; out+=("$REPLY")
-  for (( row=1; row<=height; row++ )); do
-    idx=$((navstart+row-1)); col=; tint=$D
-    if (( sidebar || NAV_OPEN )); then
-      if (( idx <= ${#NAV_TITLES} )); then
-        ui_nav_icon $idx; col="  $REPLY $NAV_TITLES[idx]"
-        (( idx == focus )) && { col="> $REPLY $NAV_TITLES[idx]"; tint=$B$C; }
-        mouse_hit 1 $((row+2)) $((sidebar ? sidebar : W)) $((row+2)) "nav:$idx"
-      fi
-    fi
-    panel_index=$((PANEL_OFF+row))
-    project_hit=${PROJECT_PANEL_ROWS[$panel_index]:-0}
-    if (( project_hit && (sidebar || ! NAV_OPEN) )); then
-      mouse_hit $((sidebar ? sidebar+4 : 1)) $((row+2)) $W $((row+2)) "project:$project_hit"
-    fi
-    current=${PANEL[panel_index]}
-    local panel_style=
-    (( panel_index == 1 )) && panel_style=$B$C
-    if (( project_hit )); then
-      [[ $current == *"] Selected "* ]] && panel_style=$G
-      [[ $current == *"] Protected "* || $current == *"] Blocked "* ]] && panel_style=$Y
-      (( project_hit == PROJECT_CUR )) && panel_style=$B$G
-      if [[ ${P_PROTECTED[project_hit]} == yes || ${P_PROCESS[project_hit]} == active ||
-            ${P_PROCESS[project_hit]} == unknown || ${P_ELIGIBLE[project_hit]} != 1 ]]; then
-        panel_style=$Y
-        (( project_hit == PROJECT_CUR )) && panel_style=$B$Y
-      fi
-    elif [[ $current == Limitations* || $current == *overlap* || $current == *unavailable* ]]; then panel_style=$Y
-    elif [[ $current == 'Recent cleanup' || $current == 'Measured targets'* ]]; then panel_style=$UI_BLUE$B; fi
-    if (( sidebar )); then
-      ui_line $((W-sidebar-3)) "$current" "$panel_style"
-      out+=("$tint${(r:sidebar:)col}${N}${D}$divider${N}  $REPLY")
-    elif (( NAV_OPEN )); then ui_line $W "$col" "$tint"; out+=("$REPLY")
-    else ui_line $W "$current" "$panel_style"; out+=("$REPLY"); fi
-  done
-  if (( NAV_PAGE==4 || NAV_PAGE==2 )); then
-    if (( W<80 )); then
-      mouse_buttons $((height+3)) x Review m 'Scan entire Mac' tab Menu b Preview q Quit
-    else mouse_buttons $((height+3)) x 'x Review cleanup' m 'm Scan entire Mac' r 'r Scan' b 'b Preview' tab 'Tab Menu' q 'q Quit'; fi
-  else mouse_buttons $((height+3)) tab 'Tab Menu' nav:2 Scan nav:3 Targets r 'r Refresh' '?' Help q 'q Quit'; fi
-  local buttons=$REPLY
-  buttons=${buttons//Review cleanup/${R}Review cleanup${UI_BLUE}}
-  out+=("${B}${UI_BLUE}$buttons${N}")
-  paint "${out[@]}"
-}
-
+# ------------------------------------------------------------ input/paint --
 # Hitboxes belong to exactly one rendered frame. Ordinary paint calls (loading,
 # help, review, profile) invalidate them before showing a different screen.
 typeset -a UI_MOUSE_HITS
@@ -1421,20 +3270,6 @@ mouse_hit() {
   # Destructive approval is always typed, even if a caller supplies a bad box.
   [[ $action == y || $action == Y ]] && return 0
   UI_MOUSE_HITS+=("$x1 $y1 $x2 $y2 $action")
-}
-mouse_buttons() {
-  local row=$1; shift
-  local action label button start result=''
-  while (( $# >= 2 )); do
-    action=$1; label=$2; shift 2
-    button="[ $label ]"
-    start=$(( ${#result} + 1 ))
-    (( start + ${#button} - 1 <= W )) || continue
-    result+=$button
-    mouse_hit $start $row $((start+${#button}-1)) $row "$action"
-    result+=' '
-  done
-  REPLY=${result% }
 }
 
 # Consume a whole SGR packet before interpreting it. Both reads and buffers are
@@ -1488,8 +3323,11 @@ mouse_read() {
   done
 }
 
+# Escape sequences: read the second byte with a short timeout and the rest only
+# after "[" or "O". Any other byte is a key typed right after Esc; it is kept
+# for the next read instead of being swallowed.
 read_key() {
-  local k rest
+  local k c1 c2 ch seq n
   while true; do
     KEY=
     if (( UI_MOUSE_DISCARD )); then
@@ -1498,7 +3336,8 @@ read_key() {
       return
     fi
     if (( UI_RESIZED )); then mouse_clear; UI_RESIZED=0; KEY=resize; return; fi
-    if ! read -ru 0 -k 1 -t ${UI_POLL_TIMEOUT:-1} k; then
+    if [[ -n ${UI_PENDING:-} ]]; then k=$UI_PENDING; UI_PENDING=
+    elif ! read -ru 0 -k 1 -t ${UI_POLL_TIMEOUT:-1} k; then
       (( ${UI_POLL:-0} )) && { KEY=tick; return; }
       local old_width=$W old_height=$H
       screen_size
@@ -1506,27 +3345,38 @@ read_key() {
       [[ -t 0 ]] || { KEY=q; return; }
       continue
     fi
-  case $k in
-    $'\e')
-      read -ru 0 -k 2 -t 0.03 rest
-      case $rest in
-        '[<') mouse_read; (( UI_MOUSE_DISCARD )) && continue ;;
-        '[A'|OA) KEY=up ;; '[B'|OB) KEY=down ;;
-        '[C'|OC) KEY=right ;; '[D'|OD) KEY=left ;;
-        '[5') read -ru 0 -k 1 -t 0.03 _; KEY=pgup ;;
-        '[6') read -ru 0 -k 1 -t 0.03 _; KEY=pgdn ;;
-        '[H'|OH) KEY=home ;; '[F'|OF) KEY=end ;;
-        '') KEY=esc ;; *) KEY= ;;
-      esac ;;
-    $'\x7f'|$'\b') KEY=backspace ;;
-    $'\t') KEY=tab ;;
-    $'\x04') KEY=eof ;;
-    $'\x03') exit 130 ;;
-    ' ') KEY=space ;;
-    $'\n'|$'\r') KEY=enter ;;
-    *) KEY=$k ;;
-  esac
-  return
+    case $k in
+      $'\e')
+        if ! read -ru 0 -k 1 -t 0.03 c1; then KEY=esc
+        elif [[ $c1 == '[' || $c1 == O ]]; then
+          if ! read -ru 0 -k 1 -t 0.03 c2; then KEY=
+          elif [[ $c1$c2 == '[<' ]]; then
+            mouse_read; (( UI_MOUSE_DISCARD )) && continue
+          else
+            seq=$c1$c2 n=0
+            if [[ $c1 == '[' && $c2 == [0-9\;] ]]; then
+              while (( n++ < 8 )) && read -ru 0 -k 1 -t 0.03 ch; do seq+=$ch; [[ $ch == [@-~] ]] && break; done
+            fi
+            case $seq in
+              '[A'|OA) KEY=up ;; '[B'|OB) KEY=down ;;
+              '[C'|OC) KEY=right ;; '[D'|OD) KEY=left ;;
+              '[5~') KEY=pgup ;; '[6~') KEY=pgdn ;;
+              '[H'|OH|'[1~'|'[7~') KEY=home ;; '[F'|OF|'[4~'|'[8~') KEY=end ;;
+              '[Z') KEY=backtab ;;
+              *) KEY= ;;
+            esac
+          fi
+        elif [[ $c1 == $'\e' ]]; then KEY=esc; UI_PENDING=$c1
+        else KEY=esc; UI_PENDING=$c1; fi ;;
+      $'\x7f'|$'\b') KEY=backspace ;;
+      $'\t') KEY=tab ;;
+      $'\x04') KEY=eof ;;
+      $'\x03') exit 130 ;;
+      ' ') KEY=space ;;
+      $'\n'|$'\r') KEY=enter ;;
+      *) KEY=$k ;;
+    esac
+    return
   done
 }
 
@@ -1540,496 +3390,142 @@ paint() {
   print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'
 }
 
-# ITEMS is also the cleanup engine's input. Keep view state separate so that
-# hiding a row cannot change what the review counts or what a confirmed run does.
-typeset -a P_ROWS P_STOPS P_COLLAPSED
-P_QUERY='' P_FILTER=all P_SORT=size
+tui_restore() { mouse_clear; UI_MOUSE_DISCARD=0; UI_PENDING=; (( UI_ENTERED )) || return 0; UI_ENTERED=0; print -n -- $'\e[?1000l\e[?1006l\e[?25h'; tput rmcup 2>/dev/null; stty "$SAVED_STTY" 2>/dev/null <$TTY; }
 
-# zsh's prompt truncation counts terminal cells (including wide characters).
-# Escape prompt syntax and replace terminal controls in paths and custom labels.
-picker_clip() {
-  setopt localoptions nopromptsubst nopromptbang promptpercent
-  local width=$1 value=${2//[[:cntrl:]]/ } fmt
-  fmt="%${width}>>${value//\%/%%}%>>"
-  REPLY=${(%)fmt}
+tui_enter() {
+  UI_ENTERED=1
+  tput smcup 2>/dev/null; print -n -- $'\e[?25l'
+  stty -echo -icanon min 1 time 0 <$TTY || { tui_restore; return 1; }
+  (( UI_MOUSE )) && print -rn -- $'\e[?1000h\e[?1006h'
+  mouse_clear
+  return 0
 }
 
-picker_risk() {
-  if [[ ${T_KIND[$1]} == leftover ]]; then REPLY=Leftover
-  elif safe "$1"; then REPLY=Cache
-  else REPLY=Careful; fi
+tui_measure() {  # define, find and measure everything the screens show
+  local ps
+  local -a todo
+  T_GROUP=() T_ID=() T_LABEL=() T_PATHS=() T_CMD=() T_NEED=() T_NOTE=() T_SIZE=() T_KIND=() T_KB=() T_SEL=()
+  define_targets
+  find_leftovers
+  certs_collect >/dev/null 2>&1 || _certs_reset
+  CERTS_AT=$EPOCHSECONDS
+  ps=$(idx_of profiles-stale)
+  todo=({1..$#T_ID}); [[ -n $ps ]] && todo=(${todo:#$ps})
+  measure $todo
+  [[ -n $ps ]] && T_KB[ps]=$CERTS_STALE_KB
+  build_rows
+  disk_sample
+  return 0
 }
 
-picker_view() {
-  P_ROWS=() P_STOPS=()
-  local g i k row text q=${P_QUERY:l}
-  local -a members groups
-  for row in "${ROWS[@]}"; do [[ $row == h:* ]] && groups+=("${row#h:}"); done
-  for g in "${groups[@]}"; do
-    members=()
-    for i in $ITEMS; do
-      [[ ${T_GROUP[i]} == "$g" ]] || continue
-      case $P_FILTER in
-        safe) safe $i || continue ;;
-        careful) safe $i && continue; [[ ${T_KIND[i]} == cache ]] || continue ;;
-        leftovers) [[ ${T_KIND[i]} == leftover ]] || continue ;;
-        selected) (( T_SEL[i] )) || continue ;;
-      esac
-      text="${T_ID[i]} ${T_LABEL[i]} $g ${T_NOTE[i]} ${T_PATHS[i]}"
-      [[ ${text:l} == *"$q"* ]] || continue
-      if [[ $P_SORT == name ]]; then members+=("${T_LABEL[i]:l}:$i")
-      elif [[ $P_SORT == risk ]]; then picker_risk $i; members+=("$REPLY:${T_LABEL[i]:l}:$i")
-      else members+=("$i"); fi
-    done
-    (( $#members )) || continue
-    [[ $P_SORT == size ]] || members=("${(@o)members}")
-    P_ROWS+=("h:$g")
-    if (( ${P_COLLAPSED[(Ie)$g]} )); then P_STOPS+=($#P_ROWS); continue; fi
-    for k in "${members[@]}"; do P_ROWS+=("i:${k##*:}"); P_STOPS+=($#P_ROWS); done
-  done
-  (( CUR > $#P_STOPS )) && CUR=$#P_STOPS
-  (( CUR < 1 )) && CUR=1
-}
-
-picker_refresh() {
-  local i n=${T_KIND[(i)leftover]} FRESH=1
-  local -a selected_paths
-  paint "Refreshing target measurements..."
-  for i in $ITEMS; do
-    [[ ${T_KIND[i]} == leftover ]] && (( T_SEL[i] )) && selected_paths+=("${T_PATHS[i]}")
-  done
-  if (( n <= $#T_KIND )); then
-    T_GROUP[n,-1]=() T_ID[n,-1]=() T_LABEL[n,-1]=() T_PATHS[n,-1]=() T_CMD[n,-1]=()
-    T_NEED[n,-1]=() T_NOTE[n,-1]=() T_SIZE[n,-1]=() T_KIND[n,-1]=() T_KB[n,-1]=() T_SEL[n,-1]=()
-  fi
+tui_refresh() {  # measure everything again; selections survive for items that still exist
+  local -a keep_t keep_r keep_p; local i
+  for (( i=1; i<=$#T_ID; i++ )); do (( ${T_SEL[i]:-0} )) && keep_t+=("${T_KIND[i]}|${T_ID[i]}|${T_PATHS[i]}"); done
+  for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && keep_r+=("${PROF_PATH[i]}"); done
+  for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && keep_p+=("${P_PATH[i]}"); done
+  tui_busy 'Measuring again...'
+  local FRESH=1 MEASURE_QUIET=1
   tui_measure
-  for (( i=1; i <= $#T_ID; i++ )); do
-    if (( ! ${ITEMS[(Ie)$i]} )); then T_SEL[i]=0
-    elif [[ ${T_KIND[i]} == leftover ]] && (( ${selected_paths[(Ie)${T_PATHS[i]}]} )); then T_SEL[i]=1; fi
-  done
-  MSG="Measured again."
-}
-
-picker_collapse() {
-  local row=${P_ROWS[${P_STOPS[CUR]:-0}]} group n
-  case $row in
-    i:*) group=${T_GROUP[${row#i:}]} ;;
-    h:*) group=${row#h:} ;;
-    *) return ;;
-  esac
-  n=${P_COLLAPSED[(Ie)$group]}
-  if (( n )); then P_COLLAPSED[n]=()
-  else P_COLLAPSED+=("$group"); fi
-  picker_view
-  n=${P_ROWS[(Ie)h:$group]}
-  for (( CUR=1; CUR <= $#P_STOPS; CUR++ )); do (( P_STOPS[CUR] >= n )) && break; done
-}
-
-picker_frame() {
-  local -a lines; local line
-  for line in "$@"; do
-    (( $#lines < H )) || break
-    (( UI_ASCII )) && line=${line//[^ -~]/?}
-    picker_clip $W "$line"
-    if (( $#lines == 0 )); then lines+=("${B}$REPLY${N}")
-    elif [[ $line == '> '* ]]; then lines+=("${C}${B}$REPLY${N}")
-    else lines+=("$REPLY"); fi
-  done
-  paint "${lines[@]}"
+  for i in $ITEMS; do (( ${keep_t[(Ie)${T_KIND[i]}|${T_ID[i]}|${T_PATHS[i]}]} )) && T_SEL[i]=1; done
+  PROF_SEL=()
+  for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${keep_r[(Ie)${PROF_PATH[i]}]} )) && certs_stale $i && PROF_SEL[i]=1; done
+  tui_scan_projects
+  for (( i=1; i<=$#P_PATH; i++ )); do (( ${keep_p[(Ie)${P_PATH[i]}]} )) && P_SELECTED[i]=1; done
+  say "$G" 'Measured again.'
 }
 
 tui_render() {
-  screen_size
-  local UI_MOUSE_FRAME=1
-  mouse_frame_begin
-  picker_view
-  local body=$(( H > 5 ? H - 4 : 1 )) r=${P_STOPS[CUR]:-1} row n i group mark
-  local -a out
-  (( OFF > $#P_ROWS - body )) && OFF=$(( $#P_ROWS - body ))
-  (( OFF < 0 )) && OFF=0
-  (( r <= OFF + 1 )) && OFF=$(( r > 1 ? r - 2 : 0 ))
-  (( r > OFF + body )) && OFF=$(( r - body ))
-  local title='Cleanup Targets'
-  (( DRY )) && title+='   DRY RUN'
-  title+="   $(human $FREE) free"
-  (( CACHE_AGE > 0 )) && title+="   Cached $(( (CACHE_AGE+59)/60 )) min ago"
-  ui_line $W "$title" "$B$C"
-  out=("$REPLY")
-  ui_line $W "Filter: $P_FILTER  Sort: $P_SORT  / ${P_QUERY:-search}" "$D"; out+=("$REPLY")
-  for (( n=OFF+1; n <= OFF+body && n <= $#P_ROWS; n++ )); do
-    row=${P_ROWS[n]}
-    local stop=${P_STOPS[(Ie)$n]}
-    (( stop )) && mouse_hit 1 $(( ${#out}+1 )) $W $(( ${#out}+1 )) "row:$stop"
-    if [[ $row == h:* ]]; then
-      group=${row#h:}; mark='-'; (( ${P_COLLAPSED[(Ie)$group]} )) && mark='+'
-      if (( r == n )); then ui_line $W "> $mark $group" "$B$G"; else ui_line $W "  $mark $group" "$B$UI_BLUE"; fi
-      out+=("$REPLY")
-    else i=${row#i:}; out+=("$(row_text $i $W $(( n == r )) picker)"); fi
-  done
-  (( $#P_STOPS )) || out+=("No matching targets")
-  ui_line $W "Selected: $(selected_n) | ~$(human $(selected_kb)) | $(( $#P_STOPS ? CUR : 0 ))/$#P_STOPS | Space select" "$G"; out+=("$REPLY")
-  # Prioritize review in compact terminals; render only complete buttons.
-  if (( W < 45 )); then
-    mouse_buttons $(( ${#out}+1 )) tab Back enter "Enter Review cleanup" / Search p Profile
-  else
-    mouse_buttons $(( ${#out}+1 )) tab Back enter "Enter Review cleanup" / Search p Profile r Refresh n Clear d Dry '?' Help
-  fi
-  local buttons=$REPLY
-  buttons=${buttons//Review cleanup/${R}Review cleanup${UI_BLUE}}
-  out+=("${UI_BLUE}$buttons${N}")
-  [[ -n $MSG ]] && out[1]+="  $MSG"
-  MSG=''
-  paint "${out[@]}"
+  case ${SCREEN:-1} in
+    1) overview_render ;; 2) clean_render ;; 3) cert_render ;; 4) history_render ;; 5) settings_render ;;
+  esac
 }
 
-picker_search() {
-  local original=$P_QUERY
+tui_go() { SCREEN=$1; (( SCREEN == 2 )) && clean_view; return 0; }
+
+tui_key() {  # one key on the current screen
+  case $KEY in
+    screen:<->) tui_go ${KEY#screen:} ;;
+    q|Q|eof) QUIT=1 ;;
+    tab) tui_go $(( SCREEN % 5 + 1 )) ;;
+    backtab) tui_go $(( (SCREEN + 3) % 5 + 1 )) ;;
+    [1-5]) tui_go $KEY ;;
+    '?') help_overlay ;;
+    p) tui_profile; (( QUIT )) || SCREEN=2 ;;
+    d) DRY=$(( 1 - DRY )); (( DRY )) && say "$Y" 'Dry run is on. Nothing will be changed.' || say "" 'Dry run is off.' ;;
+    n) sel_clear; say "" 'Selection cleared.' ;;
+    a) sel_all_safe; SCREEN=2 ;;
+    x) tui_review ;;
+    /) SCREEN=2; picker_search ;;
+    r) if (( SCREEN == 3 )); then cert_refresh; else tui_refresh; fi ;;
+    resize|''|tick) ;;
+    enter) if (( SCREEN == 2 || SCREEN == 3 )); then tui_review
+           elif (( SCREEN == 1 )); then overview_key
+           elif (( SCREEN == 5 )); then settings_key; fi ;;
+    *)
+      case $SCREEN in
+        1) overview_key ;; 2) clean_key ;; 3) cert_key ;; 4) history_key ;; 5) settings_key ;;
+      esac ;;
+  esac
+  case ${PAGES_KEY:-} in
+    screen:<->) tui_go ${PAGES_KEY#screen:} ;;
+    tab) tui_go $(( SCREEN % 5 + 1 )) ;;
+    backtab) tui_go $(( (SCREEN + 3) % 5 + 1 )) ;;
+  esac
+  PAGES_KEY=
+  return 0
+}
+
+tui_loop() {
   while true; do
-    MSG="Search: $P_QUERY"
     tui_render
     read_key
-    case $KEY in
-      enter) return ;;
-      esc) P_QUERY=$original; return ;;
-      backspace|$'\x7f'|$'\b') P_QUERY=${P_QUERY[1,-2]} ;;
-      space) P_QUERY+=' ' ;;
-      eof) return ;;
-      ?) [[ $KEY == [[:print:]] ]] && P_QUERY+=$KEY ;;
-    esac
-    CUR=1; OFF=0
-  done
-}
-
-# Wrap instead of eliding paths or warnings. Used for detail and review.
-picker_wrap() {
-  local value=${1//[[:cntrl:]]/ }
-  while [[ -n $value ]]; do
-    picker_clip $W "$value"
-    [[ -n $REPLY ]] || return 1
-    lines+=("$REPLY")
-    value=${value[$(( ${#REPLY} + 1 )),-1]}
-  done
-}
-
-# A page advances at most one screen. Review only accepts y after all lines
-# have appeared. Reflow on width changes restarts the review at its first page.
-picker_pages() {
-  local mode=$1 title=$2; shift 2
-  local offset=0 previous=0 body last hint text before_h before_w shown
-  local UI_MOUSE_FRAME=1
-  local -a lines
-  while true; do
-    screen_size
-    if (( H < 5 || W < 32 )); then
-      picker_frame "Enlarge terminal" "Esc back"
-      read_key
-      case $KEY in resize) continue ;; *) return 1 ;; esac
-    fi
-    if (( previous != W )); then
-      lines=(); offset=0; previous=$W
-      for text in "$@"; do picker_wrap "$text" || return 1; done
-    fi
-    body=$(( H - 2 )); last=$(( offset + body ))
-    shown=$(( last < ${#lines} ? body : ${#lines}-offset ))
-    mouse_frame_begin
-    if [[ $mode == project ]]; then
-      mouse_buttons $((shown+2)) esc Back x "Review cleanup" b Preview pgup Prev pgdn Next
-      hint=$REPLY
-    elif [[ $mode == review ]] && (( last >= ${#lines} )); then
-      mouse_buttons $((shown+2)) esc Back pgup Prev
-      hint="$REPLY  y confirm"
-    else
-      mouse_buttons $((shown+2)) esc Back pgup Prev pgdn Next
-      hint=$REPLY
-    fi
-    picker_frame "$title" "${lines[@]:$offset:$body}" "$hint"
-    UI_MOUSE_W=$W; UI_MOUSE_H=$H
-    before_w=$W; before_h=$H
-    read_key
-    screen_size
-    (( W == before_w && H == before_h )) || continue
-    case $KEY in
-      down|j|pgdn|space|mousewheeldown) (( last < $#lines )) && offset=$last ;;
-      up|k|pgup|mousewheelup) offset=$(( offset > body ? offset - body : 0 )) ;;
-      '') continue ;;
-      home|g) offset=0 ;;
-      resize) ;;
-      y|Y) [[ $mode == review ]] && (( last >= $#lines )); return ;;
-      *) return 1 ;;
-    esac
-  done
-}
-
-picker_detail() {
-  local i=$1 size
-  if (( T_KB[i] < 0 )); then size='unknown'; else size=$(human ${T_KB[i]}); fi
-  picker_risk $i
-  local -a info=("${T_LABEL[i]}" "ID: ${T_ID[i]}" "Group: ${T_GROUP[i]}" "Type: $REPLY" "Size: $size")
-  [[ -n ${T_PATHS[i]} ]] && info+=("${(@s:|:)T_PATHS[i]}")
-  [[ -n ${T_NEED[i]} ]] && info+=("Requires: ${T_NEED[i]}")
-  [[ -n ${T_NOTE[i]} ]] && info+=("${T_NOTE[i]}")
-  [[ ${T_KIND[i]} == cache ]] && info+=("Command: ${T_CMD[i]}")
-  picker_pages detail "Target details" "${info[@]}"
-}
-
-tui_help() {
-  picker_pages help "Picker keys" \
-    "Up/Down or k/j: move" "PgUp/PgDn, Home/End or g/G: jump" \
-    "Space: toggle target" "/: search, Enter applies, Esc restores" \
-    "f: filter all/safe/careful/leftovers/selected" "s: sort by size/name/risk within group" \
-    "c: collapse or expand group" "i: inspect target" \
-    "a: toggle all safe targets" "n: clear selection" "p: add a profile" \
-    "d: toggle dry run" "r: measure again" "Enter: review all selected targets" \
-    "Tab: navigation" "Left, Backspace or Esc: dashboard" "q: quit" \
-    "Careful targets remove data. Leftovers move to Trash."
-}
-
-tui_profile() {
-  local -a names=("${(@ko)PROFILES}") out
-  local n i pos=1 offset body sel=0
-  local UI_MOUSE_FRAME=1
-  while true; do
-    screen_size
-    mouse_frame_begin
-    body=$(( H > 2 ? H - 2 : 1 )); offset=$(( (pos-1) / body * body ))
-    out=("Select a profile")
-    for (( i=offset+1; i <= $#names && i <= offset+body; i++ )); do
-      n=${names[i]}
-      out+=("$( (( i == pos )) && print '>' || print ' ' ) $i  $n  ${PROFILE_DESC[$n]}")
-      mouse_hit 1 ${#out} $W ${#out} "profile:$i"
-    done
-    mouse_buttons $((${#out}+1)) esc Back enter Apply
-    picker_frame "${out[@]}" "$REPLY"
-    read_key
-    case $KEY in
-      profile:<->)
-        i=${KEY#profile:}; (( i>=1 && i<=${#names} )) || continue
-        pos=$i; break ;;
-      up|k|mousewheelup) (( pos > 1 )) && (( pos-- )) ;;
-      down|j|mousewheeldown) (( pos < $#names )) && (( pos++ )) ;;
-      <1-9>) (( KEY <= $#names )) || return; pos=$KEY; break ;;
-      enter) break ;;
-      resize|'') ;;
-      *) return ;;
-    esac
-  done
-  resolve "${names[pos]}"
-  for i in $RESOLVED; do
-    if (( ${ITEMS[(Ie)$i]} )) && safe $i; then T_SEL[i]=1; (( sel++ )); fi
-  done
-  MSG="Profile ${names[pos]}: selected $sel safe target(s)."
-}
-
-tui_confirm() {
-  local i size count=0 unknown=0 kb=0 caches=0 careful=0 leftovers=0
-  local -a details
-  for i in $ITEMS; do
-    (( T_SEL[i] )) || continue
-    (( count++ ))
-    if (( T_KB[i] < 0 )); then size='unknown size'; (( unknown++ ))
-    else size=$(human ${T_KB[i]}); (( kb += T_KB[i] )); fi
-    picker_risk $i
-    details+=("$count. $REPLY | $size | ${T_LABEL[i]}")
-    case $REPLY in
-      Leftover) (( leftovers++ )); details+=("Move to Trash: ${T_PATHS[i]}") ;;
-      Careful) (( careful++ )); details+=("! ${T_ID[i]} removes data. ${T_NOTE[i]}") ;;
-      Cache) (( caches++ )); details+=("Cache: ${T_ID[i]}") ;;
-    esac
-  done
-  (( count )) || return 1
-  local title='Review cleanup'; (( DRY )) && title='Review dry run'
-  picker_pages review "$title" "Selected: $count | ~$(human $kb) known | $unknown unknown" \
-    "$caches cache | $careful careful | $leftovers to Trash" \
-    "Estimates can overlap." "${details[@]}"
-}
-
-tui_restore() { mouse_clear; UI_MOUSE_DISCARD=0; (( UI_ENTERED )) || return 0; UI_ENTERED=0; print -n -- $'\e[?1000l\e[?1006l\e[?25h'; tput rmcup 2>/dev/null; stty "$SAVED_STTY" 2>/dev/null <$TTY; }
-
-tui_measure() {
-  find_leftovers
-  measure {1..$#T_ID}
-  build_rows
-  FREE=$(free_kb); MAXKB=$(max_kb)
-  dashboard_sample
-  UI_HUMAN=()
-  local measured_size
-  for measured_size in "${T_KB[@]}" "$FREE"; do
-    UI_HUMAN[$measured_size]=$(human "$measured_size")
+    tui_key
+    (( QUIT || RUN )) && return 0
   done
 }
 
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
-  local VIEW=dashboard NAV_CURSOR=1 NAV_PAGE=1 NAV_OPEN=0 PANEL_OFF=0
-  local -a SCAN_TABLE PROJECT_VIEW PROJECT_SUMMARY P_SELECTED
-  local -A PROJECT_PANEL_ROWS
-  local SMART_SCAN_DONE=0
-  local PROJECT_LOADED=0 PROJECT_CUR=1 PROJECT_SCOPE
-  local PROJECT_COUNTS
-  local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0
-  local CAPACITY USED AVAILABLE USAGE_PERCENT LARGEST_CACHE RECENT_ACTIVITY SCANNED_AT SCHEDULE_STATE
-  [[ $CMD == pick ]] && VIEW=picker
+  local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
+  local P_FILTER=all P_SORT=size P_QUERY= OV_CUR=0 CERT_CUR=1 CERT_OFF=0 HIST_OFF=0 SET_CUR=1 CONFIRM_TEXT=
+  local PROJECT_SCOPE= P_SCAN_ERROR= CERTS_AT=0 DISK_TOTAL=0 DISK_FREE=0 FREE=0 MAXKB=1 LW=0 DEMO_SCHEDULE=0
+  local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0 UI_PENDING= STATUS_LEFT= STATUS_STYLE= SET_START_DRY=$DRY
+  local -a P_COLLAPSED
+  local start_msg='Looking for caches, projects and leftovers...'
+  P_SELECTED=() PROF_SEL=()
+  [[ $CMD == pick ]] && SCREEN=2
   [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
+  (( UI_ASCII )) || start_msg='Looking for caches, projects and leftovers…'
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
   trap 'tui_restore; exit 130' INT
   trap 'tui_restore; exit 143' TERM HUP
   trap 'UI_RESIZED=1' WINCH
-  define_targets
-  print "  ${D}Looking for caches and leftovers...${N}" >&2
+  print -r -- "  ${D}$start_msg${N}" >&2
   tui_measure
-
-  CUR=1; OFF=0; MSG=; RUN=0
-  UI_ENTERED=1
-  {
-    tput smcup 2>/dev/null; print -n -- $'\e[?25l'
-    stty -echo -icanon min 1 time 0 <$TTY || return 1
-    (( UI_MOUSE )) && print -rn -- $'\e[?1000h\e[?1006h'
-    local i all CLICKED
-    while true; do
-      if [[ $VIEW == dashboard ]]; then
-        dashboard_render
-        read_key
-        if [[ $KEY == nav:<-> ]] && (( ${KEY#nav:}>=1 && ${KEY#nav:}<=${#NAV_TITLES} )); then
-          tui_open_section ${KEY#nav:}; continue
-        fi
-        if [[ $KEY == project:<-> ]]; then
-          PROJECT_CUR=${KEY#project:}
-          P_SELECTED=(); P_SELECTED[PROJECT_CUR]=1
-          tui_project_detail $PROJECT_CUR; continue
-        fi
-        case $KEY in
-          q|Q|eof) break ;;
-          esc|left|backspace)
-            if (( NAV_OPEN )); then NAV_OPEN=0
-            elif (( NAV_PAGE != 1 )); then tui_open_section 1
-            else break; fi
-            continue ;;
-          right) NAV_OPEN=1; NAV_CURSOR=$NAV_PAGE; continue ;;
-          mousewheelup) (( PANEL_OFF>0 )) && (( PANEL_OFF-- )); continue ;;
-          mousewheeldown) (( PANEL_OFF++ )); continue ;;
-          tab) NAV_OPEN=$((1-NAV_OPEN)); NAV_CURSOR=$NAV_PAGE; continue ;;
-          enter)
-            if (( NAV_OPEN )); then
-              tui_open_section $NAV_CURSOR
-            elif (( NAV_PAGE == 1 )); then VIEW=picker
-            elif (( NAV_PAGE == 2 || NAV_PAGE == 4 )); then
-              if (( PROJECT_LOADED )); then
-                P_SELECTED=(); P_SELECTED[PROJECT_CUR]=1
-                tui_project_detail $PROJECT_CUR
-              elif (( NAV_PAGE == 2 )); then tui_smart_scan; else tui_projects_scan; fi
-            else NAV_OPEN=1; fi
-            continue ;;
-          up|k|down|j|pgup|pgdn|home|end|g|G)
-            if (( (NAV_PAGE == 2 || NAV_PAGE == 4) && PROJECT_LOADED && ${#P_PATH}>0 && ! NAV_OPEN )); then
-              case $KEY in
-                up|k) (( PROJECT_CUR>1 )) && (( PROJECT_CUR-- )) ;;
-                down|j) (( PROJECT_CUR<${#P_PATH} )) && (( PROJECT_CUR++ )) ;;
-                home|g|pgup) PROJECT_CUR=1 ;;
-                *) PROJECT_CUR=${#P_PATH} ;;
-              esac
-              local selected_panel_row=0 panel_row
-              for panel_row in ${(k)PROJECT_PANEL_ROWS}; do
-                [[ ${PROJECT_PANEL_ROWS[$panel_row]} == $PROJECT_CUR ]] && selected_panel_row=$panel_row
-              done
-              (( selected_panel_row<=PANEL_OFF )) && PANEL_OFF=$((selected_panel_row>0 ? selected_panel_row-1 : 0))
-              (( selected_panel_row>PANEL_OFF+H-3 )) && PANEL_OFF=$((selected_panel_row-H+3))
-              continue
-            fi
-            if [[ $KEY == up || $KEY == down ]] && (( ! NAV_OPEN )); then
-              NAV_OPEN=1; NAV_CURSOR=$NAV_PAGE
-            fi
-            if (( NAV_OPEN )); then
-              case $KEY in
-                up|k) (( NAV_CURSOR > 1 )) && (( NAV_CURSOR-- ));;
-                down|j) (( NAV_CURSOR < ${#NAV_TITLES} )) && (( NAV_CURSOR++ ));;
-                home|g|pgup) NAV_CURSOR=1;;
-                *) NAV_CURSOR=${#NAV_TITLES};;
-              esac
-            else
-              case $KEY in
-                up|k) (( PANEL_OFF > 0 )) && (( PANEL_OFF-- ));;
-                down|j) (( PANEL_OFF++ ));;
-                pgup|home|g) PANEL_OFF=0;;
-                *) (( PANEL_OFF+=H ));;
-              esac
-            fi
-            continue ;;
-          s) tui_open_section 2; continue ;;
-          f|m) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_projects_entire_mac; fi; continue ;;
-          x) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_selected_project_review; fi; continue ;;
-          b) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_selected_project_review preview; fi; continue ;;
-          v) if (( NAV_PAGE==2 || NAV_PAGE==4 )); then tui_projects_report; fi; continue ;;
-          space)
-            if (( (NAV_PAGE==2 || NAV_PAGE==4) && PROJECT_LOADED && ${#P_PATH}>0 )); then
-              local was_selected=${P_SELECTED[PROJECT_CUR]:-0}
-              P_SELECTED=(); P_SELECTED[PROJECT_CUR]=$((1-was_selected))
-              continue
-            fi
-            VIEW=picker; NAV_OPEN=0; picker_view ;;
-          r)
-            if (( NAV_PAGE==2 )); then tui_smart_scan 1; continue; fi
-            if (( NAV_PAGE == 4 )); then tui_projects_scan; continue; fi
-            ;; # Share the picker's refresh action.
-          '?'|h)
-            picker_pages help "Dashboard keys" "Click or Up/Down: choose section" "Enter: open selected section" "Tab or Right: navigation" "Left or Escape: back" "j/k or mouse wheel: scroll" \
-              "Enter: open section or cleanup targets" "r: refresh scan" \
-              "/: search cleanup targets" "q or Esc: quit"
-            continue ;;
-          a|n|p|d|'/') VIEW=picker; NAV_OPEN=0; picker_view ;;
-          *) continue ;;
-        esac
-      else
-        tui_render
-        read_key
-      fi
-      CLICKED=0
-      if [[ $KEY == row:<-> ]] && (( ${KEY#row:}>=1 && ${KEY#row:}<=${#P_STOPS} )); then
-        CUR=${KEY#row:}; KEY=space; CLICKED=1
-      fi
-      case $KEY in
-        left|backspace|esc) tui_open_section 1 ;;
-        tab) VIEW=dashboard; NAV_OPEN=1; NAV_PAGE=1; NAV_CURSOR=3; PANEL_OFF=0 ;;
-        up|k|mousewheelup)    (( CUR > 1 )) && (( CUR-- )) ;;
-        down|j|mousewheeldown)  (( CUR < $#P_STOPS )) && (( CUR++ )) ;;
-        pgup)    CUR=$(( CUR - (H > 5 ? H - 4 : 1) )); (( CUR < 1 )) && CUR=1 ;;
-        pgdn)    CUR=$(( CUR + (H > 5 ? H - 4 : 1) )); (( CUR > $#P_STOPS )) && CUR=$#P_STOPS ;;
-        home|g)  CUR=1 ;;
-        end|G)   CUR=$#P_STOPS ;;
-        space)   i=${P_ROWS[${P_STOPS[CUR]:-0}]}
-                 if [[ $i == i:* ]]; then
-                   i=${i#i:}; T_SEL[i]=$(( 1 - T_SEL[i] ))
-                   [[ $P_FILTER != selected ]] && (( ! CLICKED && CUR < $#P_STOPS )) && (( CUR++ ))
-                 elif [[ $i == h:* ]]; then picker_collapse; fi ;;
-        /)       picker_search ;;
-        f)       case $P_FILTER in all) P_FILTER=safe ;; safe) P_FILTER=careful ;;
-                   careful) P_FILTER=leftovers ;; leftovers) P_FILTER=selected ;; *) P_FILTER=all ;; esac
-                 CUR=1; OFF=0 ;;
-        s)       case $P_SORT in size) P_SORT=name ;; name) P_SORT=risk ;; *) P_SORT=size ;; esac
-                 CUR=1; OFF=0 ;;
-        c)       picker_collapse ;;
-        i)       i=${P_ROWS[${P_STOPS[CUR]:-0}]}; [[ $i == i:* ]] && picker_detail ${i#i:} ;;
-        a)       all=1; for i in $ITEMS; do safe $i && (( ! T_SEL[i] )) && all=0; done
-                 for i in $ITEMS; do safe $i && T_SEL[i]=$(( 1 - all )); done ;;
-        n)       for i in $ITEMS; do T_SEL[i]=0; done ;;
-        p)       tui_profile ;;
-        d)       DRY=$(( 1 - DRY )) ;;
-        r)       picker_refresh ;;
-        '?'|h)   tui_help ;;
-        enter)   if (( $(selected_n) == 0 )); then MSG="Select something first (space or p), or press q to quit."
-                 elif tui_confirm; then RUN=1; break; fi ;;
-        q|Q|esc|eof) break ;;
-      esac
-    done
-  } always {
-    tui_restore
-  }
-  if (( RUN )); then
-    local -a chosen; for i in $ITEMS; do (( T_SEL[i] )) && chosen+=($i); done
-    run_targets $chosen
-  else
-    print "  Nothing changed."
-  fi
+  tui_scan_projects
+  while true; do
+    RUN=0 QUIT=0
+    tui_enter || return 1
+    {
+      tui_loop
+    } always {
+      tui_restore
+    }
+    (( RUN )) || break
+    RAN=1
+    tui_run
+    [[ $TUI_ANSWER == [qQ]* ]] && return 0
+    print -r -- "  ${D}$start_msg${N}" >&2
+    FRESH=1
+    tui_measure
+    tui_scan_projects
+    P_SELECTED=() PROF_SEL=()
+    SCREEN=2 CUR=1 OFF=0
+    (( DRY )) && say "$Y" 'Dry run: nothing was changed.' || say "$G" 'Done. Measured again.'
+  done
+  (( RAN )) || print "  Nothing changed."
+  return 0
 }
 
 # Project cleanup is limited to the dependency owner selected by an exact path.
@@ -2534,17 +4030,27 @@ _cert_profile_ok() {  # a plain file directly inside one of CERT_PROFILE_DIRS
   (( ${CERT_PROFILE_DIRS[(Ie)${p:h}]} ))
 }
 
+# Move one stale profile (index into PROF_*) to the Trash. Only plain files
+# directly inside CERT_PROFILE_DIRS qualify; nothing is ever deleted.
+certs_trash_one() {  # index [stamp]
+  local i=$1 stamp=${2:-$(date +%Y%m%d-%H%M%S)} p dest
+  certs_stale $i || return 1
+  p=${PROF_PATH[i]}
+  _cert_profile_ok "$p" || return 1
+  mkdir -p "$HOME/.Trash" || return 1
+  dest="$HOME/.Trash/${p:t:r} $stamp.${p:e}"
+  [[ -e $dest ]] && dest="$HOME/.Trash/${p:t:r} $stamp-$i.${p:e}"
+  mv -n -- "$p" "$dest" 2>/dev/null && [[ ! -e $p ]]
+}
+
 certs_trash_stale() {
   certs_collect || { print "could not read the provisioning profiles"; return 1; }
-  local i p dest n=0 bad=0 stamp=$(date +%Y%m%d-%H%M%S)
+  local i n=0 bad=0 stamp=$(date +%Y%m%d-%H%M%S)
   mkdir -p "$HOME/.Trash" || return 1
   for (( i=1; i<=$#PROF_PATH; i++ )); do
     certs_stale $i || continue
-    p=${PROF_PATH[i]}
-    _cert_profile_ok "$p" || continue
-    dest="$HOME/.Trash/${p:t:r} $stamp.${p:e}"
-    [[ -e $dest ]] && dest="$HOME/.Trash/${p:t:r} $stamp-$i.${p:e}"
-    if mv -n -- "$p" "$dest" 2>/dev/null && [[ ! -e $p ]]; then (( n++ )); else bad=1; fi
+    _cert_profile_ok "${PROF_PATH[i]}" || continue
+    if certs_trash_one $i $stamp; then (( n++ )); else bad=1; fi
   done
   (( bad )) && { print "moved $n profile(s); some could not be moved"; return 1; }
   print "moved $n profile(s) to the Trash"

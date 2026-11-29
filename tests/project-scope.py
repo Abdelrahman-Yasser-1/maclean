@@ -14,7 +14,7 @@ class ScopeTests(unittest.TestCase):
     def seed(self, home, config):
         self.scope = (home / "Projects").resolve()
         project = self.scope / "scope-fixture"
-        project.mkdir(parents=True)
+        (project / "node_modules").mkdir(parents=True)
         (project / "package.json").write_text('{"name":"scope-fixture"}')
         (config / "config.zsh").write_text(f'PROJECT_SCAN_ROOTS=("{self.scope}")\nPROJECT_SCAN_MAX_DEPTH=2\n')
 
@@ -34,22 +34,22 @@ class ScopeTests(unittest.TestCase):
 
     def test_scope_is_visible_and_failed_rescan_clears_old_projects(self):
         terminal = Terminal(self, 120, [], fixture=self.seed)
-        terminal.frame()
-        for key in (b"\t", b"j", b"j", b"j", b"\r"):
-            terminal.send(key)
-            screen = terminal.frame()
-        if screen.startswith("Scanning"):
-            screen = terminal.frame()
+        terminal.settle()
+        settings = terminal.press(b"5")
+        self.assertIn("Folders to scan", settings)
+        self.assertIn(str(self.scope.name), settings)
+        self.assertRegex(settings, r"How deep\s+2 folders")
+        terminal.press(b"2")
+        for _ in range(3):
+            screen = terminal.press(b"f")
         self.assertIn("scope-fixture", screen)
-        self.assertIn("Folders", screen)
-        self.assertIn("Depth 2", screen)
+        self.assertIn("up to 2 folders deep", screen)
         self.scope.rename(self.scope.with_name("MovedProjects"))
-        terminal.send(b"r")
-        screen = terminal.frame()
-        if screen.startswith("Scanning"):
-            screen = terminal.frame()
-        self.assertIn("scan failed", screen.lower())
+        screen = terminal.until(lambda s: "Measured again" in s, b"r")
+        self.assertIn("Couldn't scan", screen)
         self.assertNotIn("scope-fixture", screen)
+        overview = terminal.press(b"1")
+        self.assertIn("Couldn't scan", overview)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
