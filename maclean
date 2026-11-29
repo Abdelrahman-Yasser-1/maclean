@@ -816,8 +816,8 @@ cmd_doctor() {
   print "\n  ${C}${B}CODE SIGNING${N}"
   certs_collect
   local cert_bad=0 prof_bad=0 i
-  for i in {1..$#CERT_STATUS}; do certs_problem ${CERT_STATUS[i]} && (( cert_bad++ )); done
-  for i in {1..$#PROF_STATUS}; do certs_problem ${PROF_STATUS[i]} && (( prof_bad++ )); done
+  for (( i=1; i<=$#CERT_STATUS; i++ )); do certs_problem ${CERT_STATUS[i]} && (( cert_bad++ )); done
+  for (( i=1; i<=$#PROF_STATUS; i++ )); do certs_problem ${PROF_STATUS[i]} && (( prof_bad++ )); done
   print "    ${#CERT_SHA1} signing certificate(s), $cert_bad need attention · ${#PROF_PATH} provisioning profile(s), $prof_bad need attention"
   [[ -n $CERTS_WWDR_HINT ]] && print "    ${Y}$CERTS_WWDR_HINT${N}"
   if (( CERTS_PROBLEMS )); then print "    ${D}Details and what to do: maclean certs${N}"
@@ -2371,7 +2371,7 @@ for p in sys.argv[1:]:
     _prof_add "$f" "${fld[1]:-${f:t}}" "${fld[2]}" "${fld[3]}" "${fld[4]}" "${fld[5]:-0}" "${fld[6]:-0}" "${fld[7]}" "$kb" ok ""
   done
   local i j c e hit
-  for i in {1..$#PROF_PATH}; do
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
     [[ ${PROF_STATUS[i]} == unreadable ]] && continue
     e=${PROF_EXPIRES[i]}
     if (( e > 0 && e < now )); then
@@ -2386,7 +2386,7 @@ for p in sys.argv[1:]:
         continue
       fi
     fi
-    for j in {1..$#PROF_PATH}; do
+    for (( j=1; j<=$#PROF_PATH; j++ )); do
       (( i == j )) && continue
       [[ ${PROF_STATUS[j]} == unreadable || ${PROF_UUID[j]} == "${PROF_UUID[i]}" ]] && continue
       [[ ${PROF_NAME[j]} == "${PROF_NAME[i]}" && ${PROF_TEAM[j]} == "${PROF_TEAM[i]}" ]] || continue
@@ -2405,11 +2405,11 @@ for p in sys.argv[1:]:
 _certs_count() {
   local i dev=0
   CERTS_PROBLEMS=0 CERTS_STALE_KB=0
-  for i in {1..$#CERT_STATUS}; do
+  for (( i=1; i<=$#CERT_STATUS; i++ )); do
     certs_problem ${CERT_STATUS[i]} && (( CERTS_PROBLEMS++ ))
     [[ ${CERT_KIND[i]} != (self-signed|other) ]] && dev=1
   done
-  for i in {1..$#PROF_STATUS}; do
+  for (( i=1; i<=$#PROF_STATUS; i++ )); do
     certs_problem ${PROF_STATUS[i]} && (( CERTS_PROBLEMS++ ))
     certs_stale $i && (( CERTS_STALE_KB += PROF_KB[i] ))
   done
@@ -2463,19 +2463,19 @@ certs_collect() {
     _cert_add "$sha" "$scn" "$kind" "$team" 0 0 1 "${id_reason[$sha]}" ok ""
   done
   local i j g
-  for i in {1..$#CERT_SHA1}; do _certs_status $i; done
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do _certs_status $i; done
   # WWDR generations that issued a certificate here but are not installed (and valid)
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     g=${issuer_gen[i]}; [[ -n $g ]] || continue
-    for j in {1..$#WWDR_GEN}; do [[ ${WWDR_GEN[j]} == "$g" && ${WWDR_STATUS[j]} == ok ]] && { g=; break; }; done
+    for (( j=1; j<=$#WWDR_GEN; j++ )); do [[ ${WWDR_GEN[j]} == "$g" && ${WWDR_STATUS[j]} == ok ]] && { g=; break; }; done
     [[ -n $g ]] || continue
     (( ${CERTS_WWDR_MISSING[(Ie)$g]} )) || CERTS_WWDR_MISSING+=("$g")
     [[ ${CERT_STATUS[i]} == untrusted ]] && CERT_HINT[i]="macOS doesn't trust it (${CERT_REASON[i]}). Install the Apple WWDR $g intermediate from apple.com/certificateauthority."
   done
   # Older copies of a certificate when a newer, valid one with the same name exists
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     [[ ${CERT_STATUS[i]} == (ok|expiring) ]] || continue
-    for j in {1..$#CERT_SHA1}; do
+    for (( j=1; j<=$#CERT_SHA1; j++ )); do
       (( i == j )) && continue
       [[ ${CERT_NAME[j]} == "${CERT_NAME[i]}" && ${CERT_STATUS[j]} == (ok|expiring) ]] || continue
       if (( CERT_EXPIRES[j] > CERT_EXPIRES[i] )); then
@@ -2486,9 +2486,9 @@ certs_collect() {
     done
   done
   # A certificate without its key is often a leftover once a newer one works.
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     [[ ${CERT_STATUS[i]} == no-key ]] || continue
-    for j in {1..$#CERT_SHA1}; do
+    for (( j=1; j<=$#CERT_SHA1; j++ )); do
       [[ ${CERT_NAME[j]} == "${CERT_NAME[i]}" && ${CERT_STATUS[j]} == (ok|expiring) ]] || continue
       CERT_HINT[i]="Leftover copy without its private key; a newer certificate with the same name works. Remove this one in Keychain Access."
       break
@@ -2505,7 +2505,7 @@ certs_collect() {
 certs_test_signing() {
   (( DEMO )) && return 0
   local i dir out
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     (( CERT_KEY[i] )) && [[ ${CERT_STATUS[i]} == (ok|expiring|duplicate) ]] || continue
     dir=$(mktemp -d -t maclean-sign) || return 1
     chmod 700 "$dir"
@@ -2538,7 +2538,7 @@ certs_trash_stale() {
   certs_collect || { print "could not read the provisioning profiles"; return 1; }
   local i p dest n=0 bad=0 stamp=$(date +%Y%m%d-%H%M%S)
   mkdir -p "$HOME/.Trash" || return 1
-  for i in {1..$#PROF_PATH}; do
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
     certs_stale $i || continue
     p=${PROF_PATH[i]}
     _cert_profile_ok "$p" || continue
@@ -2569,7 +2569,7 @@ certs_json() {
   print -rn -- ',"keychain_readable":'$( (( CERTS_KEYCHAIN_OK )) && print -n true || print -n false)
   print -rn -- ',"test_signing":'$( (( ${TESTSIGN:-0} )) && print -n true || print -n false)
   print -rn -- ',"problems":'$CERTS_PROBLEMS',"stale_profiles_kb":'$CERTS_STALE_KB',"identities":['
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     (( i > 1 )) && print -rn -- ,
     print -rn -- '{"sha1":'; _cert_j "${CERT_SHA1[i]}"; print -rn -- ',"name":'; _cert_j "${CERT_NAME[i]}"
     print -rn -- ',"kind":'; _cert_j "${CERT_KIND[i]}"; print -rn -- ',"team":'; _cert_j "${CERT_TEAM[i]}"
@@ -2581,14 +2581,14 @@ certs_json() {
   print -rn -- '],"intermediates":{"ok":'$( (( CERTS_WWDR_OK )) && print -n true || print -n false)',"missing":['
   sep=; for c in $CERTS_WWDR_MISSING; do print -rn -- $sep; _cert_j "$c"; sep=,; done
   print -rn -- '],"hint":'; _cert_j "$CERTS_WWDR_HINT"; print -rn -- ',"certificates":['
-  for i in {1..$#WWDR_NAME}; do
+  for (( i=1; i<=$#WWDR_NAME; i++ )); do
     (( i > 1 )) && print -rn -- ,
     print -rn -- '{"name":'; _cert_j "${WWDR_NAME[i]}"; print -rn -- ',"generation":'; _cert_j "${WWDR_GEN[i]}"
     print -rn -- ',"expires":'${WWDR_EXPIRES[i]:-0}',"keychain":'; _cert_j "${WWDR_KEYCHAIN[i]}"
     print -rn -- ',"status":'; _cert_j "${WWDR_STATUS[i]}"; print -rn -- '}'
   done
   print -rn -- ']},"profiles":['
-  for i in {1..$#PROF_PATH}; do
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
     (( i > 1 )) && print -rn -- ,
     print -rn -- '{"path":'; _cert_j "${PROF_PATH[i]}"; print -rn -- ',"name":'; _cert_j "${PROF_NAME[i]}"
     print -rn -- ',"uuid":'; _cert_j "${PROF_UUID[i]}"; print -rn -- ',"app_id":'; _cert_j "${PROF_APPID[i]}"
@@ -2609,7 +2609,7 @@ certs_report() {
   print "\n  ${C}${B}SIGNING IDENTITIES${N}"
   (( CERTS_KEYCHAIN_OK )) || print "    ${Y}Could not read the signing identities from the keychain.${N}"
   (( ${#CERT_SHA1} )) || print "    ${D}No Apple signing certificates found.${N}"
-  for i in {1..$#CERT_SHA1}; do
+  for (( i=1; i<=$#CERT_SHA1; i++ )); do
     _certs_mark ${CERT_STATUS[i]}
     (( CERT_EXPIRES[i] > 0 )) && when="expires $(_cert_date ${CERT_EXPIRES[i]})" || when="expiry unknown"
     (( CERT_EXPIRES[i] > 0 && CERT_EXPIRES[i] < EPOCHSECONDS )) && when="expired $(_cert_date ${CERT_EXPIRES[i]})"
@@ -2622,7 +2622,7 @@ certs_report() {
 
   print "\n  ${C}${B}APPLE INTERMEDIATE CERTIFICATES${N}"
   (( ${#WWDR_NAME} )) || print "    ${D}No Apple WWDR intermediate certificate found.${N}"
-  for i in {1..$#WWDR_NAME}; do
+  for (( i=1; i<=$#WWDR_NAME; i++ )); do
     _certs_mark ${${WWDR_STATUS[i]}/expired/info}
     line="$(fit "WWDR ${WWDR_GEN[i]}" 30) ${D}${WWDR_KEYCHAIN[i]} keychain, "
     [[ ${WWDR_STATUS[i]} == expired ]] && line+="expired $(_cert_date ${WWDR_EXPIRES[i]}); harmless${N}" \
@@ -2634,7 +2634,7 @@ certs_report() {
 
   print "\n  ${C}${B}PROVISIONING PROFILES${N}"
   (( ${#PROF_PATH} )) || print "    ${D}No provisioning profiles found.${N}"
-  for i in {1..$#PROF_PATH}; do
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
     _certs_mark ${PROF_STATUS[i]}
     (( PROF_EXPIRES[i] > 0 )) && when="$( (( PROF_EXPIRES[i] < EPOCHSECONDS )) && print -n expired || print -n expires) $(_cert_date ${PROF_EXPIRES[i]})" || when=
     line="$(fit "${PROF_NAME[i]}" 56) ${D}$(fit "$when" 20) ${(l:6:)$(human ${PROF_KB[i]})}${N}"
