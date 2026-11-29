@@ -40,6 +40,7 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean clean derived-old -o 14` | Uses 14 days instead of 30 for the age-based targets. |
 | `maclean leftovers -t` | Asks about each leftover folder and moves the ones you approve to the Trash. |
 | `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
+| `maclean certs` | Checks signing certificates, their private keys, Apple intermediates and provisioning profiles, with a hint for each problem. `--json` for scripts, `--test-signing` to try each key. See [docs/certificates.md](docs/certificates.md). |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
 | `maclean projects scan --json` | Discover project dependencies under configured roots. |
 | `maclean projects scan --all --json` | Search accessible mounted volumes for dependency directories. |
@@ -104,6 +105,7 @@ The full list, with the exact command each target runs, is in [docs/targets.md](
 | Android and Java | Gradle caches, old build-tools, old NDK versions `!`, system images no emulator uses `!` |
 | Python | uv, pip |
 | Other tools | Homebrew, Rust crates, Go build cache, unused Docker data `!` |
+| Certificates and profiles | Expired, orphaned and superseded provisioning profiles `!` (moved to the Trash; certificates are never removed) |
 | Apps and system | A downloaded VS Code update, logs older than 7 days, emptying the Trash `!` |
 | Leftovers | Folders in `~/Library` that match no installed app ([how it works](docs/leftovers.md)) |
 
@@ -134,6 +136,7 @@ Add your own in `~/.config/maclean/config.zsh`. See [docs/configuration.md](docs
 - [Targets](docs/targets.md): every target and the command it runs
 - [Configuration](docs/configuration.md): settings, profiles, the keep file and your own targets
 - [Projects](docs/projects.md) for dependency scans and reviewed cleanup
+- [Certificates](docs/certificates.md): code-signing checks, statuses, JSON and exit codes
 - [Scheduling](docs/scheduling.md): automatic cleaning with notifications
 - [Leftovers](docs/leftovers.md): how leftover detection works, and its limits
 - [Releasing](docs/releasing.md): how a release reaches GitHub and Homebrew

@@ -67,6 +67,14 @@ Android emulators themselves are not a target, because they hold your data. Dele
 | `go` | Go build cache | `go clean -cache` |
 | `docker` **!** | Stopped containers, unused networks, dangling images | `docker system prune -f` (Docker must be running) |
 
+## Certificates and profiles
+
+| ID | What | Command | After cleaning |
+|---|---|---|---|
+| `profiles-stale` **!** | Provisioning profiles that are expired, orphaned (no certificate with a private key on this Mac) or superseded (a newer profile with the same name and team exists), in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Developer/Xcode/UserData/Provisioning Profiles` | Moves those files to the Trash | Download a profile again in Xcode, or let automatic signing fetch it. Expiring and unreadable profiles are kept. |
+
+Certificates and private keys are never removed. `maclean certs` reports what is wrong with them and what to do. See [certificates.md](certificates.md).
+
 ## Apps
 
 | ID | What | Command |

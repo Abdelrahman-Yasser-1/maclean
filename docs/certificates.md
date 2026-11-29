@@ -1,0 +1,104 @@
+# Certificates and provisioning profiles
+
+`maclean certs` checks the code-signing setup that Xcode relies on and tells you, in one line per problem, what to do about it. It catches the problems that otherwise show up as a failed archive, such as `errSecInternalComponent`, an identity that looks valid but has no usable private key, or provisioning profiles left behind for a certificate that no longer exists.
+
+```sh
+maclean certs                  # grouped report with hints
+maclean certs --json           # machine-readable, schema 1
+maclean certs --test-signing   # also try signing with each identity (opt-in)
+```
+
+It is read-only. maclean never deletes, changes, imports or exports certificates or private keys. It never unlocks a keychain, never changes key access (`set-key-partition-list`) and never asks for a password. The only thing it can clean is provisioning profile files, through the `profiles-stale` target, and those go to the Trash.
+
+## What it checks
+
+### Signing identities
+
+maclean reads `security find-identity -p codesigning`, which lists every certificate that has a private key and the reason macOS rejects the invalid ones. It reads the certificates themselves from the login and System keychains (`security find-certificate -a -Z -p`) and gets their name, team and dates from `/usr/bin/openssl x509`. Apple developer certificates without a private key are listed too.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `ok` | Valid, with its private key | Nothing |
+| `expiring` | Expires within 30 days (`CERT_WARN_DAYS`) | Renew it in Xcode → Settings → Accounts → Manage Certificates |
+| `expired` | Past its end date (`CSSMERR_TP_CERT_EXPIRED`) | Create a new one in Xcode, then remove the old one in Keychain Access |
+| `revoked` | Apple revoked it (`CSSMERR_TP_CERT_REVOKED`) | Create a new certificate in Xcode |
+| `untrusted` | macOS doesn't trust the chain, usually because the Apple WWDR intermediate is missing | Install the intermediate from [apple.com/certificateauthority](https://www.apple.com/certificateauthority/) |
+| `no-key` | An Apple Development, Distribution or Developer ID certificate whose private key is not on this Mac | Import the `.p12` from the Mac that created it, or create a new certificate in Xcode. If a newer certificate with the same name works, this is a leftover you can remove in Keychain Access |
+| `duplicate` | An older certificate with the same name as a newer valid one. Xcode may pick either | Remove the older one in Keychain Access |
+| `not-apple` | Self-signed (made with Certificate Assistant) or issued by another CA. Fine for local tools, but it can't sign apps for devices or the App Store | Nothing, unless you expected Xcode to use it |
+| `key-unusable` | Only with `--test-signing`: signing failed with `errSecInternalComponent`, so the private key is damaged or inaccessible | Create a new certificate in Xcode, then download your profiles again |
+
+### Apple intermediate certificates
+
+maclean lists the "Apple Worldwide Developer Relations Certification Authority" certificates (G1 to G6) in the login and System keychains, and reports a problem when none is valid or when a certificate on your Mac was issued by a generation that isn't installed. Expired intermediates, such as the first generation that expired in 2023, are harmless. Apple root and intermediate certificates are never removed.
+
+### Provisioning profiles
+
+Profiles in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Developer/Xcode/UserData/Provisioning Profiles` are decoded with `security cms -D -i` and read with Python's `plistlib`.
+
+| Status | Meaning |
+|---|---|
+| `ok` | Valid, and at least one of its certificates has a private key on this Mac |
+| `expiring` | Expires within `CERT_WARN_DAYS`. Xcode renews automatically managed profiles |
+| `expired` | Past its expiration date |
+| `orphaned` | None of its certificates has a private key in your keychain, so it can't be used to sign on this Mac |
+| `superseded` | A newer profile (by creation date) with the same name and team exists |
+| `unreadable` | macOS can't decode the file |
+
+When the keychain can't be read, no profile is called orphaned. The same profile (same UUID) in both folders is not treated as superseded.
+
+## Testing that a key really works
+
+An identity can look valid in `security find-identity` while its private key is unusable, for example after a login password reset damaged the keychain item. `maclean certs --test-signing` copies `/usr/bin/true` into a private temporary folder and signs that copy with each valid identity (`codesign --force --sign <SHA-1> --timestamp=none`). A failure with `errSecInternalComponent` marks the identity `key-unusable`.
+
+This never runs unless you pass the flag, because macOS may show a keychain dialog asking to allow `codesign` to use the key. maclean doesn't answer it for you. The temporary copy is deleted afterwards.
+
+## Cleaning stale profiles
+
+```sh
+maclean clean profiles-stale -n   # show what would happen
+maclean clean profiles-stale      # move them to the Trash after one confirmation
+```
+
+`profiles-stale` moves expired, orphaned and superseded profiles to the Trash. Expiring and unreadable profiles are kept. It is marked **!**, so `a` in the picker, the `all-safe` profile and schedules never select it. Download a profile again in Xcode → Settings → Accounts → Download Manual Profiles, or let automatic signing fetch it.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Nothing needs attention (statuses `ok`, `expiring` and `not-apple` only) |
+| `3` | At least one problem: any other status, or a missing WWDR intermediate while Apple-issued certificates are present |
+| `1` or `2` | maclean itself failed, or the options were wrong |
+
+## JSON
+
+`maclean certs --json` prints one object. `schema` changes only when a field is removed or changes meaning. New fields may be added.
+
+```json
+{
+  "schema": 1, "version": "1.1.0", "generated": 1795960082, "warn_days": 30,
+  "keychain_readable": true, "test_signing": false, "problems": 2, "stale_profiles_kb": 32,
+  "identities": [
+    {"sha1": "1A2B…", "name": "Apple Development: Jane Appleseed (ABCDE12345)", "kind": "Apple Development",
+     "team": "ABCDE12345", "issued": 1792504082, "expires": 1824040082, "has_private_key": true,
+     "reason": "", "signing_test": "", "status": "ok", "hint": ""}
+  ],
+  "intermediates": {"ok": true, "missing": [], "hint": "",
+    "certificates": [{"name": "Apple Worldwide Developer Relations Certification Authority",
+                      "generation": "G3", "expires": 1898000000, "keychain": "System", "status": "ok"}]},
+  "profiles": [
+    {"path": "/Users/you/Library/…/0F1E….mobileprovision", "name": "Notes Ad Hoc", "uuid": "0F1E…",
+     "app_id": "ABCDE12345.com.example.notes", "team": "ABCDE12345", "created": 1792000000,
+     "expires": 1823000000, "kb": 16, "certificates": ["1A2B…"], "status": "superseded",
+     "hint": "A newer profile with the same name exists. Remove this one."}
+  ]
+}
+```
+
+Dates are Unix seconds, `0` when unknown. `signing_test` is empty unless `--test-signing` ran, then `passed`, `failed` or `key-unusable`. `maclean scan --json` is unchanged apart from listing the `profiles-stale` target.
+
+## For other front ends
+
+`certs_collect` fills parallel arrays without printing anything, so the interactive UI can render the same data. The full contract is in the comment at the top of the `certificates` section of the script: `CERT_SHA1 CERT_NAME CERT_KIND CERT_TEAM CERT_ISSUED CERT_EXPIRES CERT_KEY CERT_REASON CERT_SIGNTEST CERT_STATUS CERT_HINT`, `WWDR_NAME WWDR_GEN WWDR_EXPIRES WWDR_KEYCHAIN WWDR_STATUS`, `PROF_PATH PROF_NAME PROF_UUID PROF_APPID PROF_TEAM PROF_CREATED PROF_EXPIRES PROF_CERTS PROF_KB PROF_STATUS PROF_HINT`, and the summary values `CERTS_PROBLEMS CERTS_STALE_KB CERTS_KEYCHAIN_OK CERTS_WWDR_OK CERTS_WWDR_MISSING CERTS_WWDR_HINT`.
+
+`MACLEAN_DEMO=1` fills them with made-up data. `MACLEAN_SECURITY`, `MACLEAN_OPENSSL` and `MACLEAN_CODESIGN` point maclean at other binaries, which the tests in `tests/certs.zsh` use to run against fixtures.

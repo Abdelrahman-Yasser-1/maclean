@@ -60,6 +60,20 @@ Clean a profile: light, ios, android, web, python, all-safe or your own.
 Report disk use: biggest folders, Xcode archives, device backups, old
 downloads, big files and Time Machine local snapshots.
 .TP
+.B certs [\-\-json] [\-\-test\-signing]
+Check code signing: signing identities and their private keys, Apple WWDR
+intermediate certificates and provisioning profiles. Each problem comes with a
+one-line hint. Read-only: certificates and keys are never deleted, changed,
+imported or exported. With
+.BR \-\-json ,
+print a versioned object (schema 1). With
+.BR \-\-test\-signing ,
+also sign a temporary copy of /usr/bin/true with each valid identity to find
+private keys that fail with errSecInternalComponent; macOS may show a keychain
+dialog, so this only runs when asked. Exits 3 when problems are found.
+Stale provisioning profiles are moved to the Trash with
+.BR "maclean clean profiles-stale" .
+.TP
 .B profiles
 List profiles.
 .TP
@@ -107,7 +121,10 @@ Measure again instead of using sizes from the last 10 minutes.
 Show a macOS notification when cleaning finishes.
 .TP
 .B \-\-json
-Machine-readable output (scan only).
+Machine-readable output (scan, projects, certs).
+.TP
+.B \-\-test\-signing
+With certs: try signing with each valid identity. Never runs by default.
 .TP
 .B \-\-no\-color
 Plain output. Setting NO_COLOR has the same effect.
@@ -142,7 +159,7 @@ Quit without changing anything.
 .SH FILES
 .TP
 .I ~/.config/maclean/config.zsh
-Settings (AGE_DAYS, CACHE_TTL, SCHEDULE_PROFILE) and your own profiles.
+Settings (AGE_DAYS, CACHE_TTL, SCHEDULE_PROFILE, CERT_WARN_DAYS) and your own profiles.
 .TP
 .I ~/.config/maclean/keep
 Folder names never flagged as leftovers, one per line.
@@ -154,6 +171,8 @@ Extra cleanup targets. See docs/extending.md.
 Log of everything maclean cleaned.
 .SH EXIT STATUS
 0 on success, 1 on an error such as an unknown target, 2 on an unknown option.
+.B maclean certs
+exits 3 when it found a code-signing problem.
 .SH NOTES
 maclean refuses to run as root. It only touches folders in your home directory.
 .SH SEE ALSO

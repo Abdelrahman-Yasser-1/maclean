@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Code signing
+
+- `maclean certs [--json] [--test-signing]` checks signing identities, private keys, Apple WWDR intermediates and provisioning profiles, with a one-line hint for each problem. It exits 3 when problems are found. JSON uses `"schema":1`.
+- `--test-signing` (opt-in) signs a temporary copy of `/usr/bin/true` with each identity to catch keys that fail with `errSecInternalComponent`.
+- New careful target `profiles-stale` moves expired, orphaned and superseded provisioning profiles to the Trash. Certificates and keys are never touched.
+- `maclean doctor` has a Code signing summary. `CERT_WARN_DAYS` sets how early expiry warnings start (default 30).
+
 - Add cancellable whole-device dependency discovery with mounted-volume enumeration and permission reports.
 - Include node_modules in the TUI Smart Scan and offer preview and confirmed selected-project cleanup.
 - Refresh the terminal palette, navigation icons and seven-section menu, with ASCII and NO_COLOR support.

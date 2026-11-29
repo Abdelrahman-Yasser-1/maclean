@@ -27,6 +27,7 @@ AGE_DAYS=14              # "not used in N days" targets (default 30)
 CACHE_TTL=1800           # reuse measured sizes for 30 minutes (default 600 seconds)
 MIN_LEFTOVER_KB=10240    # only show leftovers over 10 MB (default 1 MB)
 SCHEDULE_PROFILE=ios     # profile that `maclean schedule` cleans (default light)
+CERT_WARN_DAYS=14        # `maclean certs` warns this many days before expiry (default 30)
 
 # Your own profiles: profile NAME target-id target-id ...
 profile morning derived-old npm yarn logs
