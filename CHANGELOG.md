@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Name Node dependency cleanup `node_modules` throughout the UI. `maclean node-modules` is the documented command; `maclean projects` remains compatible, including JSON fields and typed DELETE approval.
+- Add a sixth About tab (6, Tab/Shift-Tab and mouse) and `maclean about [--json]`: version, project links, license, installation path and author. Open or copy links; unknown contacts stay hidden, and demo mode never opens links. Content wraps and scrolls in small terminals.
+
 - Save every common Settings change immediately in a managed, atomic `settings.zsh` file, with shared validation and `maclean config` commands for listing, editing, resetting and managing folder lists.
 - Edit numbers and folders inside Settings, open the saved file in your Mac text editor, and reload external edits automatically. Advanced `config.zsh` remains supported; command-line options take precedence.
 
@@ -9,7 +12,7 @@
 
 ### Interactive app redesign
 
-- Five screens instead of seven: Overview, Clean up, Certificates, History and Settings, with a tab row (1–5, Tab, Shift-Tab, click) and one status bar that always shows the selection total and the keys that matter.
+- Six screens: Overview, Clean up, Certificates, History, Settings and About, with a tab row (1–6, Tab, Shift-Tab, click) and one status bar that always shows the selection total and the keys that matter.
 - Clean up is one selectable list of caches, project `node_modules`, leftovers and stale provisioning profiles, with filter chips, search, sort, collapse, info line and a details pane at 130+ columns. Smart Scan, Cleanup Targets, Projects and Automation are folded into it and into Settings.
 - Overlap is fixed instead of disclosed: a selected parent (DerivedData, Device support) includes its children, the two simulator cleanups exclude each other, and every total is deduplicated. Overview shows "You can free about X safely".
 - New Certificates screen: report-only certificate and intermediate health with "What to do", and stale provisioning profiles that join the selection and move to the Trash after review.

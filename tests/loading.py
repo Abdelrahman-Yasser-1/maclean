@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -15,9 +16,12 @@ from dashboard import Terminal, current_tab
 
 
 def slow_fixture(home, config):
+    # Each terminal owns a unique argv marker, even across concurrent suites.
+    duration = f"2.0{uuid.uuid4().int}"
+    (config / "sleep-marker").write_text(duration)
     (config / "targets.zsh").write_text(
-        """target "Test" slow-one "Slow test target" "" 'touch "$HOME/marker-one"' "" "" 'sleep 2; print 2048'\n"""
-        """target "Test" slow-two "Second slow target" "" 'touch "$HOME/marker-two"' "" "" 'sleep 2; print 4096'\n"""
+        f"""target "Test" slow-one "Slow test target" "" 'touch "$HOME/marker-one"' "" "" 'sleep {duration}; print 2048'\n"""
+        f"""target "Test" slow-two "Second slow target" "" 'touch "$HOME/marker-two"' "" "" 'sleep {duration}; print 4096'\n"""
     )
 
 
@@ -57,7 +61,7 @@ class LoadingTests(unittest.TestCase):
         self.assertEqual(current_tab(screen), "Overview")
         self.assertRegex(screen, r"Measuring sizes\s+\d+ of \d+")
         self.assertIn("Found", screen)
-        self.assertIn("Looking for projects", screen)
+        self.assertIn("Looking for node_modules", screen)
         self.assertIn("Checking code signing certificates", screen)
         self.assertIn("q Quit", screen.splitlines()[-1])
         screen = terminal.until(lambda s: "You can free about" in s)
@@ -78,11 +82,13 @@ class LoadingTests(unittest.TestCase):
     def test_quitting_stops_the_measuring_jobs(self):
         terminal, _ = self.start()
         terminal.until(lambda s: "Measuring sizes" in s)
-        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 2$"], capture_output=True).returncode, 0)
+        duration = (terminal.home / ".config/maclean/sleep-marker").read_text()
+        pattern = rf"^sleep {re.escape(duration)}$"
+        self.assertEqual(subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode, 0)
         terminal.send(b"q")
         self.assert_restored(terminal, {0})
         time.sleep(0.3)
-        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 2$"], capture_output=True).returncode, 1)
+        self.assertEqual(subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode, 1)
 
     def test_keys_typed_while_loading_never_reach_the_app(self):
         terminal, _ = self.start()

@@ -70,14 +70,14 @@ class NavigationTests(unittest.TestCase):
         terminal.press(b"2")
         for _ in range(3):
             screen = terminal.press(b"f")
-        self.assertIn("[Projects 1]", screen)
+        self.assertIn("[node_modules 1]", screen)
         self.assertIn("navigation-fixture", screen)
         screen = terminal.press(b"i")
         self.assertIn("navigation-fixture", screen)
         self.assertIn("Status", screen)
         self.assertIn("Checks", screen)
         screen = terminal.press(b"\x1b")
-        self.assertIn("[Projects 1]", screen)
+        self.assertIn("[node_modules 1]", screen)
 
     def test_certificate_rows_open_details_and_are_report_only(self):
         terminal = Terminal(self, 100, [], no_color=True)
@@ -98,7 +98,7 @@ class NavigationTests(unittest.TestCase):
         screen = terminal.settle()
         line = row(screen, "No ~/NoSuchProjects folder")
         self.assertTrue(line, screen)
-        self.assertIn("Choose where your projects are in Settings", line)
+        self.assertIn("Choose where to look for node_modules in Settings", line)
         self.assertNotIn("!", line)
         self.assertNotIn("Couldn't scan", screen)
         screen = terminal.press(b"G")
@@ -110,14 +110,14 @@ class NavigationTests(unittest.TestCase):
     def test_several_missing_project_folders_use_the_plural_wording(self):
         terminal = term(self, 110, roots_fixture("NoA", "NoB"))
         screen = terminal.settle()
-        self.assertIn("None of your project folders exist. Choose them in Settings", screen)
+        self.assertIn("None of your scan folders exist. Choose where to look for node_modules in Settings", screen)
 
     def test_missing_folder_next_to_a_scanned_one_shows_no_row(self):
         terminal = term(self, 110,
                         roots_fixture("HereProjects", "NoSuchProjects", create=("HereProjects",)))
         screen = terminal.settle()
         self.assertNotIn("No ~/", screen)
-        self.assertNotIn("None of your project folders", screen)
+        self.assertNotIn("None of your scan folders", screen)
         self.assertNotIn("Couldn't", screen)
 
     def test_existing_project_folder_shows_no_folder_row(self):

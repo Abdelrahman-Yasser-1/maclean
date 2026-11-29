@@ -13,7 +13,7 @@ expect() { (( checks++ )); if ! eval "$2"; then print -u2 -- "FAIL: $1"; (( fail
 expect 'NO_COLOR leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$RV ]]'
 PLAIN=1; unset NO_COLOR; ui_colors
 expect '--no-color leaves palette empty' '[[ -z $B$D$C$G$Y$R$N$RV ]]'
-expect 'five screens' '[[ ${#SCREENS} == 5 && $SCREENS[1] == Overview && $SCREENS[2] == "Clean up" && $SCREENS[3] == Certificates && $SCREENS[4] == History && $SCREENS[5] == Settings ]]'
+expect 'six screens' '[[ ${#SCREENS} == 6 && $SCREENS[1] == Overview && $SCREENS[2] == "Clean up" && $SCREENS[3] == Certificates && $SCREENS[4] == History && $SCREENS[5] == Settings && $SCREENS[6] == About ]]'
 expect 'no sidebar or blue left' '(( ! $+functions[ui_nav_icon] && ! $+functions[dashboard_render] && ! $+functions[mouse_buttons] )) && [[ -z ${UI_BLUE:-} ]]'
 UI_ASCII=1
 ui_icon cursor; expect 'ASCII cursor' '[[ $REPLY == ">" ]]'
@@ -51,9 +51,14 @@ B=$'\e[1m'; C=$'\e[36m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; D=$'\e[2m'; N=$'
 line_with() { local l; for l in "${frame[@]}"; do [[ $l == *$1* ]] && { REPLY=$l; return 0; }; done; REPLY=; return 1; }
 clean_render
 expect 'tab row shows the current tab in reverse video' '[[ ${frame[1]} == *$RV*"Clean up"* ]]'
-expect 'tabs are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" screen:1"* && ${(F)UI_MOUSE_HITS} == *" screen:5"* ]]'
+expect 'tabs are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" screen:1"* && ${(F)UI_MOUSE_HITS} == *" screen:5"* && ${(F)UI_MOUSE_HITS} == *" screen:6"* ]]'
 expect 'filter chips are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" filter:projects"* && ${(F)UI_MOUSE_HITS} == *" filter:profiles"* ]]'
 expect 'status hints are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" enter"* && ${(F)UI_MOUSE_HITS} == *" q"* ]]'
+expect 'cleanup chips and groups name node_modules' '[[ ${(F)frame} == *"node_modules 2"* && ${(F)frame} != *"Projects 2"* ]]'
+details_pairs p:1
+expect 'dependency details name the kind' '[[ $DP_KIND == node_modules ]]'
+overview_sample
+expect 'Overview counts owning projects explicitly' '[[ ${(F)OV_LOOK} == *"node_modules in 2 projects, 5 MB"* ]]'
 expect 'no ID column' '[[ ${(F)frame} != *derived-old* ]]'
 line_with 'Erase all simulators'
 expect 'careful rows say they delete data' '[[ $REPLY == *"! Deletes data"* ]]'
@@ -83,15 +88,75 @@ expect 'mouse never approves deletion' '[[ ${(F)UI_MOUSE_HITS} != *" DELETE"* &&
 UI_MOUSE_HITS=(); mouse_hit 1 1 5 1 y; mouse_hit 1 1 5 1 Y
 expect 'y can never become a hitbox' '(( ${#UI_MOUSE_HITS} == 0 ))'
 P_FILTER=projects; width=50; clean_render
-expect 'narrow Projects filter keeps Search entire Mac visible and clickable' '[[ ${(F)frame} == *"Search entire Mac"* && ${(F)UI_MOUSE_HITS} == *" m"* ]]'
+expect 'narrow node_modules filter keeps Search entire Mac visible and clickable' '[[ ${(F)frame} == *"Search entire Mac"* && ${(F)UI_MOUSE_HITS} == *" m"* ]]'
 P_FILTER=all
 for width in 150 100 80 60 45; do
-  for SCREEN in 1 2 3 4 5; do
+  for SCREEN in 1 2 3 4 5 6; do
     tui_render
     wide=0; for l in "${frame[@]}"; do ui_text "${l//$'\e'\[[0-9;]#m/}"; (( ${(m)#REPLY} > width )) && wide=1; done
     expect "screen $SCREEN fits $width columns" '(( ! wide && ${#frame} <= 30 ))'
   done
 done
+# Every tab has a complete, distinct hitbox, including the sixth tab.
+DRY=0
+for (( width=50; width<=150; width++ )); do
+  for SCREEN in 1 2 3 4 5 6; do
+    shell_begin; shell_header
+    for tab in 1 2 3 4 5 6; do
+      hit=
+      for box in "${UI_MOUSE_HITS[@]}"; do
+        parts=(${=box})
+        [[ ${parts[5]} == screen:$tab ]] && { hit=$box; break; }
+      done
+      parts=(${=hit})
+      expect "tab $tab is clickable at $width on screen $SCREEN" '[[ -n $hit ]] && (( parts[1] <= parts[3] && parts[3] <= width ))'
+    done
+  done
+done
+width=50; SCREEN=2; tui_render
+for label in '1 Overview' '2 Clean' '3 Certs' '4 Hist' '5 Set' '6 About'; do
+  expect "compact header keeps complete $label" '[[ ${frame[1]} == *"$label"* ]]'
+done
+# Full names take priority over decorative spacing and optional badges.
+for DRY in 0 1; do
+  for width in 65 74 75 80; do
+    (( DRY && width < 75 )) && continue
+    for SCREEN in 1 2 3 4 5 6; do
+      tui_render
+      for label in "${SCREENS[@]}"; do
+        expect "full $label fits at $width (dry=$DRY)" '[[ ${frame[1]} == *"$label"* ]]'
+      done
+    done
+  done
+done
+# Disk bars must shrink with the available width, independently of tab bands.
+SCREEN=1; DRY=0; previous=1000
+for width in 150 100 80 64 60 50 45 40; do
+  tui_render
+  line_with '% used'
+  plain=${REPLY//$'\e'\[[0-9;]#m/}
+  if [[ $plain =~ '([#.]+) +[0-9]+% used' ]]; then
+    bar_length=${#match[1]}
+    expect "disk bar shrinks at $width columns" '(( bar_length <= previous && (width >= 100 || bar_length < previous) ))'
+    previous=$bar_length
+  else
+    expect "disk bar is visible at $width columns" false
+  fi
+done
+# DRY RUN is a safety signal and wins over optional header content.
+DRY=1; DEMO=1
+for width in 150 100 80 60 50; do
+  for SCREEN in 1 2 3 4 5 6; do
+    tui_render
+    expect "DRY RUN remains visible at $width on screen $SCREEN" '[[ ${frame[1]} == *"DRY RUN"* ]]'
+    ui_text "${frame[1]//$'\e'\[[0-9;]#m/}"
+    expect "dry header fits $width columns" '(( ${(m)#REPLY} <= width ))'
+    for tab in 1 2 3 4 5 6; do
+      expect "dry header keeps tab $tab at $width" '[[ ${(F)UI_MOUSE_HITS} == *" screen:$tab"* ]]'
+    done
+  done
+done
+DRY=0; DEMO=0
 width=100
 mkdir -p ${HISTORY_FILE:h}
 today=$(date '+%Y-%m-%d')
@@ -116,7 +181,7 @@ KEY=enter; settings_key; MSG=
 SCREEN=3; tui_render
 expect 'certificates show what to do and never offer removal' '[[ ${(F)frame} == *"What to do"* && ${(F)frame} == *"never removes them"* ]]'
 NO_COLOR=1; ui_colors; UI_ASCII=1
-for SCREEN in 1 2 3 4 5; do
+for SCREEN in 1 2 3 4 5 6; do
   tui_render
   expect "plain screen $SCREEN carries no color escapes" '[[ ${(F)frame} != *$'"'"'\e'"'"'* ]]'
   expect "ASCII screen $SCREEN carries no unicode" '[[ ${(F)frame} != *[^[:ascii:]]* ]]'
@@ -124,7 +189,7 @@ done
 SCREEN=2; tui_render
 expect 'NO_COLOR current tab uses brackets' '[[ ${frame[1]} == *"[Clean up]"* ]]'
 # Header: DEMO goes before free space, and separators are real dots.
-width=82; height=30; DEMO=1; SCREEN=2; tui_render
+width=90; height=30; DEMO=1; SCREEN=2; tui_render
 expect 'header keeps free space, drops DEMO first' '[[ ${frame[1]} == *"1.0 GB free"* && ${frame[1]} != *DEMO* ]]'
 width=150; tui_render
 expect 'wide header shows both, joined by a real separator' '[[ ${frame[1]} == *"1.0 GB free | DEMO"* && ${(F)frame} != *'"'"'$dot'"'"'* ]]'
@@ -139,10 +204,10 @@ T_KB[2]=2000; T_SEL=(0 0 0 0)
 PROJECT_SCAN_ROOTS=("$HOME/Projects/a-long-folder-name"); width=100; SCREEN=5; tui_render
 expect 'settings say changes are saved' '[[ ${(F)frame} == *"Changes are saved in"* ]]'
 line_with 'Folders to scan'
-expect 'settings value never runs into its note' '[[ $REPLY == *"name  Where maclean looks for projects"* ]]'
+expect 'settings value never runs into its note' '[[ $REPLY == *"name  Where maclean looks for node_modules"* ]]'
 PROJECT_SCAN_ROOTS=("$HOME/Projects/name|with-pipe"); tui_render
 line_with 'Folders to scan'
-expect 'literal pipe in folder names stays in the value column' '[[ $REPLY == *"name|with-pipe  Where maclean looks for projects"* ]]'
+expect 'literal pipe in folder names stays in the value column' '[[ $REPLY == *"name|with-pipe  Where maclean looks for node_modules"* ]]'
 # Certificates below 80 columns keep a date; Overview counts only certificates.
 CERTS_WWDR_HINT='Missing the WWDR G4 intermediate.'; CERTS_KEYCHAIN_OK=0
 width=60; SCREEN=3; tui_render

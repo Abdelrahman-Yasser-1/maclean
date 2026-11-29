@@ -29,6 +29,48 @@ TTY=/dev/tty
 PY=/usr/bin/python3
 DEMO=${MACLEAN_DEMO:-0}
 
+# All About content lives here. Unknown contacts stay hidden until filled in.
+typeset -ga ABOUT_LABEL ABOUT_TEXT ABOUT_URL ABOUT_GROUP ABOUT_CREDIT
+about_entries() {
+  local label value url group installed=${commands[maclean]:-${MACLEAN_SELF:-$0}} prefix=${HOMEBREW_PREFIX:-}
+  ABOUT_LABEL=() ABOUT_TEXT=() ABOUT_URL=() ABOUT_GROUP=() ABOUT_CREDIT=()
+  ABOUT_AUTHOR='Abdelrahman Yasser'
+  ABOUT_DESCRIPTION='Reclaim disk space on macOS: developer caches, simulators, node_modules, app leftovers and code signing checks.'
+  if [[ -z $prefix ]]; then
+    case $installed in /opt/homebrew/*) prefix=/opt/homebrew ;; /usr/local/*) prefix=/usr/local ;; esac
+  fi
+  [[ -n $prefix && $installed == $prefix/* ]] && installed+=' (Homebrew)'
+  while IFS='|' read -r group label value url; do
+    [[ $value == TODO ]] && continue
+    [[ $group == Credit ]] && { ABOUT_CREDIT+=("$value"); continue; }
+    [[ $value == @installed ]] && value=$installed
+    ABOUT_GROUP+=("$group") ABOUT_LABEL+=("$label") ABOUT_TEXT+=("$value") ABOUT_URL+=("$url")
+  done <<'TABLE'
+Project|Source code|github.com/Abdelrahman-Yasser-1/maclean|https://github.com/Abdelrahman-Yasser-1/maclean
+Project|Report a problem|github.com/Abdelrahman-Yasser-1/maclean/issues|https://github.com/Abdelrahman-Yasser-1/maclean/issues
+Project|Releases|github.com/Abdelrahman-Yasser-1/maclean/releases|https://github.com/Abdelrahman-Yasser-1/maclean/releases
+Project|License|MIT|
+Project|Installed at|@installed|
+Author|Email|abdelrahman.yasser.365@gmail.com|
+Author|Phone|+201019347297|
+Author|LinkedIn|linkedin.com/in/abdelrahman-yasser-346491197|https://www.linkedin.com/in/abdelrahman-yasser-346491197/
+Author|GitHub|github.com/Abdelrahman-Yasser-1|https://github.com/Abdelrahman-Yasser-1
+Author|Portfolio|TODO|
+Credit|Full|Thoughtfully crafted by Abdelrahman Yasser|
+Credit|Short|Crafted by Abdelrahman Yasser|
+Credit|Minimal|by Abdelrahman Yasser|
+TABLE
+  local i
+  for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+    case ${ABOUT_LABEL[i]} in
+      Email) ABOUT_URL[i]=mailto:${ABOUT_TEXT[i]} ;;
+      Phone) ABOUT_URL[i]=tel:${ABOUT_TEXT[i]} ;;
+    esac
+  done
+}
+# Preserve the invocation path: zsh's $0 inside a function is its function name.
+MACLEAN_SELF=$0
+
 # Built-in defaults; change common settings with Settings or `maclean config`.
 PROJECT_SCAN_ROOTS=("$HOME/Projects")
 PROJECT_SCAN_MAX_DEPTH=6
@@ -78,11 +120,12 @@ ${B}Usage${N}
   maclean schedule weekly|daily|monthly|off|status|run
                                  clean a profile automatically (default: $SCHEDULE_PROFILE)
   maclean update [--check]       update maclean to the latest release
-  maclean projects [scan]        discover project dependencies
-  maclean projects clean --path PROJECT
+  maclean node-modules [scan]    discover node_modules (projects still works)
+  maclean node-modules clean --path PROJECT
                                  review dependency cleanup for one project
   maclean config [list|get|set|add|remove|reset|path|edit]
                                  view and save settings
+  maclean about [--json]         version, project links and author
   maclean history                what maclean cleaned before
   maclean version | help
 
@@ -149,6 +192,8 @@ while (( $# )); do
   shift
 done
 
+[[ $CMD == node-modules ]] && CMD=projects
+
 if [[ -n $PPATH_OPT$PROOT_OPT$PTYPE_OPT && $CMD != projects ]]; then
   bad_opt "--path, --root and --type apply to projects"
 fi
@@ -174,10 +219,10 @@ age_days|AGE_DAYS|int|1|3650|30|DerivedData, device support and simulators|Age f
 cache_minutes|CACHE_TTL|int|0|1440|10|Reuse measured sizes this long; r measures again|Remember sizes for|Cleaning|0 5 10 30 60
 min_leftover_mb|MIN_LEFTOVER_KB|int|0|102400|1|Hide app leftovers smaller than this|Smallest leftover|Cleaning|1 10 50 100
 schedule_profile|SCHEDULE_PROFILE|choice|||light|Profile used by automatic cleanup|Cleanup profile|Schedule|
-scan_root|PROJECT_SCAN_ROOTS|list|||~/Projects|Where maclean looks for projects with node_modules|Folders to scan|Projects|
-scan_depth|PROJECT_SCAN_MAX_DEPTH|int|1|20|6|How many folders deep to look for projects|How deep|Projects|2 4 6 8 10
-project_inactive_days|PROJECT_INACTIVE_DAYS|int|0|3650|60|Projects changed more recently keep their node_modules|Projects unused for|Projects|14 30 60 90 180
-protected_path|PROJECT_PROTECTED_PATHS|list||||Projects in these folders are never cleaned|Protected folders|Projects|
+scan_root|PROJECT_SCAN_ROOTS|list|||~/Projects|Where maclean looks for node_modules|Folders to scan|node_modules|
+scan_depth|PROJECT_SCAN_MAX_DEPTH|int|1|20|6|How many folders deep to look for node_modules|How deep|node_modules|2 4 6 8 10
+project_inactive_days|PROJECT_INACTIVE_DAYS|int|0|3650|60|Projects changed more recently keep their node_modules|Unused for|node_modules|14 30 60 90 180
+protected_path|PROJECT_PROTECTED_PATHS|list||||node_modules in these folders are never removed|Protected folders|node_modules|
 cert_warn_days|CERT_WARN_DAYS|int|1|365|30|Warn this long before a certificate or profile expires|Warn before expiry|Certificates|7 14 30 60
 mouse|UI_MOUSE|bool|||on|Click rows, tabs and key hints|Mouse|Display|
 symbols|UI_ICONS|choice|||auto|ASCII is for terminals that can't show symbols|Symbols|Display|
@@ -1342,17 +1387,17 @@ cmd_update() {
 }
 
 # ----------------------------------------------------------------- picker --
-# The interactive UI. Five screens (Overview, Clean up, Certificates, History,
-# Settings) share one shell: a tab row, two rules and a status bar with the
+# The interactive UI. Six screens (Overview, Clean up, Certificates, History,
+# Settings, About) share one shell: a tab row, two rules and a status bar with the
 # selection total and clickable key hints. Details, review, help, profiles and
 # the whole-Mac search are overlays drawn in the same shell. Rendering reads
 # the last measurement only and never scans or removes anything. Nothing is
 # removed until the paged review accepts a typed y; a project's node_modules
 # also needs a typed DELETE.
-typeset -ga SCREENS=(Overview 'Clean up' Certificates History Settings)
-typeset -ga SCREENS_SHORT=(Overview Clean Certs History Settings)
+typeset -ga SCREENS=(Overview 'Clean up' Certificates History Settings About)
+typeset -ga SCREENS_SHORT=(Overview Clean Certs History Settings About)
 typeset -ga CLEAN_FILTERS=(all safe careful projects leftovers profiles selected)
-typeset -gA CLEAN_FILTER_LABEL=(all All safe Safe careful Careful projects Projects
+typeset -gA CLEAN_FILTER_LABEL=(all All safe Safe careful Careful projects node_modules
   leftovers Leftovers profiles Profiles selected Selected)
 # Overlap is fixed instead of disclosed: a selected parent already includes its
 # children, and the two simulator cleanups act on the same devices, so only one
@@ -1487,7 +1532,18 @@ wrap_text() {  # width hang text -> WRAP: word-wrapped lines, later lines indent
 
 # One function sets every width-dependent choice for a frame.
 ui_layout() {
-  LY_TABS=full; (( W < 71 )) && LY_TABS=short; (( W < 50 )) && LY_TABS=current
+  # Reserve the safety badge before choosing a tab band. Optional badges use
+  # only the space left over after tabs and DRY RUN.
+  LY_TAB_W=$(( W - (${DRY:-0} ? 10 : 0) ))
+  # App prefix, separators and active-tab brackets/padding, plus label cells.
+  local label
+  LY_FULL_W=$(( 10 + ${#SCREENS} - 1 + 2 ))
+  for label in "${SCREENS[@]}"; do (( LY_FULL_W += ${(m)#label} )); done
+  LY_TABS=full
+  (( LY_TAB_W < LY_FULL_W )) && LY_TABS=short
+  (( LY_TAB_W < 60 )) && LY_TABS=compact
+  (( LY_TAB_W < 50 )) && LY_TABS=numbers
+  (( W < 50 )) && LY_TABS=current
   LY_BAR=10; (( W < 100 )) && LY_BAR=6; (( W < 80 )) && LY_BAR=0
   LY_BADGE=16; (( W < 80 )) && LY_BADGE=13; (( W < 50 )) && LY_BADGE=0
   LY_PANE=0; (( W >= 130 )) && LY_PANE=38
@@ -1650,7 +1706,7 @@ sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
       fi
       for (( j=1; j<=$#P_PATH; j++ )); do
         if (( ${P_SELECTED[j]:-0} )); then
-          P_SELECTED[j]=0; say "$Y" "Projects are cleaned one at a time. Switched to ${P_NAME[i]}."
+          P_SELECTED[j]=0; say "$Y" "node_modules folders are cleaned one at a time. Switched to ${P_NAME[i]}."
         fi
       done
       P_SELECTED[i]=1 ;;
@@ -1776,30 +1832,36 @@ shell_header() {  # LN: app name, tabs (hitboxes screen:N) and free space on the
   case $LY_TABS in
     full)
       ln_put "$B" " maclean"; ln_put "" "  "
-      for (( i=1; i<=5; i++ )); do
+      for (( i=1; i<=${#SCREENS}; i++ )); do
         x=$(( LNW + 1 ))
         if (( i == ${SCREEN:-1} )); then
           if [[ -n $RV ]]; then ln_put "$C$B$RV" " ${SCREENS[i]} "; else ln_put "$B" "[${SCREENS[i]}]"; fi
-        else ln_put "" " ${SCREENS[i]} "; fi
+        elif (( LY_TAB_W >= LY_FULL_W + 2 * (${#SCREENS} - 1) )); then
+          ln_put "" " ${SCREENS[i]} "
+        else ln_put "" "${SCREENS[i]}"; fi
         mouse_hit $x 1 $LNW 1 "screen:$i"
-        (( i < 5 )) && ln_put "" " "
+        (( i < ${#SCREENS} )) && ln_put "" " "
       done ;;
-    short)
-      if (( W >= 64 )); then ln_put "$B" " maclean"; ln_put "" "  "; else ln_put "" " "; fi
-      for (( i=1; i<=5; i++ )); do
-        x=$(( LNW + 1 )); label="$i ${SCREENS_SHORT[i]}"
+    short|compact|numbers)
+      if (( LY_TAB_W >= 68 )); then ln_put "$B" " maclean"; ln_put "" "  "; else ln_put "" " "; fi
+      for (( i=1; i<=${#SCREENS}; i++ )); do
+        x=$(( LNW + 1 )); label=${SCREENS_SHORT[i]}
+        if [[ $LY_TABS == compact ]]; then
+          case $i in 4) label=Hist ;; 5) label=Set ;; esac
+        fi
+        if [[ $LY_TABS == numbers ]]; then label=$i; else label="$i $label"; fi
         if (( i == ${SCREEN:-1} )); then
           if [[ -n $RV ]]; then ln_put "$C$B$RV" " $label "; else ln_put "$B" "[$label]"; fi
         else ln_put "" "$label"; fi
         mouse_hit $x 1 $LNW 1 "screen:$i"
-        (( i < 5 )) && ln_put "" " "
+        (( i < ${#SCREENS} )) && ln_put "" " "
       done ;;
     *)
       ln_put "$B" " maclean"; ln_put "" "  "
       ui_icon prev; x=$(( LNW + 1 )); ln_put "$C" "$REPLY"; mouse_hit $x 1 $LNW 1 backtab
       ln_put "$B" " ${SCREENS[${SCREEN:-1}]} "
       ui_icon next; x=$(( LNW + 1 )); ln_put "$C" "$REPLY"; mouse_hit $x 1 $LNW 1 tab
-      (( W >= 46 )) && ln_put "$D" "  1-5" ;;
+      (( W >= 46 )) && ln_put "$D" "  1-6" ;;
   esac
   # Right side. When room runs out DEMO goes first, then free space; DRY RUN stays.
   hum ${DISK_FREE:-0}; (( ${DISK_FREE:-0} > 0 )) && right+=("free:$REPLY free")
@@ -1811,7 +1873,10 @@ shell_header() {  # LN: app name, tabs (hitboxes screen:N) and free space on the
     text=${(pj:$sep:)${right[@]#*:}}
     rw=${(m)#text}
     (( LNW + 2 + rw + 1 <= W )) && break
-    drop=${right[(i)demo:*]}; (( drop > ${#right} )) && drop=1
+    drop=${right[(i)demo:*]}
+    (( drop > ${#right} )) && drop=${right[(i)free:*]}
+    # DRY RUN is never eligible for removal.
+    (( drop <= ${#right} )) || break
     right[drop]=()
   done
   (( ${#right} )) || return 0
@@ -1874,13 +1939,31 @@ shell_status() {  # LN: selection or message on the left, key hints on the right
   done
 }
 
+shell_bottom_rule() {  # LN: centered credit, with a hitbox on its text only
+  local n=$(( W - 2 )) text credit= glyph left right
+  (( ${#ABOUT_CREDIT} )) || about_entries
+  for text in "${ABOUT_CREDIT[@]}"; do
+    ui_text "$text"; text=$REPLY
+    (( ${(m)#text} + 10 <= n )) && { credit=$text; break; }
+  done
+  ui_icon rule; glyph=$REPLY
+  if [[ -n $credit ]]; then
+    left=$(( (n - ${(m)#credit} - 2) / 2 ))
+    right=$(( n - ${(m)#credit} - 2 - left ))
+    LN=" ${D}${(pl:left::$glyph:)} $credit ${(pl:right::$glyph:)}${N}"
+    mouse_hit $(( left + 3 )) $(( H - 1 )) $(( left + 2 + ${(m)#credit} )) $(( H - 1 )) screen:6
+  else
+    LN=" ${D}${(pl:n::$glyph:)}${N}"
+  fi
+}
+
 shell_paint() {  # the frame's hitboxes survive this paint (paint clears them otherwise)
   local -a out; local k n=$(( W - 2 )) rule UI_MOUSE_FRAME=1
   shell_header; out+=("$LN")
   ui_icon rule; rule=" ${D}${(pl:n::$REPLY:)}${N}"
   out+=("$rule")
   for (( k=1; k<=LY_BODY; k++ )); do out+=("${BODY[k]}"); done
-  out+=("$rule")
+  shell_bottom_rule; out+=("$LN")
   shell_status; out+=("$LN")
   MSG= MSG_STYLE=
   paint "${out[@]}"
@@ -1948,11 +2031,11 @@ overview_sample() {  # SAFE_TOTAL_KB, OV_CATS ("kb:group", biggest first) and OV
   for (( i=1; i<=$#P_PATH; i++ )); do [[ -n ${P_DEP[i]} ]] && (( n++, kb += P_KB[i] > 0 ? P_KB[i] : 0 )); done
   if [[ ${P_SCAN_STATUS:-} == missing && ${P_SCAN_MODE:-configured} == configured ]]; then
     ui_home "${PROJECT_SCAN_ROOTS[1]}"
-    if (( ${#PROJECT_SCAN_ROOTS} == 1 && ${#REPLY} <= 30 )); then OV_LOOK+=("scanroot|0|No $REPLY folder. Choose where your projects are in Settings|Settings")
-    else OV_LOOK+=("scanroot|0|None of your project folders exist. Choose them in Settings|Settings"); fi
+    if (( ${#PROJECT_SCAN_ROOTS} == 1 && ${#REPLY} <= 30 )); then OV_LOOK+=("scanroot|0|No $REPLY folder. Choose where to look for node_modules in Settings|Settings")
+    else OV_LOOK+=("scanroot|0|None of your scan folders exist. Choose where to look for node_modules in Settings|Settings"); fi
   elif [[ ${P_SCAN_STATUS:-} == failed && ${P_SCAN_MODE:-configured} == configured ]]; then
     OV_LOOK+=("scanreport|1|Couldn't read ${PROJECT_SCOPE:-your project folders}${P_SCAN_WHY:+ ($P_SCAN_WHY)}|Scan report")
-  elif (( n )); then hum $kb; OV_LOOK+=("projects|0|$n project$( (( n > 1 )) && print -n s) $( (( n > 1 )) && print -n have || print -n has) node_modules, $REPLY|Clean up"); fi
+  elif (( n )); then hum $kb; OV_LOOK+=("projects|0|node_modules in $n project$( (( n > 1 )) && print -n s), $REPLY|Clean up"); fi
   (( OV_CUR > ${#OV_LOOK} )) && OV_CUR=${#OV_LOOK}
   return 0
 }
@@ -2128,7 +2211,7 @@ clean_group() {  # key -> REPLY group id, REPLY2 its title
 }
 clean_group_title() {
   case $1 in
-    __projects) REPLY=Projects ;;
+    __projects) REPLY=node_modules ;;
     __leftovers) REPLY='Leftovers from deleted apps' ;;
     __profiles) REPLY='Provisioning profiles' ;;
     *) REPLY=$1 ;;
@@ -2380,10 +2463,10 @@ clean_empty() {  # REPLY: message for an empty list
   local scope=${PROJECT_SCOPE:-your project folders}
   if [[ -n $P_QUERY ]]; then REPLY="Nothing matches \"$P_QUERY\".  esc Clear search"
   elif [[ $P_FILTER == projects ]]; then
-    if [[ ${P_SCAN_STATUS:-} == cancelled ]]; then REPLY="Search stopped. Showing projects from $scope only."
-    elif [[ ${P_SCAN_STATUS:-} == missing ]]; then REPLY="No project folder to scan yet. Choose where your projects are in Settings (5)."
+    if [[ ${P_SCAN_STATUS:-} == cancelled ]]; then REPLY="Search stopped. Showing node_modules from $scope only."
+    elif [[ ${P_SCAN_STATUS:-} == missing ]]; then REPLY="No scan folder yet. Choose where to look for node_modules in Settings (5)."
     elif [[ ${P_SCAN_STATUS:-} == failed ]]; then project_scan_error; REPLY=$REPLY
-    else REPLY="No projects with node_modules in $scope.  m Search entire Mac   5 Settings"; fi
+    else REPLY="No node_modules in $scope.  m Search entire Mac   5 Settings"; fi
   elif [[ $P_FILTER == selected ]]; then REPLY='Nothing selected yet. Space selects, a selects all safe caches.'
   elif [[ $P_FILTER == all ]] && (( ! ${CL_N[all]:-0} )); then REPLY='Nothing to clean. Your caches are already small.'
   else REPLY="Nothing in ${CLEAN_FILTER_LABEL[$P_FILTER]} right now."; fi
@@ -2447,9 +2530,9 @@ clean_render() {
     BODY+=("")
     if [[ $P_FILTER == projects && ${P_SCAN_STATUS:-} != (failed|missing) ]]; then
       if [[ ${P_SCAN_MODE:-configured} == all ]]; then
-        body_text "$D" "  Searched the entire Mac. Each project is checked again when you review it. v Scan report"
+        body_text "$D" "  Searched the entire Mac. node_modules is checked again when you review it. v Scan report"
       else
-        body_text "$D" "  Looked in ${PROJECT_SCOPE:-~/Projects}, up to $PROJECT_SCAN_MAX_DEPTH folders deep. Press m to search the entire Mac."
+        body_text "$D" "  Looked in ${PROJECT_SCOPE:-~/Projects}, up to $PROJECT_SCAN_MAX_DEPTH folders deep. Press m to search the entire Mac for node_modules."
       fi
       if [[ $focus == p:* ]]; then info_text $focus; body_text "" "  $REPLY"; fi
     elif [[ -n $focus && $focus != h:* ]]; then
@@ -2519,6 +2602,7 @@ picker_search() {
     clean_render
     read_key
     case $KEY in
+      screen:6) PAGES_KEY=$KEY; return ;;
       enter) return ;;
       esc) P_QUERY=$original; return ;;
       backspace) P_QUERY=${P_QUERY[1,-2]} ;;
@@ -2724,7 +2808,7 @@ details_pairs() {  # key -> DP ("label<TAB>value", value lines split by newline)
         DP+=("ID	${T_ID[i]}")
       fi ;;
     p:*)
-      DP_TITLE=${P_NAME[i]} DP_KIND=Project
+      DP_TITLE=${P_NAME[i]} DP_KIND=node_modules
       if (( ${P_KB[i]:--1} < 0 )); then v='unknown'; else hum ${P_KB[i]}; v="$REPLY of node_modules"; fi
       ui_home "${P_PATH[i]}"
       DP+=("Size	$v" "Folder	$REPLY" "Package tool	${P_MANAGER[i]}")
@@ -2844,7 +2928,7 @@ help_overlay() {
 
 help_src() {
   local -a k=(
-    '1-5' 'Go to screen 1 to 5'
+    '1-6' 'Screens 1 to 6 (6 About)'
     'tab  shift-tab' 'Next or previous screen'
     'up down  j k' 'Move the cursor'
     'pgup pgdn  g G' 'Page, or jump to start or end'
@@ -2856,7 +2940,7 @@ help_src() {
     '/' 'Search in Clean up'
     'f  F' 'Next or previous filter'
     's' 'Sort by size, name or kind'
-    'c' 'Collapse or expand a group'
+    'c' 'Collapse group; About: copy'
     'a' 'Select all safe caches'
     'n' 'Clear the selection'
     'p' 'Add a profile'
@@ -2885,7 +2969,7 @@ help_src() {
     for (( i=1; i<=${#k}/2; i++ )); do PAGE_SRC+=("n	18	  ${(r:15:)k[2*i-1]} ${k[2*i]}"); done
   fi
   PAGE_SRC+=("" "d	2	  $note" "" "h	2	  Safety"
-    "n	2	  Nothing is removed until you read the whole review and type y. Project folders also need DELETE typed. \"! Deletes data\" items are never selected for you. Leftovers and profiles go to the Trash. Certificates are never removed.")
+    "n	2	  Nothing is removed until you read the whole review and type y. node_modules folders also need DELETE typed. \"! Deletes data\" items are never selected for you. Leftovers and profiles go to the Trash. Certificates are never removed.")
 }
 
 # Profiles add their safe targets (parents only). Careful ones are never added.
@@ -2916,6 +3000,7 @@ tui_profile() {
     shell_paint
     read_key
     case $KEY in
+      screen:6) PAGES_KEY=$KEY; return ;;
       profile:<->) i=${KEY#profile:}; (( i>=1 && i<=${#names} )) || continue; pos=$i; break ;;
       up|k|mousewheelup) (( pos > 1 )) && (( pos-- )) ;;
       down|j|mousewheeldown) (( pos < $#names )) && (( pos++ )) ;;
@@ -2985,7 +3070,7 @@ review_src() {
     summary="You're about to free about $size from $n item$( (( n > 1 )) && print -n s)"
     (( unknown )) && summary+=", plus $unknown not measured yet"
     summary+='.'
-  else summary='Only one project is selected.'; fi
+  else summary='Only one node_modules folder is selected.'; fi
   if (( DRY )); then summary+=' Dry run: nothing will be changed.'
   else summary+=' Nothing happens until you press y.'; fi
   PAGE_SRC+=("n	2	  $summary" "")
@@ -3010,7 +3095,7 @@ review_src() {
     done
   fi
   if (( ${#proj} )); then
-    PAGE_SRC+=("" "h	2	  Separate approval: one project")
+    PAGE_SRC+=("" "h	2	  Separate approval (node_modules)")
     for key in $proj; do review_item $key project; done
   fi
   REVIEW_GO="y Clean up $n item$( (( n != 1 )) && print -n s) (type y)"
@@ -3577,6 +3662,128 @@ history_key() {
   esac
 }
 
+# ------------------------------------------------------------------ about --
+_open_url() { "${MACLEAN_OPEN:-open}" "$1"; }
+
+cmd_about() {
+  (( ${#ARGS} == 0 )) || { print -u2 'maclean: usage: about [--json]'; return 2; }
+  about_entries
+  local i group= sep=
+  if (( JSON )); then
+    print -rn -- '{"schema":1,"version":'; _cert_j "$VERSION"
+    print -rn -- ',"description":'; _cert_j "$ABOUT_DESCRIPTION"
+    print -rn -- ',"author":'; _cert_j "$ABOUT_AUTHOR"
+    print -rn -- ',"entries":['
+    for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+      print -rn -- "$sep"'{"label":'; _cert_j "${ABOUT_LABEL[i]}"
+      print -rn -- ',"text":'; _cert_j "${ABOUT_TEXT[i]}"
+      print -rn -- ',"url":'; _cert_j "${ABOUT_URL[i]}"
+      print -rn -- '}'; sep=,
+    done
+    print ']}'
+  else
+    local columns=${COLUMNS:-80} line
+    local -a size
+    if [[ -t 1 ]]; then
+      size=(${=$(stty size 2>/dev/null)})
+      (( ${size[2]:-0} > 0 )) && columns=${size[2]}
+    fi
+    (( columns > 0 )) || columns=80
+    print -r -- "maclean $VERSION"
+    wrap_text $columns 0 "$ABOUT_DESCRIPTION"
+    for line in "${WRAP[@]}"; do print -r -- "$line"; done
+    for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+      if [[ ${ABOUT_GROUP[i]} != $group ]]; then
+        group=${ABOUT_GROUP[i]}
+        print
+        if [[ $group == Author ]]; then print -r -- "Made by $ABOUT_AUTHOR"; else print -r -- "$group"; fi
+      fi
+      ui_text "${ABOUT_TEXT[i]}"
+      printf '  %-18s %s\n' "${ABOUT_LABEL[i]}" "$REPLY"
+    done
+  fi
+}
+
+about_open() {
+  local i=${ABOUT_CUR:-1} url=${ABOUT_URL[${ABOUT_CUR:-1}]} value=${ABOUT_TEXT[${ABOUT_CUR:-1}]}
+  [[ -n $url ]] || return 0
+  if (( DEMO )); then say "" "Demo mode: would open $url"; return 0; fi
+  if ! _open_url "$url"; then say "$Y" "Couldn't open $value."; return 1; fi
+  case $url in
+    mailto:*) say "$G" "Opened a new email to $value" ;;
+    tel:*) say "$G" "Calling $value with FaceTime (or the default phone app)." ;;
+    *) say "$G" "Opened $value in your browser." ;;
+  esac
+}
+
+about_render() {
+  shell_begin || return 0
+  about_entries
+  local i j group= marker style line first last n=${ABOUT_CUR:-1}
+  local -a rows owners
+  rows=("" "maclean $VERSION") owners=(0 0)
+  wrap_text $(( W - 4 )) 0 "$ABOUT_DESCRIPTION"
+  for line in "${WRAP[@]}"; do rows+=("$line"); owners+=(0); done
+  for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+    if [[ ${ABOUT_GROUP[i]} != $group ]]; then
+      group=${ABOUT_GROUP[i]}
+      rows+=(""); owners+=(0)
+      if [[ $group == Author ]]; then rows+=("Made by $ABOUT_AUTHOR"); else rows+=("$group"); fi
+      owners+=(0)
+    fi
+    printf -v line '%-18s %s' "${ABOUT_LABEL[i]}" "${ABOUT_TEXT[i]}"
+    if [[ -n ${ABOUT_URL[i]} && ${ABOUT_LABEL[i]} == 'Source code' ]]; then line+='  opens in your browser'; fi
+    wrap_text $(( W - 6 )) 20 "$line"
+    for line in "${WRAP[@]}"; do rows+=("$line"); owners+=("$i"); done
+  done
+  # Keep the focused link visible after navigation or resizing; scrolling can
+  # also reveal the non-selectable license and installation rows.
+  first=${owners[(i)$n]}; last=${owners[(I)$n]}
+  : ${ABOUT_OFF:=0}
+  if [[ ${ABOUT_FOLLOW:-1} == 1 ]]; then
+    (( first <= ABOUT_OFF )) && ABOUT_OFF=$(( first - 1 ))
+    (( last > ABOUT_OFF + LY_BODY )) && ABOUT_OFF=$(( last - LY_BODY ))
+  fi
+  (( ABOUT_OFF > ${#rows} - LY_BODY )) && ABOUT_OFF=$(( ${#rows} - LY_BODY ))
+  (( ABOUT_OFF < 0 )) && ABOUT_OFF=0
+  for (( j=ABOUT_OFF+1; j<=${#rows} && ${#BODY}<LY_BODY; j++ )); do
+    i=${owners[j]}; marker=' '; style=
+    if (( i > 0 )) && [[ -n ${ABOUT_URL[i]} ]]; then
+      (( i == n )) && { ui_icon cursor; marker=$REPLY; style=$B; }
+      body_hit "about:$i"
+    fi
+    body_text "$style" "  $marker ${rows[j]}"
+  done
+  HINTS=(enter 'enter Open' c 'c Copy' '?' '? Keys' q 'q Quit')
+  STATUS_LEFT=
+  shell_paint
+}
+
+about_key() {
+  local i n=${ABOUT_CUR:-1} step=0
+  ABOUT_FOLLOW=1
+  case $KEY in
+    up|k) step=-1 ;;
+    down|j) step=1 ;;
+    home|g) n=0; step=1 ;;
+    end|G) n=$(( ${#ABOUT_LABEL}+1 )); step=-1 ;;
+    about:<->) ABOUT_CUR=${KEY#about:}; about_open; return ;;
+    enter) about_open; return ;;
+    c)
+      if print -rn -- "${ABOUT_TEXT[n]}" | "${MACLEAN_PBCOPY:-pbcopy}"; then say "$G" 'Copied.'
+      else say "$Y" "Couldn't copy."; fi ;;
+    pgup|mousewheelup) ABOUT_OFF=$(( ${ABOUT_OFF:-0} - 3 )); ABOUT_FOLLOW=0 ;;
+    pgdn|mousewheeldown) ABOUT_OFF=$(( ${ABOUT_OFF:-0} + 3 )); ABOUT_FOLLOW=0 ;;
+    esc|left|backspace) SCREEN=1 ;;
+  esac
+  if (( step )); then
+    for (( i=n+step; i>=1 && i<=${#ABOUT_LABEL}; i+=step )); do
+      [[ -n ${ABOUT_URL[i]} ]] && { ABOUT_CUR=$i; break; }
+    done
+  fi
+  return 0
+}
+
 # --------------------------------------------------------------- settings --
 settings_rows() {
   local name section= value note default r
@@ -3954,10 +4161,10 @@ tui_projects_report() {
   local PAGES_KIND='Read only'
   if [[ ${P_SCAN_MODE:-configured} == all ]]; then report=("n	14	  Searched      Entire Mac (every disk you can read, no depth limit)")
   else report=("n	14	  Searched      ${PROJECT_SCOPE:-~/Projects}, up to $PROJECT_SCAN_MAX_DEPTH folders deep"); fi
-  report+=("n	14	  Result        ${P_SCAN_STATUS:-completed}" "n	14	  Projects      ${#P_PATH}"
+  report+=("n	14	  Result        ${P_SCAN_STATUS:-completed}" "n	14	  Node projects ${#P_PATH}"
     "n	14	  Skipped       ${P_SCAN_LIMITED:-0} folder(s) macOS blocked or couldn't read")
   for root in "${_P_ROOTS[@]}"; do ui_home "$root"; report+=("n	14	  Disk/folder   $REPLY"); done
-  [[ ${P_SCAN_MODE:-configured} == all ]] && report+=("" "n	2	  Search entire Mac only reads folders. Each project is checked again before anything is removed.")
+  [[ ${P_SCAN_MODE:-configured} == all ]] && report+=("" "n	2	  Search entire Mac only reads folders. node_modules is checked again before anything is removed.")
   (( ${#P_SCAN_WARNINGS} )) && report+=("" "h	2	  Notes")
   for warning in "${P_SCAN_WARNINGS[@]}"; do report+=("d	4	  $warning"); done
   picker_pages report 'Scan report' "${report[@]}"
@@ -3967,13 +4174,13 @@ tui_projects_progress() {  # progress-file text, seconds
   shell_begin || return 0
   local p=$1 root done_n total found mins
   BODY+=("")
-  body_text "$B" "  Search entire Mac for projects"
+  body_text "$B" "  Search entire Mac for node_modules"
   BODY+=("")
   if [[ $p == (#b)'root: '(*)' | roots completed: '(<->)/(<->)' | projects completed: '(<->) ]]; then
     root=${match[1]} done_n=${match[2]} total=${match[3]} found=${match[4]}
     ui_home "$root"; root=$REPLY
     printf -v mins '%d:%02d' $(( ${2:-0} / 60 )) $(( ${2:-0} % 60 ))
-    body_text "" "  Looking in $root ...   $found project$( (( found != 1 )) && print -n s) so far $( ui_icon dot; print -rn -- $REPLY ) $mins"
+    body_text "" "  Looking in $root ...   $found node_modules folder$( (( found != 1 )) && print -n s) so far $( ui_icon dot; print -rn -- $REPLY ) $mins"
     body_text "$D" "  Disk $(( done_n < total ? done_n + 1 : total )) of $total"
   else
     body_text "" "  Finding disks to search..."
@@ -4053,6 +4260,7 @@ tui_projects_entire_mac() {
       fi
       read_key
       case $KEY in
+        screen:6) PAGES_KEY=$KEY; cancelled=1; break ;;
         esc|q|Q|eof|left|backspace) cancelled=1; break ;;
         resize) redraw=1 ;;
       esac
@@ -4060,14 +4268,14 @@ tui_projects_entire_mac() {
     done
     if (( cancelled )); then
       tui_projects_stop_worker $worker; worker=0
-      tui_busy "Search stopped. Showing projects from ${PROJECT_SCOPE:-~/Projects} again..."
+      tui_busy "Search stopped. Showing node_modules from ${PROJECT_SCOPE:-~/Projects} again..."
       tui_scan_projects
       P_SCAN_STATUS=cancelled
-      say "$Y" "Search stopped. Showing projects from ${PROJECT_SCOPE:-~/Projects} only."
+      say "$Y" "Search stopped. Showing node_modules from ${PROJECT_SCOPE:-~/Projects} only."
     elif [[ -f $tmp/done && $(<"$tmp/done") == 0 ]] && projects_scan_import "$tmp/result"; then
       result=0
       P_SELECTED=()
-      say "$G" "Searched the entire Mac: ${#P_PATH} project$( (( ${#P_PATH} != 1 )) && print -n s) found. Each one is checked again when you review it."
+      say "$G" "Searched the entire Mac: ${#P_PATH} node_modules folder$( (( ${#P_PATH} != 1 )) && print -n s) found. Each one is checked again when you review it."
     else
       P_SCAN_MODE=all; P_SCAN_STATUS=failed
       P_PATH=(); _P_ROOTS=(); P_SCAN_WARNINGS=(); P_SCAN_LIMITED=0; P_SELECTED=()
@@ -4364,12 +4572,30 @@ tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and leave like 
   measure_stop; tui_restore; exit $1
 }
 
-tui_loading_poll() {  # keys without blocking: q and Ctrl-C quit, every other key is dropped
-  local ch
-  while read -ru 0 -k 1 -t 0 ch 2>/dev/null; do
+tui_loading_poll() {  # only quit and mouse navigation to About survive loading
+  local ch c1 c2
+  while true; do
+    # An incomplete packet remains mouse input on the next tick. Do not wait
+    # indefinitely for its tail or interpret that tail as keyboard shortcuts.
+    if (( UI_MOUSE_DISCARD )); then
+      mouse_read
+      (( UI_MOUSE_DISCARD )) && return 0
+      continue
+    fi
+    read -ru 0 -k 1 -t 0 ch 2>/dev/null || break
     case $ch in
       q|Q) tui_load_quit 0 ;;
       $'\x03') tui_load_quit 130 ;;
+      $'\e')
+        read -ru 0 -k 1 -t 0.03 c1 2>/dev/null || continue
+        [[ $c1 == '[' ]] || continue
+        read -ru 0 -k 1 -t 0.03 c2 2>/dev/null || continue
+        [[ $c2 == '<' ]] || continue
+        mouse_read
+        case $KEY in
+          screen:6) SCREEN=6 ;;
+          q|Q) tui_load_quit 0 ;;
+        esac ;;
     esac
   done
   return 0
@@ -4438,9 +4664,9 @@ tui_loading_render() {
   fi
   for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; rl+=("$REPLY"); done
   roots=${(j:, :)rl}; [[ -n $roots ]] || roots='~/Projects'
-  if (( ps > 3 )); then tui_loading_row d 'Looked for projects'
-  elif (( ps == 3 )); then tui_loading_row r "Looking for projects in $roots"
-  else tui_loading_row w "Looking for projects in $roots"; fi
+  if (( ps > 3 )); then tui_loading_row d 'Looked for node_modules'
+  elif (( ps == 3 )); then tui_loading_row r "Looking for node_modules in $roots"
+  else tui_loading_row w "Looking for node_modules in $roots"; fi
   if (( ps > 4 )); then tui_loading_row d 'Checked code signing certificates'
   elif (( ps == 4 )); then tui_loading_row r 'Checking code signing certificates'
   else tui_loading_row w 'Checking code signing certificates'; fi
@@ -4484,13 +4710,15 @@ tui_refresh() {  # measure everything again; selections survive for items that s
 
 tui_render() {
   case ${SCREEN:-1} in
-    1) overview_render ;; 2) clean_render ;; 3) cert_render ;; 4) history_render ;; 5) settings_render ;;
+    1) overview_render ;; 2) clean_render ;; 3) cert_render ;; 4) history_render ;; 5) settings_render ;; 6) about_render ;;
   esac
 }
 
 tui_go() { SCREEN=$1; (( SCREEN == 2 )) && clean_view; return 0; }
 
 tui_key() {  # one key on the current screen
+  # Mouse navigation is an action, never editor input or approval.
+  if [[ $KEY == screen:6 ]]; then tui_go 6; return 0; fi
   # Editors consume digits, spaces and letters before the global shortcuts.
   if (( SCREEN == 5 )); then
     [[ $KEY == d && -z $SET_EDIT$SET_LIST$SET_REMOVE ]] && { settings_change dry_run; return 0; }
@@ -4503,9 +4731,9 @@ tui_key() {  # one key on the current screen
   case $KEY in
     screen:<->) tui_go ${KEY#screen:} ;;
     q|Q|eof) QUIT=1 ;;
-    tab) tui_go $(( SCREEN % 5 + 1 )) ;;
-    backtab) tui_go $(( (SCREEN + 3) % 5 + 1 )) ;;
-    [1-5]) tui_go $KEY ;;
+    tab) tui_go $(( SCREEN % ${#SCREENS} + 1 )) ;;
+    backtab) tui_go $(( (SCREEN + ${#SCREENS} - 2) % ${#SCREENS} + 1 )) ;;
+    [1-6]) tui_go $KEY ;;
     '?') help_overlay ;;
     p) tui_profile; (( QUIT )) || SCREEN=2 ;;
     d) DRY=$(( 1 - DRY )); settings_options; (( DRY )) && say "$Y" 'Dry run is on. Nothing will be changed.' || say "" 'Dry run is off.' ;;
@@ -4517,16 +4745,17 @@ tui_key() {  # one key on the current screen
     resize|''|tick) ;;
     enter) if (( SCREEN == 2 || SCREEN == 3 )); then tui_review
            elif (( SCREEN == 1 )); then overview_key
-           elif (( SCREEN == 5 )); then settings_key; fi ;;
+           elif (( SCREEN == 5 )); then settings_key
+           elif (( SCREEN == 6 )); then about_key; fi ;;
     *)
       case $SCREEN in
-        1) overview_key ;; 2) clean_key ;; 3) cert_key ;; 4) history_key ;; 5) settings_key ;;
+        1) overview_key ;; 2) clean_key ;; 3) cert_key ;; 4) history_key ;; 5) settings_key ;; 6) about_key ;;
       esac ;;
   esac
   case ${PAGES_KEY:-} in
     screen:<->) tui_go ${PAGES_KEY#screen:} ;;
-    tab) tui_go $(( SCREEN % 5 + 1 )) ;;
-    backtab) tui_go $(( (SCREEN + 3) % 5 + 1 )) ;;
+    tab) tui_go $(( SCREEN % ${#SCREENS} + 1 )) ;;
+    backtab) tui_go $(( (SCREEN + ${#SCREENS} - 2) % ${#SCREENS} + 1 )) ;;
   esac
   PAGES_KEY=
   return 0
@@ -4556,6 +4785,7 @@ cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
   local SET_ERROR= SET_EDIT= SET_INPUT= SET_REPLACE=0 SET_LIST= SET_LIST_CUR=1 SET_REMOVE= SET_OFF=0
+  local ABOUT_CUR=1 ABOUT_OFF=0 ABOUT_FOLLOW=1
   local P_FILTER=all P_SORT=size P_QUERY= OV_CUR=0 CERT_CUR=1 CERT_OFF=0 HIST_OFF=0 SET_CUR=1 CONFIRM_TEXT=
   local PROJECT_SCOPE= P_SCAN_ERROR= P_SCAN_WHY= CERTS_AT=0 DISK_TOTAL=0 DISK_FREE=0 FREE=0 MAXKB=1 LW=0 DEMO_SCHEDULE=0
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0 UI_PENDING= STATUS_LEFT= STATUS_STYLE=
@@ -6028,6 +6258,7 @@ case ${CMD:-} in
   "")         if [[ -t 0 && -t 1 ]]; then cmd_picker; else cmd_scan; fi ;;
   ui|pick)    cmd_picker ;;
   config)     cmd_config ;;
+  about)      cmd_about ;;
   projects)   cmd_projects ;;
   scan)       cmd_scan ;;
   list|ls)    cmd_list ;;

@@ -43,35 +43,40 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean certs` | Checks signing certificates, their private keys, Apple intermediates and provisioning profiles, with a hint for each problem. `--json` for scripts, `--test-signing` to try each key. See [docs/certificates.md](docs/certificates.md). |
 | `maclean config …` | List, get, set, add/remove, reset, or edit saved settings. See [configuration](docs/configuration.md). |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
-| `maclean projects scan --json` | Discover project dependencies under configured roots. |
-| `maclean projects scan --all --json` | Search accessible mounted volumes for dependency directories. |
-| `maclean projects clean --path ~/Projects/app --dry-run` | Validate dependency cleanup for one selected project. |
+| `maclean node-modules scan --json` | Discover project dependencies under configured roots. |
+| `maclean node-modules scan --all --json` | Search accessible mounted volumes for dependency directories. |
+| `maclean node-modules clean --path ~/Projects/app --dry-run` | Validate dependency cleanup for one selected project. |
 | `maclean profiles` | Lists profiles. |
 | `maclean list` | Lists every target ID without measuring anything. |
+| `maclean about [--json]` | Prints version, source, issues, releases, license, installation path and author links. |
 | `maclean history` | Shows what `maclean` cleaned before. |
 | `maclean update` | Updates to the latest release. `--check` only tells you if there is one. |
+
+`maclean projects` remains an alias for `maclean node-modules`, with the same options, behavior and JSON fields.
 
 Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to measure again instead of using sizes from the last 10 minutes.
 
 ### The interactive app
 
-`maclean` opens five screens. Switch with **1**–**5**, **Tab** / **Shift-Tab**, or a click on the tab row.
+`maclean` opens six screens. Switch with **1**–**6**, **Tab** / **Shift-Tab**, or a click on the tab row.
 
 | Screen | What it shows |
 |---|---|
 | **1 Overview** | Free disk space, how much you can free safely (no double counting), and a short "Worth a look" list. **Enter** opens Clean up; **a** selects every safe cache. |
-| **2 Clean up** | One list of everything maclean can remove: caches, project `node_modules`, folders left by deleted apps and stale provisioning profiles. Filter chips: All, Safe, Careful, Projects, Leftovers, Profiles, Selected. |
+| **2 Clean up** | One list of everything maclean can remove: caches, project `node_modules`, folders left by deleted apps and stale provisioning profiles. Filter chips: All, Safe, Careful, node_modules, Leftovers, Profiles, Selected. |
 | **3 Certificates** | Signing certificates, Apple intermediates and provisioning profiles, with "What to do" for the focused row. Certificates are report only; your expired and replaced profiles can be selected and moved to the Trash. |
 | **4 History** | What maclean cleaned and how much it freed. |
 | **5 Settings** | Change all common settings in place: cleaning, schedule, project folders, signing warnings and display. Changes save immediately. **Enter** edits, **←/→** steps presets, **x** resets, and **e** opens the saved file in your Mac text editor. |
 
-The status bar shows the running total of your selection on every screen and the keys that matter there. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
+| **6 About** | Version, source code, issues, releases, MIT license, installation path and author links. **↑/↓** focuses links; **Enter** or a row click opens the link, **c** copies its value. Unknown contact details stay hidden. |
+
+The status bar shows the running total of your selection and the keys that matter there. About offers **enter Open**, **c Copy**, **? Keys**, **q Quit**. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
 maclean opens straight into the app and shows a loading screen with progress while it measures; press **q** to quit at any time.
 
 **Enter** (or **x**) opens the review. It groups the selection into *Deletes data*, *Moves to Trash* and *Rebuilds on its own*, lists anything already covered under *Not included*, and accepts **y** only on its last page. A project's `node_modules` is cleaned after that, one project at a time, with a fresh check and a typed **DELETE**. Leftovers and profiles only move to the Trash. After a cleanup maclean measures again and returns to Clean up; press **q** at the prompt to quit instead.
 
-Under the **Projects** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. Projects that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.
+Under the **node_modules** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. node_modules folders that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.
 
 The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII glyphs. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 columns and wider, Clean up and Certificates show a details pane on the right.
 
@@ -79,7 +84,7 @@ The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain
 
 | Key | Action |
 |---|---|
-| `1`…`5`, `Tab`, `Shift-Tab` | Switch screen |
+| `1`…`6`, `Tab`, `Shift-Tab` | Switch screen |
 | `↑` `↓` or `k` `j`, `PgUp` `PgDn`, `g` `G` | Move, page, jump |
 | `space` | Select or unselect the row (rows marked `[–]` can't be selected; the status bar says why) |
 | `enter` or `x` | Review the selection, then type `y` |
@@ -88,14 +93,16 @@ The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain
 | `/` | Search names, IDs, paths, groups and notes |
 | `f` / `F` | Next / previous filter |
 | `s`, `c` | Sort (size, name, kind), collapse a group |
-| `a` | Select every safe cache (never `!` items, leftovers, projects or profiles) |
+| `a` | Select every safe cache (never `!` items, leftovers, node_modules or profiles) |
 | `p` | Add a profile (web, ios, android, python, light, all-safe) |
 | `n` | Select nothing |
 | `d` | Dry run on or off |
 | `r` | Measure again (on Certificates: check again) |
-| `m` / `v` | Search entire Mac / scan report (Projects filter) |
+| `m` / `v` | Search entire Mac / scan report (node_modules filter) |
 | `?` | All keys |
 | `q` | Quit |
+
+About links use the default browser, email app or phone app. In demo mode opening a link only reports what would open. About content scrolls in short windows.
 
 The mouse can click tabs, filter chips, rows (which also toggles them), "Worth a look" lines and key hints. Approval is never clickable: `y` and `DELETE` are always typed.
 
@@ -141,7 +148,7 @@ Add your own in `~/.config/maclean/config.zsh`. See [docs/configuration.md](docs
 
 - [Targets](docs/targets.md): every target and the command it runs
 - [Configuration](docs/configuration.md): settings, profiles, the keep file and your own targets
-- [Projects](docs/projects.md) for dependency scans and reviewed cleanup
+- [node_modules cleanup](docs/projects.md) for dependency scans and reviewed cleanup
 - [Certificates](docs/certificates.md): code-signing checks, statuses, JSON and exit codes
 - [Scheduling](docs/scheduling.md): automatic cleaning with notifications
 - [Leftovers](docs/leftovers.md): how leftover detection works, and its limits
