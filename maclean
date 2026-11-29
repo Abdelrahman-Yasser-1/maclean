@@ -2496,7 +2496,7 @@ review_src() {
   local summary
   if (( n )); then
     summary="You're about to free about $size from $n item$( (( n > 1 )) && print -n s)"
-    (( unknown )) && summary+=" and $unknown of unknown size"
+    (( unknown )) && summary+=", plus $unknown not measured yet"
     summary+='.'
   else summary='Only one project is selected.'; fi
   if (( DRY )); then summary+=' Dry run: nothing will be changed.'
