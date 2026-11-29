@@ -46,10 +46,10 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("up to 2 folders deep", screen)
         self.scope.rename(self.scope.with_name("MovedProjects"))
         screen = terminal.until(lambda s: "Measured again" in s, b"r")
-        self.assertIn("No project folder to scan yet", screen)
+        self.assertIn("No scan folder yet. Choose where to look for node_modules", screen)
         self.assertNotIn("scope-fixture", screen)
         overview = terminal.press(b"1")
-        self.assertIn("Choose them in Settings", overview)
+        self.assertIn("Choose where to look for node_modules", overview)
         self.assertNotIn("Couldn't", overview)
 
 if __name__ == "__main__":

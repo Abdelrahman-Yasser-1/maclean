@@ -34,8 +34,16 @@ jobs:
         run: python3 -IB tests/mouse.py
       - name: Project scan scope regressions
         run: python3 -IB tests/project-scope.py
+      - name: About CLI and action fixtures
+        run: zsh tests/about.zsh
+      - name: About PTY tests
+        run: python3 -IB tests/about.py
       - name: UI style fixtures
         run: zsh tests/ui-style.zsh
+      - name: Footer credit fixtures
+        run: zsh tests/credit.zsh
+      - name: Footer credit PTY tests
+        run: python3 -IB tests/credit.py
       - name: Clean up projects integration
         run: python3 -IB tests/clean-up-projects.py
       - name: Certificates screen PTY tests

@@ -201,7 +201,7 @@ class FullScanTests(unittest.TestCase):
         self.exchange(terminal, b"2")
         for _ in range(3):
             screen = self.exchange(terminal, b"f")
-        self.assertIn("[Projects 1]", screen)
+        self.assertIn("[node_modules 1]", screen)
         self.assertIn("configured-app", screen)
         self.assertNotIn("deep-app", screen)
         return screen
@@ -220,13 +220,13 @@ class FullScanTests(unittest.TestCase):
         terminal = self.terminal(slow=True)
         self.projects(terminal)
         screen = self.exchange(terminal, b"m")
-        self.assertRegex(screen.lower(), r"finding disks|projects so far")
-        self.assertIn("Search entire Mac for projects", screen)
+        self.assertRegex(screen.lower(), r"finding disks|node_modules folders so far")
+        self.assertIn("Search entire Mac for node_modules", screen)
         self.assertIn("Nothing is removed", screen)
         self.assertNotIn("deep-app", screen)
-        if "projects so far" not in screen:
-            screen = self.until(terminal, "projects so far")
-        self.assertIn("0 projects so far", screen)
+        if "node_modules folders so far" not in screen:
+            screen = self.until(terminal, "node_modules folders so far")
+        self.assertIn("0 node_modules folders so far", screen)
         (terminal.home / "release").touch()
         screen = self.until(terminal, "deep-app")
         self.assertRegex(screen.lower(), r"entire mac|all accessible|unlimited")

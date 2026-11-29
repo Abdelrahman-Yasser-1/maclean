@@ -1,16 +1,18 @@
-# Project dependency discovery
+# node_modules cleanup
 
-The default scan covers `~/Projects` through six directory levels. Projects stored elsewhere or deeper need an explicit root or a configuration change. The Projects screen and CLI report the scanned folders and depth. Each root stays on its own filesystem, and directory symlinks are skipped.
+maclean discovers Node.js metadata and measures or removes only its `node_modules` folder; it does not clean Python virtualenvs, Rust `target` folders, or project source files. `maclean projects` remains a compatible alias with unchanged options and JSON fields.
 
-`maclean projects` and `maclean projects scan` discover Node projects under
+The default scan covers `~/Projects` through six directory levels. Projects stored elsewhere or deeper need an explicit root or a configuration change. The node_modules filter and CLI report the scanned folders and depth. Each root stays on its own filesystem, and directory symlinks are skipped.
+
+`maclean node-modules` and `maclean node-modules scan` discover Node projects under
 `PROJECT_SCAN_ROOTS` (default `($HOME/Projects)`). Scanning reads metadata and
 filesystem/process/Git evidence. Git inspection disables fsmonitor hooks. It never installs packages, executes project
 scripts, moves dependencies, or persists scan records.
 
 ```zsh
-maclean projects scan
-maclean projects scan --root "$HOME/Projects" --type node --json
-maclean projects scan --path "$HOME/Projects/my-app" --older-than 90
+maclean node-modules scan
+maclean node-modules scan --root "$HOME/Projects" --type node --json
+maclean node-modules scan --path "$HOME/Projects/my-app" --older-than 90
 ```
 
 In scan mode, `--path` selects a scan root, including nested projects. `--root` also overrides the configured scan roots. In clean mode, `--path` selects an exact project under the configured roots or an explicitly supplied `--root`. Paths must be absolute; roots with symlink components are
@@ -115,8 +117,8 @@ interactive review, locking, final filesystem safety checks, and execution.
 Preview one project before approving removal.
 
 ```zsh
-maclean projects clean --path "$HOME/Projects/my-app" --dry-run
-maclean projects clean --path "$HOME/Projects/my-app"
+maclean node-modules clean --path "$HOME/Projects/my-app" --dry-run
+maclean node-modules clean --path "$HOME/Projects/my-app"
 ```
 
 Eligible projects require valid metadata and lock ownership, sufficient inactive activity evidence, a clean or absent Git repository, complete process visibility, and an unprotected dependency path. Workspace roots and members remain blocked while shared ownership cannot be established. Shared hard links, tracked dependencies, source symlinks and nested filesystems block cleanup. Inactivity alone never approves removal.
@@ -133,11 +135,11 @@ Shell filesystem operations have a gap between validation and execution. Identit
 ## Scan entire Mac
 
 ```zsh
-maclean projects scan --all
-maclean projects scan --all --json
+maclean node-modules scan --all
+maclean node-modules scan --all --json
 ```
 
-In Clean up, the **Projects** filter offers **Search entire Mac**. Press **m** or click it. A worker scans the accessible mounted filesystems, including the system/data volumes, external volumes and custom mount locations. Each root is traversed on its own filesystem. This mode searches for outer dependency directories with no depth limit, while configured scans also retain metadata-only projects.
+In Clean up, the **node_modules** filter offers **Search entire Mac**. Press **m** or click it. A worker scans the accessible mounted filesystems, including the system/data volumes, external volumes and custom mount locations. Each root is traversed on its own filesystem. This mode searches for outer dependency directories with no depth limit, while configured scans also retain metadata-only projects.
 
 Directory symlinks, Git internals, vendor trees and package stores are excluded. Nested dependency trees are measured under their outer owner. Device/inode identities deduplicate candidates reached through mount aliases. These measurements are allocated-space estimates, including the filesystem limitations described above.
 

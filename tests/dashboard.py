@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FRAME_END = b"\x1b[J"
 TIMEOUT = 8
-SCREENS = ("Overview", "Clean up", "Certificates", "History", "Settings")
-SHORT = ("Overview", "Clean", "Certs", "History", "Settings")
+SCREENS = ("Overview", "Clean up", "Certificates", "History", "Settings", "About")
+SHORT = ("Overview", "Clean", "Certs", "History", "Settings", "About")
 
 
 class Terminal:
@@ -148,14 +148,64 @@ class Terminal:
 
 
 def current_tab(screen):
-    """The bracketed tab in a NO_COLOR frame."""
-    match = re.search(r"\[(?:\d )?([A-Za-z ]+)\]", screen.splitlines()[0])
+    """Return the full screen name from any NO_COLOR header band."""
+    first = screen.splitlines()[0]
+    match = re.search(r"\[(?:(\d)(?: [A-Za-z ]+)?|([A-Za-z ]+))\]", first)
+    if match:
+        return SCREENS[int(match[1]) - 1] if match[1] else match[2]
+    match = re.search(r"[<‹] ([A-Za-z ]+) [>›]", first)
     return match and match[1]
 
 
 def gb(text):
     value, unit = text.split()
     return float(value) * {"GB": 1048576, "MB": 1024, "KB": 1}[unit]
+
+
+class CurrentTabTests(unittest.TestCase):
+    def test_reads_rendered_tabs_and_preserves_dry_badge_in_every_band(self):
+        # Exercise the real header without entering a terminal or measuring HOME.
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(
+                ["zsh", "-c", r'''source <(sed '/^# ---* main --/,$d' "$1")
+                H=32 UI_ASCII=1 DEMO=1 DISK_FREE=1048576
+                for DRY in 0 1; do
+                  for W in 150 100 85 80 75 74 70 69 65 64 60 59 50 49 45 40; do
+                    for SCREEN in 1 2 3 4 5 6; do
+                      ui_layout; mouse_frame_begin; shell_header
+                      print -r -- "$DRY:$W:$SCREEN:$LN"
+                    done
+                  done
+                done''', "header-test", str(ROOT / "maclean")],
+                env=dict(HOME=home, PATH="/usr/bin:/bin:/usr/sbin:/sbin", NO_COLOR="1",
+                         LC_ALL="en_US.UTF-8"), capture_output=True, text=True, check=True,
+            )
+        headers = result.stdout.splitlines()
+        self.assertEqual(len(headers), 192)
+        for row in headers:
+            dry, width, active, header = row.split(":", 3)
+            width = int(width)
+            with self.subTest(dry=dry, width=width, active=active):
+                self.assertEqual(current_tab(header), SCREENS[int(active) - 1])
+                self.assertLessEqual(len(header), width)
+                if dry == "1":
+                    self.assertIn("DRY RUN", header)
+                if width >= (75 if dry == "1" else 65):
+                    self.assertTrue(all(t in header for t in SCREENS), header)
+
+    def test_reads_active_tab_in_every_band(self):
+        for header, expected in (
+            (" maclean  Overview [Clean up] Certificates History Settings About  DRY RUN", "Clean up"),
+            (" 1 Overview [2 Clean] 3 Certs 4 History 5 Settings 6 About", "Clean up"),
+            (" 1 Overview 2 Clean [3 Certs] 4 History 5 Settings 6 About", "Certificates"),
+            (" 1 Overview 2 Clean 3 Certs [4 Hist] 5 Set 6 About", "History"),
+            (" 1 Overview 2 Clean 3 Certs 4 Hist [5 Set] 6 About", "Settings"),
+            (" 1 2 3 4 5 [6]  DRY RUN", "About"),
+            (" maclean  < Clean up >  DRY RUN", "Clean up"),
+            (" maclean  ‹ Certificates ›", "Certificates"),
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(current_tab(header), expected)
 
 
 class DashboardTests(unittest.TestCase):
@@ -200,7 +250,7 @@ class DashboardTests(unittest.TestCase):
         terminal = Terminal(self, 120, [], no_color=True)
         terminal.settle()
         for key, name in ((b"2", "Clean up"), (b"3", "Certificates"), (b"4", "History"),
-                          (b"5", "Settings"), (b"1", "Overview")):
+                          (b"5", "Settings"), (b"6", "About"), (b"1", "Overview")):
             with self.subTest(key=key):
                 self.assertEqual(current_tab(terminal.press(key)), name)
         for name in SCREENS[1:] + SCREENS[:1]:
@@ -233,9 +283,10 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("derived-old", screen)
 
     def test_resize_repaints_at_each_breakpoint(self):
-        terminal = Terminal(self, 150, [], ascii_icons=True)
+        terminal = Terminal(self, 150, [], ascii_icons=True, no_color=True)
         bars = []
-        for index, width in enumerate((150, 100, 80, 60, 45, 38, 150)):
+        widths = (150, 100, 80, 65, 64, 60, 59, 50, 49, 45, 40, 38, 150)
+        for index, width in enumerate(widths):
             if index:
                 terminal.resize(width)
             frame = terminal.settle()
@@ -245,20 +296,56 @@ class DashboardTests(unittest.TestCase):
                 if width < 40:
                     self.assertIn("Make the window bigger", frame)
                     continue
-                if width >= 71:
+                self.assertEqual(current_tab(frame), "Overview")
+                if width >= 65:
+                    self.assertIn("maclean", first)
                     self.assertTrue(all(t in first for t in SCREENS), first)
+                elif width >= 60:
+                    self.assertTrue(all(f"{i} {t}" in first for i, t in enumerate(SHORT, 1)), first)
+                    self.assertNotIn("maclean", first)
                 elif width >= 50:
-                    self.assertTrue(all(t in first for t in SHORT), first)
+                    self.assertTrue(all(t in first for t in ("1 Overview", "2 Clean", "3 Certs",
+                                                            "4 Hist", "5 Set", "6 About")), first)
                 else:
                     self.assertIn("< Overview >", first)
                 bar = re.search(r"([#.]+)\s+\d+% used", frame)
                 self.assertIsNotNone(bar, frame)
-                bars.append(len(bar[1]))
+                bars.append((width, len(bar[1])))
+        self.assertEqual([w for w, _ in bars], [w for w in widths if w >= 40])
         self.assertEqual(bars[0], bars[-1])
-        self.assertGreaterEqual(bars[0], bars[1])
-        self.assertGreater(bars[1], bars[2])
-        self.assertGreater(bars[2], bars[3])
-        self.assertGreater(bars[3], bars[4])
+        for (wide_width, wider), (width, narrower) in zip(bars[:-2], bars[1:-1]):
+            with self.subTest(wider_width=wide_width, narrower_width=width):
+                if width >= 100:
+                    self.assertGreaterEqual(wider, narrower)
+                else:
+                    self.assertGreater(wider, narrower)
+
+    def test_dry_header_and_active_tab_in_every_band(self):
+        terminal = Terminal(self, 100, ["--dry-run"], ascii_icons=True, no_color=True)
+        terminal.settle()
+        for width in (80, 75, 74, 70, 69, 60, 59, 50, 49, 40):
+            terminal.resize(width)
+            terminal.settle()
+            for key, name in enumerate(SCREENS, 1):
+                screen = terminal.press(str(key).encode())
+                first = screen.splitlines()[0]
+                with self.subTest(width=width, screen=name):
+                    self.assertLessEqual(len(first), width)
+                    self.assertIn("DRY RUN", first)
+                    self.assertEqual(current_tab(screen), name)
+                    if width >= 75:
+                        self.assertTrue(all(t in first for t in SCREENS), first)
+                    elif width >= 70:
+                        self.assertTrue(all(t in first for t in SHORT), first)
+                    elif width >= 60:
+                        self.assertIn("4 Hist", first.replace("[", "").replace("]", ""))
+                        self.assertIn("5 Set", first.replace("[", "").replace("]", ""))
+                    elif width >= 50:
+                        self.assertIn(f"[{key}]", first)
+                    else:
+                        self.assertIn(f"< {name} >", first)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
 
     def test_every_screen_fits_each_width(self):
         terminal = Terminal(self, 150, [], ascii_icons=True)
@@ -267,7 +354,7 @@ class DashboardTests(unittest.TestCase):
             if width != 150:
                 terminal.resize(width)
                 terminal.settle()
-            for key in b"12345":
+            for key in b"123456":
                 screen = terminal.press(bytes([key]))
                 with self.subTest(width=width, screen=key - 48):
                     lines = screen.splitlines()
@@ -278,7 +365,7 @@ class DashboardTests(unittest.TestCase):
     def test_ascii_and_no_color(self):
         terminal = Terminal(self, 120, [], ascii_icons=True, no_color=True)
         frame = terminal.settle()
-        for key in b"12345":
+        for key in b"123456":
             frame = terminal.press(bytes([key]))
             with self.subTest(screen=key - 48):
                 self.assertTrue(frame.isascii(), frame)

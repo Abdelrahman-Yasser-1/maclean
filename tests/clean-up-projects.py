@@ -1,4 +1,4 @@
-"""Clean up > Projects: one project's node_modules through the same review, then
+"""Clean up > node_modules: one project's node_modules through the same review, then
 a typed DELETE. Runs the real UI (not demo mode) in a throwaway HOME with the
 known-idle ps/lsof fixture from project-clean.py and fake security/openssl/xcrun,
 so no keychain, simulator or real project is read or changed.
@@ -43,7 +43,7 @@ class CleanUpProjectTests(clean.ProjectCleanTests):
         terminal.press(b"2")
         for _ in range(3):
             screen = terminal.press(b"f")
-        self.assertIn("[Projects 1]", screen)
+        self.assertIn("[node_modules 1]", screen)
         self.assertIn("fixture  ~/Projects", screen)
         return screen
 
@@ -65,7 +65,7 @@ class CleanUpProjectTests(clean.ProjectCleanTests):
         screen = terminal.press(b" ")
         self.assertRegex(screen.splitlines()[-1], r"1 selected")
         review = terminal.press(b"\r")
-        self.assertIn("Separate approval: one project", review)
+        self.assertIn("Separate approval (node_modules)", review)
         self.assertIn("type DELETE", review)
         self.assertIn("y Continue to the DELETE step", review)
         self.assertTrue((self.project / "node_modules").is_dir())

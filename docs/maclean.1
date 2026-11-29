@@ -14,16 +14,16 @@ It shows how much space each one takes and cleans the ones you choose.
 Caches are removed with each tool's own clean command where one exists.
 Leftover folders are only moved to the Trash.
 .SH WHOLE DEVICE DISCOVERY
-.B maclean projects scan --all [--json]
+.B maclean node-modules scan --all [--json]
 searches accessible mounted filesystems for dependency directories without a depth limit.
-In Clean up, choose the Projects filter and press m (or click Search entire Mac). Escape stops it.
+In Clean up, choose the node_modules filter and press m (or click Search entire Mac). Escape stops it.
 v opens the scan report with roots and permission diagnostics.
 Space selects one project; the review then runs a fresh check and asks for a typed DELETE.
 .SH INTERACTIVE SCREENS
-1 Overview, 2 Clean up, 3 Certificates, 4 History, 5 Settings.
-Switch with 1\(en5, Tab and Shift\-Tab, or click a tab.
+1 Overview, 2 Clean up, 3 Certificates, 4 History, 5 Settings, 6 About.
+Switch with 1\(en6, Tab and Shift\-Tab, or click a tab.
 Clean up lists caches, project node_modules, leftovers and stale provisioning profiles,
-with filters All, Safe, Careful, Projects, Leftovers, Profiles and Selected.
+with filters All, Safe, Careful, node_modules, Leftovers, Profiles and Selected.
 A selected parent target includes its children; they are never counted twice.
 Certificates are report only. Stale provisioning profiles can be selected and move to the Trash.
 The review accepts a typed y only on its last page. Leftovers and profiles only move to the Trash.
@@ -97,6 +97,13 @@ Update to the latest release. With
 .BR \-\-check ,
 only report whether there is one.
 .TP
+.B about [--json]
+Print version, project links, MIT license, installation path and author links.
+JSON uses schema 1. Unknown contact details are omitted. No links are opened.
+In the About tab, arrows select links, Enter or a row click opens them with the
+default browser/email/phone app, and c copies the value. Demo mode only describes
+opening. Installed paths under the Homebrew prefix are labeled (Homebrew).
+.TP
 .B history
 Show what maclean cleaned before.
 .TP
@@ -106,10 +113,11 @@ Print the version.
 .B help
 Print usage.
 .TP
-.B projects [scan] [--path ROOT] [--type node] [--older-than DAYS] [--json]
+.B node-modules [scan] [--path ROOT] [--type node] [--older-than DAYS] [--json]
+The projects command remains a compatible alias, including its JSON fields.
 Discover Node project manifests and dependency ownership under configured roots.
 .TP
-.B projects clean --path PROJECT [--root ROOT] [--dry-run]
+.B node-modules clean --path PROJECT [--root ROOT] [--dry-run]
 Validate dependency cleanup for an exact project. Actual removal requires
 interactive DELETE approval. Restoration commands are displayed as instructions.
 .SH OPTIONS
@@ -142,7 +150,7 @@ With certs: try signing with each valid identity. Never runs by default.
 Plain output. Setting NO_COLOR has the same effect.
 .SH KEYS
 .TP
-.B 1\(en5, Tab, Shift\-Tab
+.B 1\(en6, Tab, Shift\-Tab
 Switch screen.
 .TP
 .B Up/Down, k/j, PgUp/PgDn, g/G
@@ -170,7 +178,7 @@ Next or previous filter.
 Sort; collapse a group.
 .TP
 .B a
-Select every safe cache. Leftovers, projects, profiles and targets marked ! are not selected.
+Select every safe cache. Leftovers, node_modules, profiles and targets marked ! are not selected.
 .TP
 .B p
 Add a profile.
@@ -185,7 +193,7 @@ Turn dry run on or off.
 Measure again; on Certificates, check again.
 .TP
 .B m, v
-Search entire Mac; scan report (Projects filter).
+Search entire Mac; scan report (node_modules filter).
 .TP
 .B e
 Open settings.zsh in the default Mac text editor (Settings).
