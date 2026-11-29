@@ -79,6 +79,16 @@ Stale provisioning profiles are moved to the Trash with
 .B profiles
 List profiles.
 .TP
+.BR config " [list|get|set|add|remove|reset|path|edit]"
+Manage saved settings. With no subcommand, list values, defaults, sources, and descriptions.
+Use list --json for schema 1 JSON, get NAME to print a value, and set NAME VALUE to save it.
+List settings use add NAME FOLDER and remove NAME FOLDER.
+Reset NAME removes a saved override; reset --all asks y/N unless -y is given.
+Path prints the managed and advanced configuration paths.
+Edit opens settings.zsh with open -t; edit --terminal uses VISUAL, EDITOR, or nano.
+Settings changes apply immediately in the app and survive restarts.
+External edits reload automatically. Precedence: defaults, config.zsh, settings.zsh, command-line options.
+.TP
 .BR schedule " weekly|daily|monthly|off|status|run"
 Clean a profile automatically with a LaunchAgent (default profile: light).
 .TP
@@ -178,7 +188,7 @@ Measure again; on Certificates, check again.
 Search entire Mac; scan report (Projects filter).
 .TP
 .B e
-Open the config file (Settings).
+Open settings.zsh in the default Mac text editor (Settings).
 .TP
 .B ?
 All keys.
@@ -187,8 +197,14 @@ All keys.
 Quit.
 .SH FILES
 .TP
+.I ~/.config/maclean/settings.zsh
+Common settings saved by Settings or maclean config. Literal name = value lines,
+comments and blank lines; never sourced. Repeated list names replace the whole list.
+Empty protected_path clears its list; scan_root must retain at least one folder.
+
+.TP
 .I ~/.config/maclean/config.zsh
-Settings (AGE_DAYS, CACHE_TTL, SCHEDULE_PROFILE, CERT_WARN_DAYS) and your own profiles.
+Advanced zsh settings and your own profiles; requires a restart. Saved common settings take precedence.
 .TP
 .I ~/.config/maclean/keep
 Folder names never flagged as leftovers, one per line.
