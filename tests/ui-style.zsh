@@ -152,6 +152,14 @@ width=100; SCREEN=1; tui_render
 expect 'Overview counts certificates only, intermediates separately' '[[ ${(F)frame} == *"1 signing certificate needs attention"* && ${(F)frame} == *"intermediate certificate is missing"* ]]'
 expect 'stale profiles are called expired or replaced' '[[ ${(F)frame} == *"expired or replaced"* ]]'
 CERTS_WWDR_HINT=; CERTS_KEYCHAIN_OK=1
+# What to do: a long hint wraps to at most 5 lines and ends with a pointer, never mid-sentence.
+CERTS_WWDR_HINT="${(l:700::word :)}"; W=90 UI_ASCII=0
+cert_todo w:1
+expect 'long What to do text is limited to 5 lines' '(( ${#WRAP} == 5 )) && [[ ${WRAP[5]} == *"… (i for details)" ]]'
+expect 'truncated What to do line fits the box' '(( ${(m)#WRAP[5]} <= W - 4 ))'
+CERTS_WWDR_HINT='Short hint.'; cert_todo w:1
+expect 'short What to do text is kept whole' '[[ ${#WRAP} == 1 && ${WRAP[1]} == "Short hint." ]]'
+CERTS_WWDR_HINT=; CERTS_KEYCHAIN_OK=1
 width=38; tui_render
 expect 'tiny window asks for more room' '[[ ${(F)frame} == *"Make the window bigger"* ]]'
 print "$((checks-fail)) UI style checks passed; $fail failed"

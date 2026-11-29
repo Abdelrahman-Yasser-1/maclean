@@ -1,5 +1,6 @@
 """Keyboard navigation regression tests using disposable terminals."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,29 @@ def project_fixture(name):
         (project / "package-lock.json").write_text("{}")
         (config / "config.zsh").write_text(f'PROJECT_SCAN_ROOTS=("{project.parent.resolve()}")\n')
     return seed
+
+
+def roots_fixture(*names, create=()):
+    def seed(home, config):
+        roots = []
+        for name in names:
+            root = home / name
+            if name in create:
+                root.mkdir(parents=True, exist_ok=True)
+            roots.append(f'"{home / name}"')
+        (config / "config.zsh").write_text(f"PROJECT_SCAN_ROOTS=({' '.join(roots)})\n")
+    return seed
+
+
+def term(case, width, fixture):
+    """A terminal whose HOME is the resolved temp path, so scan roots pass the symlink check."""
+    temporary = tempfile.TemporaryDirectory()
+    case.addCleanup(temporary.cleanup)
+    return Terminal(case, width, [], no_color=True, fixture=fixture, home=Path(temporary.name).resolve())
+
+
+def row(screen, text):
+    return next((l for l in screen.splitlines() if text in l), "")
 
 
 class NavigationTests(unittest.TestCase):
@@ -68,6 +92,56 @@ class NavigationTests(unittest.TestCase):
         self.assertIn("never removes certificates or keys", screen)
         screen = terminal.press(b"\x1b")
         self.assertEqual(current_tab(screen), "Certificates")
+
+    def test_missing_project_folder_is_a_hint_not_a_scan_failure(self):
+        terminal = term(self, 100, roots_fixture("NoSuchProjects"))
+        screen = terminal.settle()
+        line = row(screen, "No ~/NoSuchProjects folder")
+        self.assertTrue(line, screen)
+        self.assertIn("Choose where your projects are in Settings", line)
+        self.assertNotIn("!", line)
+        self.assertNotIn("Couldn't scan", screen)
+        screen = terminal.press(b"G")
+        self.assertRegex(row(screen, "No ~/NoSuchProjects folder"), r"^\s*[>\u203a]")
+        screen = terminal.press(b"\r")
+        self.assertEqual(current_tab(screen), "Settings")
+        self.assertRegex(row(screen, "Folders to scan"), r"^\s*[>\u203a]")
+
+    def test_several_missing_project_folders_use_the_plural_wording(self):
+        terminal = term(self, 110, roots_fixture("NoA", "NoB"))
+        screen = terminal.settle()
+        self.assertIn("None of your project folders exist. Choose them in Settings", screen)
+
+    def test_missing_folder_next_to_a_scanned_one_shows_no_row(self):
+        terminal = term(self, 110,
+                        roots_fixture("HereProjects", "NoSuchProjects", create=("HereProjects",)))
+        screen = terminal.settle()
+        self.assertNotIn("No ~/", screen)
+        self.assertNotIn("None of your project folders", screen)
+        self.assertNotIn("Couldn't", screen)
+
+    def test_existing_project_folder_shows_no_folder_row(self):
+        terminal = term(self, 100, roots_fixture("HereProjects", create=("HereProjects",)))
+        screen = terminal.settle()
+        self.assertNotIn("No ~/", screen)
+        self.assertNotIn("Couldn't", screen)
+
+    def test_unreadable_project_folder_warns_and_opens_the_scan_report(self):
+        def seed(home, config):
+            roots_fixture("Locked", create=("Locked",))(home, config)
+            (home / "Locked").chmod(0)
+            self.addCleanup((home / "Locked").chmod, 0o755)
+        terminal = term(self, 110, seed)
+        screen = terminal.settle()
+        line = row(screen, "Couldn't read ~/Locked")
+        self.assertTrue(line, screen)
+        self.assertIn("!", line)
+        self.assertIn("permission denied", line)
+        self.assertIn("Scan report", line)
+        terminal.press(b"G")
+        screen = terminal.press(b"\r")
+        self.assertIn("Scan report", screen)
+        self.assertIn("Searched", screen)
 
 
 if __name__ == "__main__":
