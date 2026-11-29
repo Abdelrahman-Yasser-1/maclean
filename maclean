@@ -1331,7 +1331,7 @@ typeset -gA CLEAN_FILTER_LABEL=(all All safe Safe careful Careful projects Proje
 typeset -gA T_COVERS=(derived derived-old devsupport devsupport-old)
 typeset -gA T_EXCLUSIVE=(sim-erase sim-stale sim-stale sim-erase)
 typeset -gA T_IDX CL_N CL_GTOTAL CL_GCOUNT
-typeset -ga PROF_SEL P_SELECTED BODY HINTS HINT_PIN PAGE_SRC WRAP CL_ROWS CL_STOPS CR_ROWS CR_STOPS OV_LOOK SET_ROWS
+typeset -ga PROF_SEL P_SELECTED BODY HINTS HINT_PIN PAGE_SRC WRAP CL_ROWS CL_STOPS CR_ROWS CR_STOPS CR_LEGEND OV_LOOK SET_ROWS
 
 # These glyphs occupy one terminal cell; no private-use / Nerd Font symbols.
 ui_icon() {
@@ -2685,32 +2685,66 @@ details_pairs() {  # key -> DP ("label<TAB>value", value lines split by newline)
       [[ ${P_WORKSPACE[i]} == none ]] && checks+=("$ok Not part of a shared workspace") || checks+=("! Part of a ${P_WORKSPACE[i]} workspace")
       DP+=("Checks	${(pj:\n:)checks}") ;;
     r:*)
+      local hint rel nk=0 c j
+      local -a inside
       DP_TITLE=${PROF_NAME[i]} DP_KIND='Provisioning profile'
       certs_stale $i && DP_SELECT=1
       prof_badge $i
-      DP+=("Status	$BADGE")
-      [[ -n ${PROF_HINT[i]} ]] && DP+=("What to do	${PROF_HINT[i]}") || DP+=("What to do	Nothing to do.")
-      DP+=("App ID	${PROF_APPID[i]:--}" "Team	${PROF_TEAM[i]:--}")
-      ui_date ${PROF_EXPIRES[i]}; DP+=("Expires	$REPLY")
+      prof_sentence $i
+      if certs_stale $i; then local pst=$REPLY; prof_stale_text $i; REPLY="$pst $REPLY"
+      elif [[ -n ${PROF_HINT[i]} ]]; then REPLY+=" ${PROF_HINT[i]}"
+      else REPLY+=' Nothing to do.'; fi
+      hint=$REPLY
+      for c in ${(s:,:)PROF_CERTS[i]}; do
+        [[ -n $c ]] || continue
+        inside+=("$c")
+        j=${CERT_SHA1[(Ie)$c]}
+        (( j && CERT_KEY[j] )) && (( nk++ ))
+      done
+      if (( ${#inside} )); then
+        v="${#inside} certificate$( (( ${#inside} != 1 )) && print -n s), $nk with a private key on this Mac"
+      else v='None listed'; fi
+      DP+=("Name	${PROF_NAME[i]}" "App ID	${PROF_APPID[i]:--} (which app it is for)" "Team	${PROF_TEAM[i]:--}")
+      ui_date ${PROF_CREATED[i]}; DP+=("Created	$REPLY")
+      ui_date ${PROF_EXPIRES[i]}; rel=$REPLY
+      cert_when ${PROF_EXPIRES[i]} && rel+=" ($REPLY)"
+      DP+=("Expires	$rel" "Certificates inside	$v")
       hum ${PROF_KB[i]:-0}; DP+=("Size	$REPLY")
       ui_home "${PROF_PATH[i]}"; DP+=("File	$REPLY")
+      DP+=("Status	$BADGE" "What to do	$hint")
       [[ -n ${PROF_UUID[i]} ]] && DP+=("UUID	${PROF_UUID[i]}") ;;
     k:*)
+      local hint rel type
       DP_TITLE=${CERT_NAME[i]} DP_KIND='Signing certificate'
       cert_badge $i
-      DP+=("Status	$BADGE")
-      cert_hint $i; DP+=("What to do	$REPLY")
-      DP+=("Kind	${CERT_KIND[i]}" "Team	${CERT_TEAM[i]:--}")
-      ui_date ${CERT_EXPIRES[i]}; DP+=("Expires	$REPLY")
-      (( CERT_KEY[i] )) && DP+=("Private key	On this Mac") || DP+=("Private key	Missing")
-      DP+=("SHA-1	${CERT_SHA1[i]}" "Removing	maclean never removes certificates or keys.") ;;
+      cert_hint $i; hint=$REPLY
+      case ${CERT_KIND[i]} in
+        'Apple Development') type='Apple Development: signs apps you run on your own devices' ;;
+        'Apple Distribution') type='Apple Distribution: for App Store and TestFlight' ;;
+        'Developer ID Application') type='Developer ID Application: for apps shared outside the App Store' ;;
+        *) type=${CERT_KIND[i]:--} ;;
+      esac
+      ui_date ${CERT_ISSUED[i]}; DP+=("Type	$type" "Team ID	${CERT_TEAM[i]:--} (your Apple developer team)" "Issued	$REPLY")
+      ui_date ${CERT_EXPIRES[i]}; rel=$REPLY
+      cert_when ${CERT_EXPIRES[i]} && rel+=" ($REPLY)"
+      DP+=("Expires	$rel")
+      if (( CERT_KEY[i] )); then DP+=("Private key on this Mac	Yes")
+      else DP+=("Private key on this Mac	No: without it this Mac can't sign with this certificate."); fi
+      DP+=("SHA-1	${CERT_SHA1[i]} (fingerprint that identifies this certificate)"
+        "Status	$BADGE" "What to do	$hint"
+        "Removing	maclean never removes certificates or keys.") ;;
     w:*)
       DP_TITLE='Apple intermediate certificates' DP_KIND='Report only'
       wwdr_text; DP+=("Status	$REPLY")
+      DP+=("What it is	Apple's certificate that vouches for your Apple-issued certificates. You need a current one installed; old generations expiring is harmless.")
       [[ -n $CERTS_WWDR_HINT ]] && DP+=("What to do	$CERTS_WWDR_HINT") || DP+=("What to do	Nothing to do.")
       local -a ws=()
-      for (( p=1; p<=$#WWDR_NAME; p++ )); do ui_date ${WWDR_EXPIRES[p]}; ws+=("${WWDR_GEN[p]} in ${WWDR_KEYCHAIN[p]}, ${WWDR_STATUS[p]/ok/valid until} $REPLY"); done
-      (( ${#ws} )) && DP+=("Installed	${(pj:\n:)ws}") ;;
+      for (( p=1; p<=$#WWDR_NAME; p++ )); do
+        ui_date ${WWDR_EXPIRES[p]}
+        ws+=("${WWDR_GEN[p]} in the ${WWDR_KEYCHAIN[p]} keychain, ${WWDR_STATUS[p]/ok/valid until} $REPLY")
+      done
+      (( ${#ws} )) && DP+=("Installed	${(pj:\n:)ws}")
+      DP+=("Removing	maclean never removes Apple root or intermediate certificates.") ;;
   esac
 }
 
@@ -2718,7 +2752,7 @@ details_src() {  # width: DP -> PAGE_SRC (label column when there is room, stack
   local w=$1 pair label value lw=0 line first tag
   PAGE_SRC=()
   for pair in "${DP[@]}"; do (( ${#pair%%$'\t'*} > lw )) && lw=${#pair%%$'\t'*}; done
-  (( lw > 16 )) && lw=16
+  (( lw > 24 )) && lw=24
   for pair in "${DP[@]}"; do
     label=${pair%%$'\t'*} value=${pair#*$'\t'}
     first=1
@@ -2996,6 +3030,123 @@ tui_review() {  # enter / x on any screen
 # ----------------------------------------------------------- certificates --
 # Report only, except provisioning profiles that certs_stale accepts: those can
 # join the selection and move to the Trash after the review.
+# Plain words for what the screen shows. The tab and `maclean certs` share them,
+# so a value means the same thing in both places.
+cert_when() {  # epoch -> REPLY: "in 326 days", "today", "35 days ago" (returns 1 when unknown)
+  local d
+  REPLY=
+  (( ${1:-0} > 0 )) || return 1
+  d=$(( (${1} - EPOCHSECONDS) / 86400 ))
+  if (( d == 0 )); then REPLY=today
+  elif (( d == 1 )); then REPLY='in 1 day'
+  elif (( d > 1 )); then REPLY="in $d days"
+  elif (( d == -1 )); then REPLY='1 day ago'
+  else REPLY="$(( -d )) days ago"; fi
+  return 0
+}
+
+cert_sentence() {  # epoch status -> REPLY: a plain sentence about the date
+  local e=$1 st=$2 date
+  if (( e <= 0 )); then REPLY='Expiry date unknown.'; return; fi
+  ui_date $e; date=$REPLY; cert_when $e
+  case $st in
+    ok) REPLY="Valid until $date ($REPLY)." ;;
+    expiring) REPLY="Expires on $date, $REPLY." ;;
+    expired) REPLY="Expired on $date ($REPLY)." ;;
+    *) REPLY="Expires on $date ($REPLY)." ;;
+  esac
+}
+
+prof_stale_text() {  # stale profile index -> REPLY: why it can go to the Trash
+  if [[ ${PROF_STATUS[$1]} == superseded ]]; then REPLY='A newer copy that works on this Mac replaces it. Safe to move to the Trash.'
+  else REPLY="It no longer works. Safe to move to the Trash."; fi
+}
+
+prof_sentence() {  # profile index -> REPLY: a plain sentence about the date
+  local e=${PROF_EXPIRES[$1]} date
+  if (( e <= 0 )); then REPLY='Expiry date unknown.'; return; fi
+  ui_date $e; date=$REPLY; cert_when $e
+  case ${PROF_STATUS[$1]} in
+    expired) REPLY="Profile expired on $date ($REPLY)." ;;
+    *) REPLY="Profile valid until $date ($REPLY)." ;;
+  esac
+}
+
+cert_cols() {  # [middle width] -> CR_NAMEEND CR_MIDW CR_MIDEND CR_DATE CR_BADGE for list width LW
+  local mw=${1:-12} datew=11 badgew=22
+  (( LW < 100 )) && badgew=16
+  (( LW < 80 )) && datew=9 badgew=14
+  (( LW >= 100 )) || mw=0
+  CR_MIDW=$mw
+  CR_BADGE=$(( LW - 1 - badgew ))
+  CR_DATE=$(( CR_BADGE - 2 - datew ))
+  CR_MIDEND=$(( CR_DATE - 2 ))
+  CR_NAMEEND=$(( CR_MIDEND - (mw ? mw + 2 : 0) ))
+}
+
+cert_heading() {  # middle column label -> LN: dim column headings at cert_row's columns
+  local mid=$1 mw=12
+  [[ $mid == App ]] && mw=22
+  cert_cols $mw
+  ln_new; LNMAX=$LW
+  ln_put "" "      "
+  ln_put "$D" "Name" $CR_NAMEEND
+  if (( CR_MIDW )); then ln_to $(( CR_NAMEEND + 2 )); ln_put "$D" "$mid" $(( CR_NAMEEND + 2 + CR_MIDW )); fi
+  ln_to $CR_DATE; ln_put "$D" "Expires"
+  ln_to $CR_BADGE; ln_put "$D" "Status"
+  ln_to $LW
+}
+
+cert_status_label() {  # internal status -> REPLY: the same plain words the tab uses
+  case $1 in
+    ok) REPLY=OK ;;
+    expiring) REPLY=Expiring ;;
+    expired) REPLY=Expired ;;
+    no-key|orphaned) REPLY='no private key on this Mac' ;;
+    duplicate|superseded) REPLY='older copy' ;;
+    not-apple) REPLY='not from Apple' ;;
+    untrusted) REPLY='not trusted' ;;
+    revoked) REPLY=revoked ;;
+    key-unusable) REPLY='key blocked for codesign' ;;
+    unreadable) REPLY="can't read" ;;
+    *) REPLY=$1 ;;
+  esac
+}
+
+cert_legend_key() {  # internal status -> REPLY: legend group (empty when not shown)
+  case $1 in
+    ok) REPLY=ok ;;
+    expiring) REPLY=expiring ;;
+    expired) REPLY=expired ;;
+    no-key|orphaned) REPLY=no-key ;;
+    duplicate|superseded) REPLY=older ;;
+    not-apple) REPLY=not-apple ;;
+    untrusted) REPLY=untrusted ;;
+    revoked) REPLY=revoked ;;
+    key-unusable) REPLY=key-blocked ;;
+    unreadable) REPLY=unreadable ;;
+    *) REPLY= ;;
+  esac
+}
+
+cert_legend() {  # legend group -> REPLY: one plain line
+  case $1 in
+    ok) REPLY='OK: valid, and its private key is on this Mac.' ;;
+    expiring) REPLY="Expiring: still works, but ends within ${CERT_WARN_DAYS:-30} days (CERT_WARN_DAYS)." ;;
+    expired) REPLY="Expired: past its end date, so Xcode can't sign with it." ;;
+    no-key) REPLY="No key here: its private key isn't on this Mac, so signing with it fails here." ;;
+    older) REPLY='Older copy: a newer certificate or profile with the same name replaces it.' ;;
+    not-apple) REPLY="Not from Apple: made with Keychain Access, so it can't sign apps." ;;
+    untrusted) REPLY="Not trusted: macOS doesn't trust its chain; install the current Apple WWDR." ;;
+    revoked) REPLY='Revoked: Apple cancelled it; create a new certificate.' ;;
+    key-blocked) REPLY='Key blocked for codesign: the private key is damaged or inaccessible.' ;;
+    unreadable) REPLY="Can't read: macOS can't decode this file." ;;
+    profile) REPLY='Profile: tells Xcode which app, devices and certificates go together; it ends on Expires.' ;;
+    wwdr) REPLY="Apple intermediate (WWDR): vouches for your certificate; old generations expiring is harmless." ;;
+    *) REPLY=$1 ;;
+  esac
+}
+
 cert_badge() {  # cert index -> BADGE BADGE_SHORT BADGE_STYLE
   local i=$1 g days
   case ${CERT_STATUS[i]} in
@@ -3031,10 +3182,21 @@ prof_badge() {  # profile index -> BADGE BADGE_SHORT BADGE_STYLE
   esac
 }
 
-cert_hint() {  # cert index -> REPLY: what to do
-  local i=$1
-  if [[ ${CERT_STATUS[i]} == ok ]]; then ui_date ${CERT_EXPIRES[i]}; REPLY="Nothing to do. Valid until $REPLY."
-  else REPLY=${CERT_HINT[i]:-Nothing to do.}; fi
+cert_hint() {  # cert index -> REPLY: what to do, starting with a plain sentence about the date
+  local i=$1 hint
+  cert_sentence ${CERT_EXPIRES[i]} ${CERT_STATUS[i]}
+  case ${CERT_STATUS[i]} in
+    ok) REPLY+=' Nothing to do.' ;;
+    expiring) REPLY+=" Renew it in $CERT_XCODE_HINT before then." ;;
+    expired)
+      hint=${CERT_HINT[i]:-Nothing to do.}
+      hint=${hint#Expired[^.]*. }
+      hint=${hint#Expired.}
+      hint=${hint# }
+      [[ -n ${hint// /} ]] || hint='Nothing to do.'
+      REPLY+=" $hint" ;;
+    *) hint=${CERT_HINT[i]:-Nothing to do.}; [[ -n $hint ]] && REPLY+=" $hint" ;;
+  esac
 }
 
 wwdr_text() {  # REPLY: one line about the Apple intermediates
@@ -3070,45 +3232,65 @@ cert_rank() {  # status -> REPLY sort rank (problems first)
   esac
 }
 
-cert_view() {  # CR_ROWS: s:text section, e:style:text message, b blank, k:N, w:0, r:N; CR_STOPS
-  local i; local -a keyed
-  CR_ROWS=() CR_STOPS=()
+cert_view() {  # CR_ROWS: s:text section, e:style:text message, b blank, hk/hr headings, k:N, w:0, r:N; CR_STOPS, CR_LEGEND
+  local i k; local -a keyed; local -A seen
+  CR_ROWS=() CR_STOPS=() CR_LEGEND=()
   CR_ROWS+=(top b)
   CR_ROWS+=("s:Signing certificates")
   if (( ! CERTS_KEYCHAIN_OK )); then CR_ROWS+=("e:y:! Couldn't read the login keychain. It may be locked. Unlock it in Keychain Access, then press r.")
   elif (( ! $#CERT_SHA1 )); then CR_ROWS+=("e::No signing certificates in your login keychain. That's fine if you don't build for Apple devices."); fi
   keyed=()
   for (( i=1; i<=$#CERT_SHA1; i++ )); do cert_rank ${CERT_STATUS[i]}; keyed+=("$REPLY:$(printf '%012d' ${CERT_EXPIRES[i]:-0}):k:$i"); done
+  (( $#CERT_SHA1 )) && CR_ROWS+=(hk)
   for i in ${(o)keyed}; do CR_ROWS+=("${i#*:*:}"); CR_STOPS+=(${#CR_ROWS}); done
   CR_ROWS+=(b "s:Apple intermediate certificates" w:0); CR_STOPS+=(${#CR_ROWS})
   CR_ROWS+=(b "s:Provisioning profiles")
   (( $#PROF_PATH )) || CR_ROWS+=("e::No provisioning profiles on this Mac.")
   keyed=()
   for (( i=1; i<=$#PROF_PATH; i++ )); do cert_rank ${PROF_STATUS[i]}; keyed+=("$REPLY:$(printf '%012d' ${PROF_EXPIRES[i]:-0}):r:$i"); done
+  (( $#PROF_PATH )) && CR_ROWS+=(hr)
   for i in ${(o)keyed}; do CR_ROWS+=("${i#*:*:}"); CR_STOPS+=(${#CR_ROWS}); done
+  # The legend names only the statuses that are actually on screen.
+  for (( i=1; i<=$#CERT_STATUS; i++ )); do cert_legend_key ${CERT_STATUS[i]}; [[ -n $REPLY ]] && seen[$REPLY]=1; done
+  for (( i=1; i<=$#PROF_STATUS; i++ )); do cert_legend_key ${PROF_STATUS[i]}; [[ -n $REPLY ]] && seen[$REPLY]=1; done
+  for k in ok expiring expired no-key older not-apple untrusted revoked key-blocked unreadable; do
+    (( ${+seen[$k]} )) || continue
+    cert_legend $k; CR_LEGEND+=("l:$REPLY")
+  done
+  (( $#PROF_PATH )) && { cert_legend profile; CR_LEGEND+=("l:$REPLY"); }
+  (( $#WWDR_NAME )) && { cert_legend wwdr; CR_LEGEND+=("l:$REPLY"); }
+  (( ${#CR_LEGEND} )) && CR_LEGEND=(b lg "${CR_LEGEND[@]}")
   (( CERT_CUR > ${#CR_STOPS} )) && CERT_CUR=${#CR_STOPS}
   (( CERT_CUR < 1 )) && CERT_CUR=1
   return 0
 }
 
 cert_row() {  # row focused -> LN (width LW)
-  local row=$1 cur=$2 i=${1#*:} name mid date box bstyle nstyle
-  local datew=11 midw=0 badgew=22 dfmt='%f %b %Y'
-  (( LW < 100 )) && badgew=16
-  (( LW < 80 )) && datew=9 dfmt='%f %b %y' badgew=14
-  (( LW >= 100 )) && midw=12
+  local row=$1 cur=$2 i=${1#*:} name mid date box bstyle nstyle dfmt='%f %b %Y'
+  (( LW < 80 )) && dfmt='%f %b %y'
   ln_new; LNMAX=$LW
   if (( cur )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
   nstyle=; (( cur )) && nstyle=$B
   case $row in
     k:*)
+      cert_cols 12
       cert_badge $i; name=${CERT_NAME[i]} mid=${CERT_TEAM[i]}
-      (( midw )) && [[ -n $mid && $name == *" ($mid)" ]] && name=${name% \($mid\)}
+      # At wide widths the relative time joins the badge, when it fits.
+      if (( LW >= 100 )) && [[ ${CERT_STATUS[i]} == ok ]] && (( CERT_EXPIRES[i] > 0 )); then
+        local d=$(( (CERT_EXPIRES[i] - EPOCHSECONDS) / 86400 )) cand
+        if (( d == 0 )); then cand=today
+        elif (( d == 1 )); then cand='1 day left'
+        else cand="$d days left"; fi
+        ui_icon dot
+        cand="$BADGE $REPLY $cand"
+        (( ${(m)#cand} <= LW - CR_BADGE )) && BADGE=$cand
+      fi
+      (( CR_MIDW )) && [[ -n $mid && $name == *" ($mid)" ]] && name=${name% \($mid\)}
       date=-; (( CERT_EXPIRES[i] > 0 )) && strftime -s date "$dfmt" ${CERT_EXPIRES[i]}
       ln_put "" "    " ;;
     r:*)
+      cert_cols 22
       prof_badge $i; name=${PROF_NAME[i]} mid=${PROF_APPID[i]#*.}
-      (( LW >= 100 )) && midw=22
       date=-; (( PROF_EXPIRES[i] > 0 )) && strftime -s date "$dfmt" ${PROF_EXPIRES[i]}
       if (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i; then ui_icon selected; box="[$REPLY]" bstyle=$G
       elif certs_stale $i && ! row_cover r:$i; then box='[ ]' bstyle=
@@ -3117,11 +3299,10 @@ cert_row() {  # row focused -> LN (width LW)
     w:*)
       wwdr_text; name=$REPLY; ln_put "" "  "; ln_put "$WWDR_STYLE${nstyle}" "$name"; ln_to $LW; return 0 ;;
   esac
-  local end=$(( LW - 1 - badgew - 2 - datew - 2 - (midw ? midw + 2 : 0) ))
-  ln_put "$nstyle" "$name" $end
-  if (( midw )); then ln_to $(( end + 2 )); ln_put "$D" "$mid" $(( end + 2 + midw )); fi
-  ln_to $(( LW - 1 - badgew - 2 - datew )); ln_put "" "$date"
-  ln_to $(( LW - 1 - badgew ))
+  ln_put "$nstyle" "$name" $CR_NAMEEND
+  if (( CR_MIDW )); then ln_to $(( CR_NAMEEND + 2 )); ln_put "$D" "$mid" $(( CR_NAMEEND + 2 + CR_MIDW )); fi
+  ln_to $CR_DATE; ln_put "" "$date"
+  ln_to $CR_BADGE
   if (( LW >= 100 )); then ln_put "$BADGE_STYLE" "$BADGE"; else ln_put "$BADGE_STYLE" "$BADGE_SHORT"; fi
   ln_to $LW
 }
@@ -3132,6 +3313,13 @@ cert_render() {
   ui_icon dot; dot=$REPLY
   LW=$W; (( LY_PANE )) && LW=$(( W - LY_PANE - 2 ))
   cert_view
+  if (( LW >= 60 && ${#CR_LEGEND} )); then  # wrap each legend line to the list width
+    local lrow lw
+    for lrow in "${CR_LEGEND[@]}"; do
+      if [[ $lrow == l:* ]]; then wrap_text $(( LW - 6 )) 2 "${lrow#l:}"; for lw in "${WRAP[@]}"; do CR_ROWS+=("l:$lw"); done
+      else CR_ROWS+=("$lrow"); fi
+    done
+  fi
   cert_counts; stale=$CC_STALE
   (( LY_INFO )) && boxh=4
   listh=$(( LY_BODY - boxh ))
@@ -3177,6 +3365,10 @@ cert_render() {
         (( stale && LW >= 80 )) && ln_right "$D" "Space selects the ones you can trash" $(( LW - 1 )) ;;
       s:*) ln_put "$B" "  ${row#s:}" ;;
       e:*) text=${row#e:}; ln_put "${${text%%:*}:+$Y}" "    ${text#*:}" ;;
+      hk) cert_heading Team ;;
+      hr) cert_heading App ;;
+      lg) ln_put "$D$B" "  What the statuses mean" ;;
+      l:*) ln_put "$D" "    ${row#l:}" ;;
       *) cert_row $row $cur ;;
     esac
     ln_to $LW
@@ -3197,7 +3389,10 @@ cert_render() {
     body_text "$B" "  What to do $dot $REPLY"
     case $focus in
       k:*) cert_hint ${focus#k:} ;;
-      r:*) i=${focus#r:}; REPLY=${PROF_HINT[i]:-Nothing to do.}; certs_stale $i && REPLY="It no longer works. Safe to move to Trash: press space. ${PROF_HINT[i]}" ;;
+      r:*) i=${focus#r:}; prof_sentence $i
+           if certs_stale $i; then text=$REPLY; prof_stale_text $i; REPLY="$text ${REPLY%.}: press space. ${PROF_HINT[i]}"
+           elif [[ -n ${PROF_HINT[i]} ]]; then REPLY+=" ${PROF_HINT[i]}"
+           else REPLY+=' Nothing to do.'; fi ;;
       w:*) REPLY=${CERTS_WWDR_HINT:-Nothing to do.} ;;
     esac
     wrap_text $(( W - 4 )) 0 "$REPLY"
@@ -4787,22 +4982,28 @@ certs_json() {
 }
 
 certs_report() {
-  local i line when hint_arrow='→'
+  local i k line mark when rel hint_arrow='→'
+  local -A seen
   [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && hint_arrow='->'
   print "\n  ${B}maclean certs${N}  ${D}code signing on this Mac (read-only)${N}"
 
   print "\n  ${C}${B}SIGNING IDENTITIES${N}"
   (( CERTS_KEYCHAIN_OK )) || print "    ${Y}Could not read the signing identities from the keychain.${N}"
   (( ${#CERT_SHA1} )) || print "    ${D}No Apple signing certificates found.${N}"
+  (( ${#CERT_SHA1} )) && print -r -- "      ${D}$(fit Name 56) $(fit Expires 34) SHA-1 (start)${N}"
   for (( i=1; i<=$#CERT_SHA1; i++ )); do
-    _certs_mark ${CERT_STATUS[i]}
-    (( CERT_EXPIRES[i] > 0 )) && when="expires $(_cert_date ${CERT_EXPIRES[i]})" || when="expiry unknown"
-    (( CERT_EXPIRES[i] > 0 && CERT_EXPIRES[i] < EPOCHSECONDS )) && when="expired $(_cert_date ${CERT_EXPIRES[i]})"
-    line="$(fit "${CERT_NAME[i]}" 56) ${D}$(fit "$when" 20) ${CERT_SHA1[i][1,8]}${N}"
-    [[ ${CERT_STATUS[i]} != ok ]] && line+="  ${CERT_STATUS[i]}"
+    _certs_mark ${CERT_STATUS[i]}; mark=$REPLY
+    if (( CERT_EXPIRES[i] > 0 )); then
+      cert_when ${CERT_EXPIRES[i]}; rel=$REPLY
+      if (( CERT_EXPIRES[i] < EPOCHSECONDS )); then when="expired $(_cert_date ${CERT_EXPIRES[i]}) ($rel)"
+      else when="expires $(_cert_date ${CERT_EXPIRES[i]}) ($rel)"; fi
+    else when='expiry unknown'; fi
+    line="$(fit "${CERT_NAME[i]}" 56) ${D}$(fit "$when" 34) ${CERT_SHA1[i][1,8]}${N}"
+    if [[ ${CERT_STATUS[i]} != ok ]]; then cert_status_label ${CERT_STATUS[i]}; line+="  $REPLY"; fi
     [[ ${CERT_SIGNTEST[i]} == passed ]] && line+="  ${D}test signing passed${N}"
-    print -r -- "    $REPLY $line"
+    print -r -- "    $mark $line"
     [[ -n ${CERT_HINT[i]} ]] && print -r -- "        ${D}$hint_arrow ${CERT_HINT[i]}${N}"
+    cert_legend_key ${CERT_STATUS[i]}; [[ -n $REPLY ]] && seen[$REPLY]=1
   done
 
   print "\n  ${C}${B}APPLE INTERMEDIATE CERTIFICATES${N}"
@@ -4819,14 +5020,31 @@ certs_report() {
 
   print "\n  ${C}${B}PROVISIONING PROFILES${N}"
   (( ${#PROF_PATH} )) || print "    ${D}No provisioning profiles found.${N}"
+  (( ${#PROF_PATH} )) && print -r -- "      ${D}$(fit Name 56) $(fit Expires 34) $(printf '%6s' Size)${N}"
   for (( i=1; i<=$#PROF_PATH; i++ )); do
-    _certs_mark ${PROF_STATUS[i]}
-    (( PROF_EXPIRES[i] > 0 )) && when="$( (( PROF_EXPIRES[i] < EPOCHSECONDS )) && print -n expired || print -n expires) $(_cert_date ${PROF_EXPIRES[i]})" || when=
-    line="$(fit "${PROF_NAME[i]}" 56) ${D}$(fit "$when" 20) ${(l:6:)$(human ${PROF_KB[i]})}${N}"
-    [[ ${PROF_STATUS[i]} != ok ]] && line+="  ${PROF_STATUS[i]}"
-    print -r -- "    $REPLY $line"
+    _certs_mark ${PROF_STATUS[i]}; mark=$REPLY
+    if (( PROF_EXPIRES[i] > 0 )); then
+      cert_when ${PROF_EXPIRES[i]}; rel=$REPLY
+      if (( PROF_EXPIRES[i] < EPOCHSECONDS )); then when="expired $(_cert_date ${PROF_EXPIRES[i]}) ($rel)"
+      else when="expires $(_cert_date ${PROF_EXPIRES[i]}) ($rel)"; fi
+    else when='expiry unknown'; fi
+    line="$(fit "${PROF_NAME[i]}" 56) ${D}$(fit "$when" 34) ${(l:6:)$(human ${PROF_KB[i]})}${N}"
+    if [[ ${PROF_STATUS[i]} != ok ]]; then cert_status_label ${PROF_STATUS[i]}; line+="  $REPLY"; fi
+    print -r -- "    $mark $line"
     [[ -n ${PROF_HINT[i]} ]] && print -r -- "        ${D}$hint_arrow ${PROF_HINT[i]}${N}"
+    cert_legend_key ${PROF_STATUS[i]}; [[ -n $REPLY ]] && seen[$REPLY]=1
   done
+
+  if (( ${#seen} )); then
+    print "\n  ${D}What the statuses mean${N}"
+    for k in ok expiring expired no-key older not-apple untrusted revoked key-blocked unreadable; do
+      (( ${+seen[$k]} )) || continue
+      cert_legend $k
+      print -r -- "    ${D}$REPLY${N}"
+    done
+    (( $#PROF_PATH )) && { cert_legend profile; print -r -- "    ${D}$REPLY${N}"; }
+    (( $#WWDR_NAME )) && { cert_legend wwdr; print -r -- "    ${D}$REPLY${N}"; }
+  fi
 
   print ""
   if (( CERTS_PROBLEMS )); then

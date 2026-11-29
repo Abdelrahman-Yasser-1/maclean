@@ -47,6 +47,59 @@ Profiles in `~/Library/MobileDevice/Provisioning Profiles` and `~/Library/Develo
 
 When the keychain can't be read, or lists no signing identities at all (a new Mac, CI, or a keychain outside the search list), maclean can't tell which profiles work, so none is called orphaned and none is stale. The same profile (same UUID) in both folders, or the same file reached through a symlinked folder, counts once. Dates are parsed the same way in every locale.
 
+## Reading the Certificates screen
+
+The Certificates tab in the app and `maclean certs` show the same values, in plain words. Here is what each one means.
+
+### Columns
+
+| Column | What it means |
+|---|---|
+| `Name` | The certificate's or profile's name, exactly as macOS stores it. An Apple certificate's name ends with your team ID in brackets, for example `Apple Development: Jane Appleseed (ABCDE12345)` |
+| `Team` | Certificates only: the Apple developer team that owns the certificate. Certificates from the same team share it |
+| `App` | Profiles only: the app the profile is for, the last part of its App ID (`com.example.notes` becomes `notes`) |
+| `Expires` | The **last day the item works**. On that date it still works; the day after it does not. The What to do box and the details add how far away that is |
+| `Status` | One plain badge, explained below. The app also shows a legend of the statuses on screen under the list |
+
+### Dates
+
+`Expires` is the end date. `Issued` (certificates) and `Created` (profiles) are when the item was made, not when it ends. Next to an end date maclean writes the distance in days, such as `in 326 days`, `today`, `in 1 day` or `35 days ago`. A `-` means the date could not be read. A certificate or profile with an unknown date is reported, never called expired.
+
+### Team ID
+
+Every Apple-issued certificate belongs to one Apple developer team, identified by a ten-character Team ID. Xcode uses it to match certificates, profiles and App IDs. Two certificates with the same name but different Team IDs are different certificates.
+
+### SHA-1
+
+The SHA-1 is a fingerprint that identifies one exact certificate. `maclean certs` prints its first eight characters, and the details show all of it. Two certificates with the same name still have different SHA-1 values, which is how maclean tells an old copy from a new one.
+
+### Private key
+
+A certificate is only half of a signing identity: the other half is its private key, which lives in your login keychain and never leaves the Mac. `Private key on this Mac` says whether the key is here. `No key here` means the certificate is installed but its key is not, often because a teammate or a build server made it, or because it came from an old Mac. Signing with it fails on this Mac; import the `.p12` from the Mac that made it if you need to sign here.
+
+### Statuses
+
+| Status | What it means |
+|---|---|
+| `OK` | Valid, and its private key is on this Mac |
+| `Expiring` | Still works, but ends within `CERT_WARN_DAYS` days (30 by default) |
+| `Expired` | Past its end date, so Xcode can't sign with it |
+| `No key here` | The certificate is in your keychain but its private key isn't on this Mac. Signing with it fails here |
+| `Older copy` | A newer certificate or profile with the same name replaces it |
+| `Not from Apple` | Made with Keychain Access (self-signed) or issued by another CA; fine for local tools, but it can't sign apps |
+| `Not trusted` | macOS doesn't trust the certificate chain, usually because the current Apple WWDR intermediate is missing |
+| `Revoked` | Apple cancelled the certificate; create a new one |
+| `Key blocked for codesign` | Only with `--test-signing`: the private key is damaged or inaccessible (`errSecInternalComponent`) |
+| `Can't read` | macOS can't decode the profile file |
+
+### Provisioning profile
+
+A provisioning profile is a small signed file that tells Xcode which app, which devices and which certificates may be used together. It ends on its `Expires` date, and it stops working earlier if the certificate inside it is gone. `Certificates inside` in the details lists how many certificates it contains and how many of them have a private key on this Mac.
+
+### Apple intermediate (WWDR)
+
+The Apple Worldwide Developer Relations (WWDR) certificate is Apple's own certificate that vouches for yours. macOS needs a current one installed to trust an Apple-issued certificate. Old generations expiring is harmless, and maclean never removes a root or intermediate certificate.
+
 ## Testing that a key really works
 
 An identity can look valid in `security find-identity` while its private key is unusable, for example after a login password reset damaged the keychain item. `maclean certs --test-signing` copies `/usr/bin/true` into a private temporary folder and signs that copy with each valid identity (`codesign --force --sign <SHA-1> --timestamp=none`). A failure with `errSecInternalComponent` marks the identity `key-unusable`.

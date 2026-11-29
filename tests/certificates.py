@@ -115,6 +115,29 @@ class CertificateScreenTests(unittest.TestCase):
         terminal.settle(0.5)
         return terminal
 
+    def add_certificate(self, key, name, start, end, reason=""):
+        """Add one more signing identity and certificate to the fixtures."""
+        suffix = f" ({reason})" if reason else ""
+        path = self.fix / "identities.txt"
+        text = path.read_text()
+        text = text.replace("     2 identities found",
+                            f'  3) {sha(key)} "{name}"{suffix}\n     2 identities found')
+        if not reason:
+            text = text.replace("     1 valid identities found",
+                                f'  2) {sha(key)} "{name}"\n     1 valid identities found')
+        path.write_text(text)
+        login = self.fix / "login.txt"
+        login.write_text(login.read_text() +
+                         f"SHA-1 hash: {sha(key)}\n-----BEGIN CERTIFICATE-----\n{key}\n"
+                         "-----END CERTIFICATE-----\n")
+        gmt = lambda t: time.strftime("%b %d %H:%M:%S %Y GMT", time.gmtime(t))
+        (self.fix / "x509" / key).write_text(
+            f"subject= \n    commonName                = {name}\n"
+            "    organizationalUnitName    = ABCDE12345\n"
+            f"issuer= \n    commonName                = {WWDR}\n"
+            "    organizationalUnitName    = G3\n"
+            f"notBefore={gmt(start)}\nnotAfter={gmt(end)}\n")
+
     def wait_for(self, terminal, text):
         deadline = time.monotonic() + TIMEOUT
         while text.encode() not in terminal.output and time.monotonic() < deadline:
@@ -267,6 +290,48 @@ class CertificateScreenTests(unittest.TestCase):
         terminal.send(b"q\n")
         self.assertEqual(terminal.wait(), 0)
         self.assertTrue(self.stale.exists())
+        self.assert_read_only()
+
+    def test_screen_explains_columns_dates_and_details(self):
+        now = int(time.time())
+        self.add_certificate("dev-soon", "Apple Development: Soon Expiring (ABCDE12345)",
+                             now - 100 * DAY, now + 20 * DAY)
+        terminal = self.ui()
+        screen = terminal.press(b"3")
+        self.assertRegex(screen, r"Name\s+Team\s+Expires\s+Status")
+        self.assertRegex(screen, r"Name\s+App\s+Expires\s+Status")
+        # The What to do box starts with a plain sentence about the date.
+        screen = self.focus(terminal, "Old Laptop")
+        self.assertIn("Expired on", screen)
+        self.assertRegex(screen, r"\([1-9]\d* days ago\)")
+        screen = self.focus(terminal, "Soon Expiring")
+        self.assertIn("Expires on", screen)
+        self.assertRegex(screen, r"in \d+ days")
+        screen = self.focus(terminal, "Jane Appleseed")
+        self.assertIn("Valid until", screen)
+        self.assertRegex(screen, r"in \d+ days")
+        # i: every field in plain words, with the relative time next to the date.
+        screen = terminal.press(b"i")
+        self.assertIn("Private key on this Mac", screen)
+        self.assertRegex(screen, r"Expires\s+\d+ \w{3} \d{4} \(in \d+ days\)")
+        self.assertIn("Apple Development: signs apps you run on your own devices", screen)
+        terminal.send(b"\x1bq")
+        self.assertEqual(terminal.wait(), 0)
+        self.assert_read_only()
+
+    def test_legend_names_only_statuses_on_screen(self):
+        terminal = self.ui()
+        screen = terminal.press(b"3")
+        self.assertIn("What the statuses mean", screen)
+        self.assertRegex(screen, r"OK: valid")
+        self.assertRegex(screen, r"Expired: past")
+        self.assertRegex(screen, r"Profile: tells Xcode")
+        self.assertNotIn("Expiring:", screen)
+        self.assertNotIn("No key here:", screen)
+        self.assertNotIn("Older copy:", screen)
+        self.assertNotIn("Not from Apple:", screen)
+        terminal.send(b"q")
+        self.assertEqual(terminal.wait(), 0)
         self.assert_read_only()
 
 

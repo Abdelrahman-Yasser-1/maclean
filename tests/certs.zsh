@@ -204,6 +204,12 @@ check "report has profiles"            grep -q 'PROVISIONING PROFILES' "$TMPD/fu
 check "report hint for no-key"         grep -q 'Manage Certificates' "$TMPD/full.txt"
 check "report suggests profiles-stale" grep -q 'maclean clean profiles-stale' "$TMPD/full.txt"
 check "report has no escape codes"     zsh -c "! grep -q $'\e' '$TMPD/full.txt'"
+check "report has column headings"     zsh -c "grep -q 'Name .*Expires .*SHA-1 (start)' '$TMPD/full.txt' && grep -q 'Name .*Expires .*Size' '$TMPD/full.txt'"
+check "report dates say what they are" zsh -c "grep -qE 'expires [0-9]{4}-[0-9]{2}-[0-9]{2} \(in [0-9]+ days\)' '$TMPD/full.txt' && grep -qE 'expired [0-9]{4}-[0-9]{2}-[0-9]{2} \([0-9]+ days ago\)' '$TMPD/full.txt'"
+check "report uses plain status labels" zsh -c "grep -q 'no private key on this Mac' '$TMPD/full.txt' && grep -q 'older copy' '$TMPD/full.txt' && grep -q 'not from Apple' '$TMPD/full.txt' && ! grep -qE '(no-key|orphaned|superseded)\$' '$TMPD/full.txt'"
+check "report has a status legend"     zsh -c "grep -q 'What the statuses mean' '$TMPD/full.txt' && grep -q 'OK: valid' '$TMPD/full.txt' && grep -q 'Profile: tells Xcode' '$TMPD/full.txt' && grep -q 'Apple intermediate (WWDR)' '$TMPD/full.txt'"
+check "legend skips absent statuses"   zsh -c "! grep -q 'Key blocked for codesign:' '$TMPD/full.txt'"
+check "JSON keys unchanged"            q "$TMPD/full.json" 'set(d) == {"schema","version","generated","warn_days","keychain_readable","test_signing","problems","stale_profiles_kb","identities","intermediates","profiles"} and set(d["intermediates"]) == {"ok","missing","hint","certificates"} and all(set(x) == {"name","generation","expires","keychain","status"} for x in d["intermediates"]["certificates"]) and all(set(x) == {"sha1","name","kind","team","issued","expires","has_private_key","reason","signing_test","status","hint"} for x in d["identities"]) and all(set(x) == {"path","name","uuid","app_id","team","created","expires","kb","certificates","status","hint"} for x in d["profiles"])'
 check "extra argument fails"           zsh -c "! '$BIN' certs bogus"
 check "--test-signing elsewhere fails" zsh -c "'$BIN' scan --test-signing; (( \$? == 2 ))"
 check "still no codesign call"         test ! -e "$FIX/codesign.log"
