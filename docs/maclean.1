@@ -16,26 +16,28 @@ Leftover folders are only moved to the Trash.
 .SH WHOLE DEVICE DISCOVERY
 .B maclean projects scan --all [--json]
 searches accessible mounted filesystems for dependency directories without a depth limit.
-In Smart Scan or Projects, click Scan entire Mac or press m. Escape cancels.
+In Clean up, choose the Projects filter and press m (or click Search entire Mac). Escape stops it.
 v opens the scan report with roots and permission diagnostics.
-Space selects a project, x reviews cleanup, and b previews it.
-Selected dependency cleanup requires a fresh validation and typed DELETE approval.
-.SH INTERACTIVE CONTROLS
-Click sidebar sections, cleanup target rows, project rows and action buttons.
-Use the mouse wheel to scroll. Arrow keys choose sections and Enter opens them.
-Space toggles cleanup targets. Enter opens cleanup review.
-Left, Backspace and Escape return to the dashboard. q quits.
-Cleanup review requires typing y after all selected items have been shown.
+Space selects one project; the review then runs a fresh check and asks for a typed DELETE.
+.SH INTERACTIVE SCREENS
+1 Overview, 2 Clean up, 3 Certificates, 4 History, 5 Settings.
+Switch with 1\(en5, Tab and Shift\-Tab, or click a tab.
+Clean up lists caches, project node_modules, leftovers and stale provisioning profiles,
+with filters All, Safe, Careful, Projects, Leftovers, Profiles and Selected.
+A selected parent target includes its children; they are never counted twice.
+Certificates are report only. Stale provisioning profiles can be selected and move to the Trash.
+The review accepts a typed y only on its last page. Leftovers and profiles only move to the Trash.
+After a cleanup maclean returns to Clean up; press q at the prompt to quit.
+Click tabs, filter chips, rows and key hints; approval is never clickable.
 Set UI_MOUSE=0 in config.zsh to disable mouse reporting.
 .SH COMMANDS
 .TP
 .B (none)
-Open the storage dashboard when run in a terminal. Otherwise, the same as
+Open the interactive app on Overview when run in a terminal. Otherwise, the same as
 .BR scan .
 .TP
 .B ui | pick
-Open the dashboard or enter the target picker directly. Tab opens navigation.
-In Cleanup Targets, / searches, f filters, s sorts, c collapses a group, and i opens details. Page through the full selection before confirming.
+ui opens the app on Overview; pick opens it on Clean up.
 .TP
 .B scan
 Measure every target and print a table. With
@@ -128,34 +130,61 @@ With certs: try signing with each valid identity. Never runs by default.
 .TP
 .B \-\-no\-color
 Plain output. Setting NO_COLOR has the same effect.
-.SH PICKER KEYS
+.SH KEYS
 .TP
-.B Up/Down, k/j
-Move.
+.B 1\(en5, Tab, Shift\-Tab
+Switch screen.
+.TP
+.B Up/Down, k/j, PgUp/PgDn, g/G
+Move, page, jump.
 .TP
 .B space
-Select or unselect the current line.
+Select or unselect the row.
+.TP
+.B enter, x
+Review the selection, then type y.
+.TP
+.B i, Right
+Details of the row.
+.TP
+.B Esc, Left, Backspace
+Back. Clears a search first; does nothing on Overview.
+.TP
+.B /
+Search.
+.TP
+.B f, F
+Next or previous filter.
+.TP
+.B s, c
+Sort; collapse a group.
 .TP
 .B a
-Select every safe cache. Leftovers and targets marked ! are not selected.
+Select every safe cache. Leftovers, projects, profiles and targets marked ! are not selected.
 .TP
 .B p
-Select a profile.
+Add a profile.
 .TP
 .B n
 Select nothing.
 .TP
-.B r
-Measure everything again.
-.TP
 .B d
 Turn dry run on or off.
 .TP
-.B enter
-Review the selection, then press y to clean.
+.B r
+Measure again; on Certificates, check again.
 .TP
-.B q, Esc
-Quit without changing anything.
+.B m, v
+Search entire Mac; scan report (Projects filter).
+.TP
+.B e
+Open the config file (Settings).
+.TP
+.B ?
+All keys.
+.TP
+.B q
+Quit.
 .SH FILES
 .TP
 .I ~/.config/maclean/config.zsh

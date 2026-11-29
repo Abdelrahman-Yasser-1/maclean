@@ -60,7 +60,9 @@ maclean clean profiles-stale -n   # show what would happen
 maclean clean profiles-stale      # move them to the Trash after one confirmation
 ```
 
-`profiles-stale` moves expired, orphaned and superseded profiles to the Trash. Expiring and unreadable profiles are kept. It is marked **!**, so `a` in the picker, the `all-safe` profile and schedules never select it. Download a profile again in Xcode → Settings → Accounts → Download Manual Profiles, or let automatic signing fetch it.
+`profiles-stale` moves expired, orphaned and superseded profiles to the Trash. Expiring and unreadable profiles are kept. It is marked **!**, so `a` in the app, the `all-safe` profile and schedules never select it. Download a profile again in Xcode → Settings → Accounts → Download Manual Profiles, or let automatic signing fetch it.
+
+In the interactive app, screen **3 Certificates** shows the same report with a "What to do" line for the focused row. Space selects individual stale profiles (certificates and working profiles can't be selected), and the selection also shows in Clean up › Profiles. After the review and a typed `y`, maclean collects the data again and moves each profile that is still stale, with the same checks as `profiles-stale` (a plain file directly inside one of the two profile folders, moved only to `~/.Trash`). `--test-signing` never runs from the app.
 
 ## Exit codes
 

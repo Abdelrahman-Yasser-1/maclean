@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Interactive app redesign
+
+- Five screens instead of seven: Overview, Clean up, Certificates, History and Settings, with a tab row (1–5, Tab, Shift-Tab, click) and one status bar that always shows the selection total and the keys that matter.
+- Clean up is one selectable list of caches, project `node_modules`, leftovers and stale provisioning profiles, with filter chips, search, sort, collapse, info line and a details pane at 130+ columns. Smart Scan, Cleanup Targets, Projects and Automation are folded into it and into Settings.
+- Overlap is fixed instead of disclosed: a selected parent (DerivedData, Device support) includes its children, the two simulator cleanups exclude each other, and every total is deduplicated. Overview shows "You can free about X safely".
+- New Certificates screen: report-only certificate and intermediate health with "What to do", and stale provisioning profiles that join the selection and move to the Trash after review.
+- The review groups items by consequence (Deletes data, Moves to Trash, Rebuilds on its own, Not included, Separate approval) and still accepts a typed y only on its last page. After a cleanup the app measures again and returns to Clean up.
+- Blocked projects say why (`! In use`, `! Can't check`, `! Protected`…) and can't be selected. Settings can toggle dry run, age, size cache, mouse, symbols and the weekly schedule for the session.
+- Fixed: Esc followed quickly by another key no longer swallows that key; demo mode shows the same free space everywhere; `maclean certs` no longer fails when the keychain or profile list is empty.
+
 ### Code signing
 
 - `maclean certs [--json] [--test-signing]` checks signing identities, private keys, Apple WWDR intermediates and provisioning profiles, with a one-line hint for each problem. It exits 3 when problems are found. JSON uses `"schema":1`.

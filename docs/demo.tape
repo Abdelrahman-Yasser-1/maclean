@@ -22,46 +22,38 @@ Show
 Type "maclean"
 Sleep 400ms
 Enter
-Sleep 2.5s
+Sleep 3.5s
 
-# Smart Scan combines project dependencies with cache targets.
-Type "s"
-Sleep 2.5s
-Space
-Sleep 800ms
-Enter
-Sleep 1.5s
-Escape
-Sleep 800ms
-Escape
-Sleep 500ms
-
-# Open cache targets from the dashboard.
-Enter
-Sleep 800ms
-
-# select every safe cache, then look around
-Type "a"
-Sleep 1.5s
-Down@300ms 6
-Sleep 800ms
-
-# start over with a profile instead
-Type "n"
-Sleep 600ms
-Type "p"
-Sleep 1.8s
-Type "6"
-Sleep 1.8s
-
-# add one runtime by hand
-Down@300ms 2
-Space
+# Clean up, filtered to the safe caches
+Type "2"
 Sleep 1.2s
+Type "f"
+Sleep 1.5s
 
-# review, then clean
+# select all safe caches; children already included are skipped
+Type "a"
+Sleep 2s
+
+# add one item that deletes data by hand
+Type "f"
+Sleep 1.2s
+Down@300ms 1
+Space
+Sleep 1.5s
+
+# review: grouped by what happens, y only works on the last page
 Enter
+Sleep 3s
+PageDown
+Sleep 2s
+Escape
+Sleep 800ms
+
+# code signing health
+Type "3"
 Sleep 2.5s
-PageDown@350ms 5
-Type "y"
-Sleep 4.5s
+Down@250ms 7
+Space
+Sleep 2.5s
+Type "q"
+Sleep 500ms

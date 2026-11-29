@@ -1,8 +1,8 @@
 # Targets
 
-Each target has an ID you can pass to `maclean clean`. Run `maclean list` to see them on your Mac. Targets whose tool isn't installed are marked there and hidden in the picker.
+Each target has an ID you can pass to `maclean clean`. Run `maclean list` to see them on your Mac. Targets whose tool isn't installed are marked there and hidden in the app's Clean up list.
 
-Targets marked **!** remove data, not just caches. `a` in the picker, the `all-safe` profile and schedules never select them, so you have to pick them yourself.
+Targets marked **!** remove data, not just caches. `a` in the app, the `all-safe` profile and schedules never select them, so you have to pick them yourself.
 
 **Age-based targets** use 30 days by default. Change it for one run with `-o DAYS` (for example `maclean clean derived-old -o 14`), or for good with `AGE_DAYS=14` in `~/.config/maclean/config.zsh`.
 

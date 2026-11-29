@@ -1,6 +1,6 @@
 # Adding your own targets
 
-`maclean` loads `~/.config/maclean/targets.zsh` after its built-in targets. Each `target` call there adds one cleanup target, which then shows up in `maclean list`, `maclean scan`, `maclean clean`, profiles and the picker.
+`maclean` loads `~/.config/maclean/targets.zsh` after its built-in targets. Each `target` call there adds one cleanup target, which then shows up in `maclean list`, `maclean scan`, `maclean clean`, profiles and the app's Clean up list.
 
 ## Format
 
@@ -10,7 +10,7 @@ target GROUP ID LABEL PATHS COMMAND [TOOL] [NOTE] [SIZE_COMMAND]
 
 | Field | Meaning |
 |---|---|
-| `GROUP` | Section heading in the picker. Use an existing group (`Xcode`, `JavaScript`, `Python`…) or a new one. |
+| `GROUP` | Group heading in Clean up. Use an existing group (`Xcode`, `JavaScript`, `Python`…) or a new one. |
 | `ID` | Short name used with `maclean clean`. It must be unique. |
 | `LABEL` | What people see in the list. |
 | `PATHS` | The folders to measure, separated by `\|`. Use `""` if you give a `SIZE_COMMAND` or the size can't be measured. |

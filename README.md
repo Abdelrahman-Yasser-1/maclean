@@ -2,7 +2,7 @@
 
 Reclaim disk space on your Mac. `maclean` finds the caches that developer tools pile up (Xcode, simulators and their runtimes, npm, Yarn, Gradle, the Android SDK, Homebrew, uv and more) and the folders that apps leave in `~/Library` after you uninstall them. It shows how big each one is and lets you pick what to clean in an interactive list.
 
-![Maclean dashboard and cleanup review](docs/demo.gif)
+![maclean Overview, Clean up, review and Certificates](docs/demo.gif)
 
 - **One file, no dependencies.** It's a zsh script, and zsh ships with every Mac.
 - **Safe by default.** You review everything before it runs, and dry run shows exactly what would happen. Targets that remove data, not just caches, are marked `!` and never picked for you. Leftover folders only go to the Trash.
@@ -32,8 +32,8 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 
 | Command | What it does |
 |---|---|
-| `maclean` or `maclean ui` | Opens the storage dashboard. |
-| `maclean pick` | Opens Cleanup Targets directly. |
+| `maclean` or `maclean ui` | Opens the interactive app on Overview. |
+| `maclean pick` | Opens the app on Clean up. |
 | `maclean scan` | Shows what can be cleaned and how big it is. Add `--json` for scripts. |
 | `maclean clean npm gradle` | Cleans the targets you name, after one confirmation. |
 | `maclean clean -p web` | Cleans a profile (a named set of targets). |
@@ -52,46 +52,49 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 
 Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to measure again instead of using sizes from the last 10 minutes.
 
-### Dashboard and cleanup review
+### The interactive app
 
-Press **Enter** on the dashboard to open Cleanup Targets, or **Tab** to browse the menu. Use the arrow keys or j/k to move and Enter to open a view. The sidebar becomes a separate menu below 80 columns. Scroll the dashboard to see recent activity, schedule status and the measurement timestamp. Smart Scan lists measured targets by size and **r** measures again. Cleanup History reads the existing history file. Settings shows the active configuration. Sections that depend on future features display their availability.
+`maclean` opens five screens. Switch with **1**–**5**, **Tab** / **Shift-Tab**, or a click on the tab row.
 
-Disk capacity and usage come from the home volume. The largest measured safe cache gives one cleanup estimate without summing overlapping rules. Selected sizes are per-target estimates and can overlap. Project counts and storage trends require project scans and snapshots. The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII rendering.
+| Screen | What it shows |
+|---|---|
+| **1 Overview** | Free disk space, how much you can free safely (no double counting), and a short "Worth a look" list. **Enter** opens Clean up; **a** selects every safe cache. |
+| **2 Clean up** | One list of everything maclean can remove: caches, project `node_modules`, folders left by deleted apps and stale provisioning profiles. Filter chips: All, Safe, Careful, Projects, Leftovers, Profiles, Selected. |
+| **3 Certificates** | Signing certificates, Apple intermediates and provisioning profiles, with "What to do" for the focused row. Certificates are report only; expired, orphaned and superseded profiles can be selected and moved to the Trash. |
+| **4 History** | What maclean cleaned and how much it freed. |
+| **5 Settings** | Dry run, age for "not used" items, size cache, the weekly schedule, mouse and symbols. Changes last for this session; **e** opens the config file. |
 
-### Smart Scan and dependency cleanup
+The status bar shows the running total of your selection on every screen and the keys that matter there. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
-Open **Smart Scan** to see cache targets and project `node_modules` together. The quick scan uses your configured folders. Click **Scan entire Mac** or press **m** to search accessible mounted filesystems without a depth limit. The progress view shows the current root and elapsed time. Escape or Cancel stops it. Open the scan report with **v** to inspect roots and permission diagnostics.
+**Enter** (or **x**) opens the review. It groups the selection into *Deletes data*, *Moves to Trash* and *Rebuilds on its own*, lists anything already covered under *Not included*, and accepts **y** only on its last page. A project's `node_modules` is cleaned after that, one project at a time, with a fresh check and a typed **DELETE**. Leftovers and profiles only move to the Trash. After a cleanup maclean measures again and returns to Clean up; press **q** at the prompt to quit instead.
 
-Select a project with Space or click its row, then choose **Review cleanup** or press **x**. **Preview** or **b** performs a dry run. Review performs a fresh check of the exact project and asks you to type **DELETE** before removing its `node_modules`. Dependencies must be reinstalled afterward. Protected, active, uncertain, shared-store and application-managed dependencies remain blocked by validation.
+Under the **Projects** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. Projects that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.
 
-### Mouse and keyboard controls
+The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII glyphs. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 columns and wider, Clean up and Certificates show a details pane on the right.
 
-The menu contains Dashboard, Smart Scan, Cleanup Targets, Projects, Cleanup History, Automation and Settings. Click a sidebar section, a cleanup target, or a visible action button. Use the mouse wheel to scroll. In Projects, click a project to inspect its details.
-
-The arrow keys choose a section from the dashboard. Enter opens it. In Cleanup Targets, arrows move through targets, Space toggles selection, and Enter opens review. Left, Backspace, or Escape returns to the dashboard. Tab or Right opens navigation. Press q to quit.
-
-Cleanup review still requires typing y after reviewing every page. Set `UI_MOUSE=0` in config.zsh to disable mouse reporting and use the keyboard.
-
-### Picker keys
+### Keys
 
 | Key | Action |
 |---|---|
-| `↑` `↓` or `k` `j` | Move |
-| `space` | Select or unselect the current line |
-| `a` | Select every safe cache (not leftovers, not lines marked `!`) |
-| `p` | Select a profile (web, ios, android, python, light, all-safe) |
+| `1`…`5`, `Tab`, `Shift-Tab` | Switch screen |
+| `↑` `↓` or `k` `j`, `PgUp` `PgDn`, `g` `G` | Move, page, jump |
+| `space` | Select or unselect the row (rows marked `[–]` can't be selected; the status bar says why) |
+| `enter` or `x` | Review the selection, then type `y` |
+| `i` or `→` | Details of the row |
+| `esc`, `←`, `Backspace` | Back (clears a search first; does nothing on Overview) |
+| `/` | Search names, IDs, paths, groups and notes |
+| `f` / `F` | Next / previous filter |
+| `s`, `c` | Sort (size, name, kind), collapse a group |
+| `a` | Select every safe cache (never `!` items, leftovers, projects or profiles) |
+| `p` | Add a profile (web, ios, android, python, light, all-safe) |
 | `n` | Select nothing |
-| `d` | Turn dry run on or off |
-| `r` | Measure everything again |
-| `enter` | Review the selection, then press `y` to clean |
-| `/` | Search target names, IDs, paths, groups and notes |
-| `f` / `s` | Cycle filters / sort order within groups |
-| `c` / `i` | Collapse a group / inspect a target |
-| `Tab` | Open navigation |
-| `PgUp` / `PgDn` | Page through lists and cleanup review |
-| `?` | Help |
-| `Esc`, `Left`, or `Backspace` | Return to the dashboard |
+| `d` | Dry run on or off |
+| `r` | Measure again (on Certificates: check again) |
+| `m` / `v` | Search entire Mac / scan report (Projects filter) |
+| `?` | All keys |
 | `q` | Quit |
+
+The mouse can click tabs, filter chips, rows (which also toggles them), "Worth a look" lines and key hints. Approval is never clickable: `y` and `DELETE` are always typed.
 
 ## What it cleans
 
