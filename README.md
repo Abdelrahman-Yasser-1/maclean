@@ -67,6 +67,8 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 
 The status bar shows the running total of your selection on every screen and the keys that matter there. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
+maclean opens straight into the app and shows a loading screen with progress while it measures; press **q** to quit at any time.
+
 **Enter** (or **x**) opens the review. It groups the selection into *Deletes data*, *Moves to Trash* and *Rebuilds on its own*, lists anything already covered under *Not included*, and accepts **y** only on its last page. A project's `node_modules` is cleaned after that, one project at a time, with a fresh check and a typed **DELETE**. Leftovers and profiles only move to the Trash. After a cleanup maclean measures again and returns to Clean up; press **q** at the prompt to quit instead.
 
 Under the **Projects** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. Projects that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.

@@ -119,10 +119,15 @@ class Terminal:
     def settle(self, quiet=0.25):
         """Consume every complete paint until the program goes quiet."""
         screen = self.frame()
+        deadline = time.monotonic() + TIMEOUT * 4
         while True:
             if FRAME_END in self.pending:
                 screen = self.frame()
             elif not self.read(quiet):
+                # The loading screen pauses between steps; the app is not up yet.
+                loading = "Getting things ready" in screen or "Measuring again" in screen
+                if loading and time.monotonic() < deadline:
+                    continue
                 return screen
 
     def press(self, keys):

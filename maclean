@@ -830,37 +830,66 @@ save_cache() {
 }
 forget_cache() { rm -f "$SIZE_CACHE" 2>/dev/null; }
 
-# Measure targets in parallel, with a spinner on stderr.
+# Measure targets in parallel, with a spinner on stderr. When MEASURE_HOOK names a
+# function it is called as "hook done total" on every pass instead (the app's loading
+# screen); MEASURE_BIG_I/KB then hold the biggest finished item and MEASURE_CACHED
+# the number of sizes that came from the size cache.
+typeset -ga MEASURE_PIDS
+MEASURE_TMP= MEASURE_BIG_I=0 MEASURE_BIG_KB=0 MEASURE_CACHED=0
+measure_stop() {  # stop background size jobs (Ctrl-C or q while loading)
+  local p
+  for p in $MEASURE_PIDS; do pkill -P $p 2>/dev/null; kill $p 2>/dev/null; done
+  [[ -n $MEASURE_TMP ]] && rm -rf -- "$MEASURE_TMP"
+  MEASURE_PIDS=() MEASURE_TMP=
+  return 0
+}
 measure() {
-  local tmp=$(mktemp -d -t maclean) i k n=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0 age
+  local tmp=$(mktemp -d -t maclean) i k n=0 done_n frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) tick=0 age f kb
+  local hook=${MEASURE_HOOK:-}
   local -a todo
+  local -A seen
   (( DEMO )) || load_cache
-  CACHE_AGE=0
+  CACHE_AGE=0 MEASURE_CACHED=0 MEASURE_BIG_I=0 MEASURE_BIG_KB=0 MEASURE_PIDS=() MEASURE_TMP=$tmp
   for i in "$@"; do
     available $i || { T_KB[$i]=0; continue; }
     k=$(cache_key $i)
     if (( ! FRESH && ! DEMO )) && [[ -n ${CACHE_KB[$k]} ]] && (( EPOCHSECONDS - CACHE_T[$k] < CACHE_TTL )); then
       T_KB[$i]=${CACHE_KB[$k]}; age=$(( EPOCHSECONDS - CACHE_T[$k] )); (( age > CACHE_AGE )) && CACHE_AGE=$age
+      (( MEASURE_CACHED++ ))
+      (( T_KB[$i] > MEASURE_BIG_KB )) && MEASURE_BIG_KB=${T_KB[$i]} MEASURE_BIG_I=$i
       continue
     fi
     todo+=($i)
     { size_one $i > $tmp/$i 2>/dev/null; : > $tmp/$i.done } &
+    MEASURE_PIDS+=($!)
     (( n++ ))
   done
   if (( UI_ASCII )); then frames=('-' '\\' '|' '/' '-' '\\' '|' '/' '-' '+'); fi
+  [[ -n $hook ]] && $hook $MEASURE_CACHED $(( MEASURE_CACHED + n ))
   while (( n )); do
-    done_n=(${tmp}/*.done(N)); (( ${#done_n} >= n )) && break
-    [[ -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r  ${C}%s${N} Measuring... %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
+    done_n=(${tmp}/*.done(N))
+    if [[ -n $hook ]]; then
+      for f in $done_n; do
+        i=${${f:t}%.done}
+        (( ${+seen[$i]} )) && continue
+        seen[$i]=1; kb=0; [[ -f $tmp/$i ]] && kb=$(<$tmp/$i)
+        [[ $kb == <-> ]] && (( kb > MEASURE_BIG_KB )) && MEASURE_BIG_KB=$kb MEASURE_BIG_I=$i
+      done
+      $hook $(( MEASURE_CACHED + ${#done_n} )) $(( MEASURE_CACHED + n ))
+    fi
+    (( ${#done_n} >= n )) && break
+    [[ -z $hook && -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r  ${C}%s${N} Measuring... %d of %d " "${frames[tick % 10 + 1]}" ${#done_n} $n >&2
     (( tick++ )); sleep 0.08
   done
   wait 2>/dev/null
-  [[ -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r\e[K" >&2
+  [[ -z $hook && -t 2 ]] && (( ! ${MEASURE_QUIET:-0} )) && printf "\r\e[K" >&2
   for i in $todo; do
     T_KB[$i]=0; [[ -f $tmp/$i ]] && T_KB[$i]=$(<$tmp/$i); T_KB[$i]=${T_KB[$i]:-0}
     [[ ${T_KB[$i]} == (-|)<-> ]] || T_KB[$i]=0
     k=$(cache_key $i); CACHE_KB[$k]=${T_KB[$i]}; CACHE_T[$k]=$EPOCHSECONDS
   done
   rm -rf $tmp
+  MEASURE_PIDS=() MEASURE_TMP=
   (( DEMO || ! ${#todo} )) || save_cache
 }
 
@@ -1341,6 +1370,8 @@ ui_icon() {
     selected) u='✓' a='x' ;;
     unavailable) u='–' a='-' ;;
     ok) u='✓' a='ok' ;;
+    step-done) u='✓' a='+' ;;
+    step-wait) u='·' a='.' ;;
     error) u='✗' a='x' ;;
     link) u='→' a='->' ;;
     fill) u='█' a='#' ;;
@@ -4263,17 +4294,127 @@ tui_enter() {
   return 0
 }
 
-tui_measure() {  # define, find and measure everything the screens show
+tui_measure() {  # define and find everything the screens show, then measure it (loading steps 1 and 2)
   local ps
   local -a todo
   T_GROUP=() T_ID=() T_LABEL=() T_PATHS=() T_CMD=() T_NEED=() T_NOTE=() T_SIZE=() T_KIND=() T_KB=() T_SEL=()
+  LD_STEP=1; tui_loading_tick
   define_targets
   find_leftovers
+  LD_FOUND=$#T_ID LD_DONE=0 LD_TOTAL=$#T_ID MEASURE_BIG_I=0
+  LD_STEP=2; tui_loading_tick
+  ps=$(idx_of profiles-stale)
+  todo=({1..$#T_ID}); [[ -n $ps ]] && todo=(${todo:#$ps})
+  local MEASURE_HOOK=tui_loading_hook
+  measure $todo
+  return 0
+}
+
+# ---------------------------------------------------------------- loading --
+# The app is entered first; this is what it shows while the first (or a repeated)
+# measurement runs. Steps: 1 find targets, 2 measure sizes, 3 projects, 4 certificates.
+tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and leave like quitting the app
+  measure_stop; tui_restore; exit $1
+}
+
+tui_loading_poll() {  # keys without blocking: q and Ctrl-C quit, every other key is dropped
+  local ch
+  while read -ru 0 -k 1 -t 0 ch 2>/dev/null; do
+    case $ch in
+      q|Q) tui_load_quit 0 ;;
+      $'\x03') tui_load_quit 130 ;;
+    esac
+  done
+  return 0
+}
+
+tui_loading_tick() {  # demo data is instant, so demo mode skips the loading screen (and its flicker)
+  tui_loading_poll
+  (( DEMO )) || tui_loading_render
+  return 0
+}
+
+tui_loading_hook() {  # called by measure with: done total
+  LD_DONE=$1 LD_TOTAL=$2 LD_AGE=0
+  (( CACHE_AGE > 0 && MEASURE_CACHED * 2 > LD_TOTAL )) && LD_AGE=$CACHE_AGE
+  tui_loading_tick
+}
+
+tui_loading_row() {  # state(d|r|w) text [count]
+  local state=$1 text=$2 count=$3 ic ist tst bw fill rest track n
+  local -a fr
+  if (( UI_ASCII )); then fr=('|' '/' '-' '\\'); else fr=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏); fi
+  case $state in
+    d) ui_icon step-done; ic=$REPLY ist=$G tst= ;;
+    r) ic=${fr[LD_TICK % ${#fr} + 1]} ist=$C tst=$B ;;
+    *) ui_icon step-wait; ic=$REPLY ist=$D tst=$D ;;
+  esac
+  ln_new
+  ln_put "" "  "; ln_put "$ist" "$ic"; ln_put "" "  "
+  if [[ -n $count ]]; then
+    ln_put "$tst" "$text"; ln_to 24
+    ln_put "" "$count"
+    n=$(( ${#LD_TOTAL} * 2 + 4 )); ln_to $(( 24 + n + 3 ))
+    bw=$(( W - LNW - 2 )); (( bw > 20 )) && bw=20
+    if (( W >= 60 && bw >= 6 && LD_TOTAL > 0 )); then
+      fill=$(( LD_DONE * bw / LD_TOTAL )); (( fill > bw )) && fill=$bw
+      rest=$(( bw - fill ))
+      ui_icon fill; track=${(pl:fill::$REPLY:)}
+      [[ $fill -gt 0 ]] && ln_put "$C" "$track"
+      ui_icon track; ln_put "$D" "${(pl:rest::$REPLY:)}"
+    fi
+  else
+    ln_put "$tst" "$text"
+  fi
+  BODY+=("$LN")
+}
+
+tui_loading_render() {
+  shell_begin || return 0
+  UI_RESIZED=0
+  local roots r ps=$LD_STEP s tip
+  local -a rl
+  local -i gaps=1; (( LY_BODY < 12 )) && gaps=0
+  HINTS=(q 'q Quit') HINT_PIN=(q) STATUS_LEFT=' ' STATUS_STYLE=
+  (( LD_TICK++ ))
+  (( gaps )) && BODY+=("")
+  body_text "$B" "  $LD_TITLE"
+  (( gaps )) && BODY+=("")
+  if (( ps > 1 )); then tui_loading_row d "Found $LD_FOUND things maclean can clean"
+  else tui_loading_row r 'Finding what maclean can clean'; fi
+  if (( ps > 2 )); then tui_loading_row d 'Measured sizes' "$LD_TOTAL of $LD_TOTAL"
+  elif (( ps == 2 )); then tui_loading_row r 'Measuring sizes' "$LD_DONE of $LD_TOTAL"
+  else tui_loading_row w 'Measuring sizes'; fi
+  if (( ps == 2 && MEASURE_BIG_I > 0 )); then
+    hum $MEASURE_BIG_KB
+    body_text "$D" "     Biggest so far: ${T_LABEL[MEASURE_BIG_I]}, $REPLY"
+  fi
+  for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; rl+=("$REPLY"); done
+  roots=${(j:, :)rl}; [[ -n $roots ]] || roots='~/Projects'
+  if (( ps > 3 )); then tui_loading_row d 'Looked for projects'
+  elif (( ps == 3 )); then tui_loading_row r "Looking for projects in $roots"
+  else tui_loading_row w "Looking for projects in $roots"; fi
+  if (( ps > 4 )); then tui_loading_row d 'Checked code signing certificates'
+  elif (( ps == 4 )); then tui_loading_row r 'Checking code signing certificates'
+  else tui_loading_row w 'Checking code signing certificates'; fi
+  if (( LD_AGE > 0 && ps >= 2 )); then tip="Using sizes measured $(( LD_AGE / 60 + 1 )) min ago. Press r in the app to measure again."
+  else tip="Sizes are remembered for $(( CACHE_TTL / 60 )) minutes, so next time this is instant."; fi
+  (( gaps )) && BODY+=("")
+  wrap_text $(( W - 4 )) 0 "$tip"
+  for s in "${WRAP[@]}"; do body_text "$D" "  $s"; done
+  shell_paint
+}
+
+tui_load() {  # title: the loading screen around every measurement; leaves targets, projects and certificates ready
+  local LD_TITLE=$1 LD_STEP=1 LD_FOUND=0 LD_DONE=0 LD_TOTAL=0 LD_AGE=0 LD_TICK=0 ps
+  disk_sample
+  tui_measure
+  LD_STEP=3; tui_loading_tick
+  tui_scan_projects
+  LD_STEP=4; tui_loading_tick
   certs_collect >/dev/null 2>&1 || _certs_reset
   CERTS_AT=$EPOCHSECONDS
   ps=$(idx_of profiles-stale)
-  todo=({1..$#T_ID}); [[ -n $ps ]] && todo=(${todo:#$ps})
-  measure $todo
   [[ -n $ps ]] && T_KB[ps]=$CERTS_STALE_KB
   build_rows
   disk_sample
@@ -4285,13 +4426,11 @@ tui_refresh() {  # measure everything again; selections survive for items that s
   for (( i=1; i<=$#T_ID; i++ )); do (( ${T_SEL[i]:-0} )) && keep_t+=("${T_KIND[i]}|${T_ID[i]}|${T_PATHS[i]}"); done
   for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && keep_r+=("${PROF_PATH[i]}"); done
   for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && keep_p+=("${P_PATH[i]}"); done
-  tui_busy 'Measuring again...'
-  local FRESH=1 MEASURE_QUIET=1
-  tui_measure
+  local FRESH=1
+  tui_load 'Measuring again'
   for i in $ITEMS; do (( ${keep_t[(Ie)${T_KIND[i]}|${T_ID[i]}|${T_PATHS[i]}]} )) && T_SEL[i]=1; done
   PROF_SEL=()
   for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${keep_r[(Ie)${PROF_PATH[i]}]} )) && certs_stale $i && PROF_SEL[i]=1; done
-  tui_scan_projects
   for (( i=1; i<=$#P_PATH; i++ )); do (( ${keep_p[(Ie)${P_PATH[i]}]} )) && P_SELECTED[i]=1; done
   say "$G" 'Measured again.'
 }
@@ -4374,24 +4513,26 @@ cmd_picker() {
   local PROJECT_SCOPE= P_SCAN_ERROR= P_SCAN_WHY= CERTS_AT=0 DISK_TOTAL=0 DISK_FREE=0 FREE=0 MAXKB=1 LW=0 DEMO_SCHEDULE=0
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0 UI_PENDING= STATUS_LEFT= STATUS_STYLE=
   local -a P_COLLAPSED
-  local start_msg='Looking for caches, projects and leftovers...'
+  local load_title='Getting things ready'
   P_SELECTED=() PROF_SEL=()
   [[ $CMD == pick ]] && SCREEN=2
   [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
-  (( UI_ASCII )) || start_msg='Looking for caches, projects and leftovers…'
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
-  trap 'tui_restore; exit 130' INT
-  trap 'tui_restore; exit 143' TERM
-  trap 'tui_restore; exit 129' HUP
+  trap 'measure_stop; tui_restore; exit 130' INT
+  trap 'measure_stop; tui_restore; exit 143' TERM
+  trap 'measure_stop; tui_restore; exit 129' HUP
   trap 'UI_RESIZED=1' WINCH
-  print -r -- "  ${D}$start_msg${N}" >&2
-  tui_measure
-  tui_scan_projects
   while true; do
     RUN=0 QUIT=0
     tui_enter || return 1
     {
+      tui_load $load_title
+      if (( RAN )); then
+        P_SELECTED=() PROF_SEL=()
+        SCREEN=2 CUR=1 OFF=0
+        (( DRY )) && say "$Y" 'Dry run: nothing was changed.' || say "$G" 'Done. Measured again.'
+      fi
       tui_loop
     } always {
       tui_restore
@@ -4400,13 +4541,8 @@ cmd_picker() {
     RAN=1
     tui_run
     [[ $TUI_ANSWER == [qQ]* ]] && return 0
-    print -r -- "  ${D}$start_msg${N}" >&2
+    load_title='Measuring again after cleanup'
     FRESH=1
-    tui_measure
-    tui_scan_projects
-    P_SELECTED=() PROF_SEL=()
-    SCREEN=2 CUR=1 OFF=0
-    (( DRY )) && say "$Y" 'Dry run: nothing was changed.' || say "$G" 'Done. Measured again.'
   done
   (( RAN )) || print "  Nothing changed."
   return 0

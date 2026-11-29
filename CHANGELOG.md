@@ -5,6 +5,8 @@
 - Save every common Settings change immediately in a managed, atomic `settings.zsh` file, with shared validation and `maclean config` commands for listing, editing, resetting and managing folder lists.
 - Edit numbers and folders inside Settings, open the saved file in your Mac text editor, and reload external edits automatically. Advanced `config.zsh` remains supported; command-line options take precedence.
 
+- The interactive app opens at once and shows a loading screen (steps, `n of total` with a bar, the biggest item so far) while it measures, after a cleanup and on `r`. `q` or Ctrl-C stops the measuring jobs and leaves cleanly.
+
 ### Interactive app redesign
 
 - Five screens instead of seven: Overview, Clean up, Certificates, History and Settings, with a tab row (1–5, Tab, Shift-Tab, click) and one status bar that always shows the selection total and the keys that matter.

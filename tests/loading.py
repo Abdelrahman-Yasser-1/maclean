@@ -1,0 +1,145 @@
+"""Loading screen PTY tests: the app is entered first and shows progress."""
+import re
+import signal
+import sys
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dashboard
+from dashboard import Terminal, current_tab
+
+
+def slow_fixture(home, config):
+    (config / "targets.zsh").write_text(
+        """target "Test" slow-one "Slow test target" "" 'touch "$HOME/marker-one"' "" "" 'sleep 2; print 2048'\n"""
+        """target "Test" slow-two "Second slow target" "" 'touch "$HOME/marker-two"' "" "" 'sleep 2; print 4096'\n"""
+    )
+
+
+def real_terminal(case, width, **kw):
+    """A real (not demo) run in a throwaway HOME; demo data loads instantly and skips the screen."""
+    temporary = tempfile.TemporaryDirectory()
+    case.addCleanup(temporary.cleanup)
+    home = Path(temporary.name).resolve()
+    # Fake keychain tools: these tests never read the real keychain.
+    tools = home / "fake-bin"
+    tools.mkdir()
+    (tools / "security").write_text('#!/bin/sh\n[ "$1" = find-identity ] && echo "     0 valid identities found"\nexit 0\n')
+    (tools / "openssl").write_text("#!/bin/sh\nexit 0\n")
+    (tools / "codesign").write_text("#!/bin/sh\nexit 0\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = dict(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="en_US.UTF-8",
+               MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
+               MACLEAN_CODESIGN=str(tools / "codesign"))
+    return Terminal(case, width, [], fixture=slow_fixture, no_color=True, home=home, env=env, **kw)
+
+
+def loading(screen):
+    return "Getting things ready" in screen and " of " in screen
+
+
+class LoadingTests(unittest.TestCase):
+    assert_restored = dashboard.DashboardTests.assert_restored
+
+    def start(self, width=100, **kw):
+        terminal = real_terminal(self, width, **kw)
+        screen = terminal.until(loading)
+        return terminal, screen
+
+    def test_loading_screen_then_overview(self):
+        terminal, screen = self.start()
+        self.assertEqual(current_tab(screen), "Overview")
+        self.assertRegex(screen, r"Measuring sizes\s+\d+ of \d+")
+        self.assertIn("Found", screen)
+        self.assertIn("Looking for projects", screen)
+        self.assertIn("Checking code signing certificates", screen)
+        self.assertIn("q Quit", screen.splitlines()[-1])
+        screen = terminal.until(lambda s: "You can free about" in s)
+        self.assertEqual(current_tab(screen), "Overview")
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_q_during_loading_exits_and_restores(self):
+        terminal, _ = self.start()
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_ctrl_c_during_loading_exits_and_restores(self):
+        terminal, _ = self.start()
+        terminal.send(b"\x03")
+        self.assert_restored(terminal, {130, -signal.SIGINT})
+
+    def test_quitting_stops_the_measuring_jobs(self):
+        terminal, _ = self.start()
+        terminal.until(lambda s: "Measuring sizes" in s)
+        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 2$"], capture_output=True).returncode, 0)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+        time.sleep(0.3)
+        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 2$"], capture_output=True).returncode, 1)
+
+    def test_keys_typed_while_loading_never_reach_the_app(self):
+        terminal, _ = self.start()
+        terminal.send(b"a\ry")
+        screen = terminal.until(lambda s: "You can free about" in s)
+        while terminal.read(0.5):  # any later paint would show a dropped key acting
+            while dashboard.FRAME_END in terminal.pending:
+                screen = terminal.frame()
+        self.assertEqual(current_tab(screen), "Overview")
+        self.assertNotIn("selected", screen.splitlines()[-1])
+        self.assertNotRegex(screen, r"(?i)review")
+        self.assertFalse((terminal.home / "marker-one").exists())
+        self.assertFalse((terminal.home / "marker-two").exists())
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_escape_does_nothing_while_loading(self):
+        terminal, _ = self.start()
+        terminal.send(b"\x1b")
+        self.assertIsNone(terminal.process.poll())
+        terminal.until(lambda s: "You can free about" in s)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_refresh_shows_measuring_again(self):
+        terminal, _ = self.start()
+        terminal.until(lambda s: "You can free about" in s)
+        screen = terminal.until(lambda s: "Measuring again" in s and " of " in s, b"r")
+        self.assertRegex(screen, r"Measuring sizes\s+\d+ of \d+")
+        screen = terminal.until(lambda s: "Measured again" in s)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_ascii_no_color_loading_screen_is_plain(self):
+        terminal, screen = self.start(ascii_icons=True)
+        self.assertTrue(screen.isascii(), screen)
+        self.assertNotRegex(terminal.raw, rb"\x1b\[[0-9;:]*m")
+        self.assertRegex(screen, r"[|/\\-]\s+Measuring sizes")
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_loading_fits_narrow_and_wide_windows(self):
+        for width in (150, 100, 80, 60, 45):
+            with self.subTest(width=width):
+                terminal, screen = self.start(width, ascii_icons=True)
+                self.assertLessEqual(max(map(len, screen.splitlines())), width)
+                bar = re.search(r"[#.]{6,}", screen.split("Measuring sizes", 1)[1].splitlines()[0])
+                self.assertEqual(bool(bar), width >= 60, screen)
+                terminal.send(b"q")
+                self.assert_restored(terminal, {0})
+
+    def test_too_small_window_keeps_the_notice(self):
+        terminal = real_terminal(self, 38)
+        screen = terminal.until(lambda s: "Make the window bigger" in s)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

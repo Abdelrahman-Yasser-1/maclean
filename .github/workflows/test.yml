@@ -26,6 +26,8 @@ jobs:
         run: python3 -IB tests/dashboard.py
       - name: Mouse packet fixtures
         run: zsh tests/mouse-parser.zsh
+      - name: Loading screen PTY tests
+        run: python3 -IB tests/loading.py
       - name: Keyboard navigation PTY tests
         run: python3 -IB tests/navigation.py
       - name: Mouse PTY tests
