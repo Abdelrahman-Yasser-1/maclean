@@ -315,7 +315,7 @@ define_targets() {
 
   # Certificates & profiles: only provisioning profile files, moved to the Trash.
   # Certificates and keys are never touched (see the certificates section).
-  target "Certificates & profiles" profiles-stale "Expired, orphaned and superseded provisioning profiles" "" \
+  target "Certificates & profiles" profiles-stale "Expired and replaced provisioning profiles (yours only)" "" \
     'certs_trash_stale' "" "moves to Trash; see maclean certs" 'certs_stale_kb'
   (( ${CAREFUL[(Ie)profiles-stale]} )) || CAREFUL+=(profiles-stale)
 
@@ -565,8 +565,9 @@ run_one() {
 }
 
 run_targets() {
-  local i before after freed out start=$(free_kb) label total=0 cr= done_mark='✓' active_mark='…'
-  (( UI_ASCII )) && { done_mark='ok'; active_mark='>'; }
+  local i before after freed out start=$(free_kb) label total=0 cr= done_mark='✓' active_mark='…' arrow='→'
+  local trash moved_n=0 moved_kb=0 cleaned_n=0
+  (( UI_ASCII )) && { done_mark='ok'; active_mark='>'; arrow='->'; }
   [[ -t 1 ]] && cr=$'\r\e[K'
   print ""
   (( DRY )) && print "  ${Y}Dry run${N} ${D}- nothing will change${N}\n"
@@ -576,14 +577,22 @@ run_targets() {
     if (( DRY )); then
       if [[ ${T_KIND[$i]} == leftover ]]; then print "  ${D}would move to Trash${N}  $label"
       else print "  ${D}would run${N}  ${B}${T_ID[$i]}${N}  ${D}${T_CMD[$i]}${N}"; fi
+      [[ ${T_ID[$i]} == profiles-stale ]] && certs_stale_list "would move to Trash: "
       continue
     fi
     [[ -t 1 ]] && printf "  ${C}$active_mark${N} %s" "$label"
+    # Leftovers and profiles go to the Trash: the space comes back when it is emptied.
+    trash=0; [[ ${T_KIND[$i]} == leftover || ${T_ID[$i]} == profiles-stale ]] && trash=1
     before=$(free_kb)
     if out=$(run_one $i); then
-      after=$(free_kb); freed=$(( after - before )); (( DEMO )) && freed=${T_KB[$i]}; (( freed < 0 )) && freed=0
-      (( total += freed ))
-      printf "${cr}  ${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
+      if (( trash )); then
+        freed=$(( T_KB[i] > 0 ? T_KB[i] : 0 )); (( moved_n++, moved_kb += freed ))
+        printf "${cr}  ${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label $arrow Trash" 46)" "$(human $freed)"
+      else
+        after=$(free_kb); freed=$(( after - before )); (( DEMO )) && freed=${T_KB[$i]}; (( freed < 0 )) && freed=0
+        (( total += freed, cleaned_n++ ))
+        printf "${cr}  ${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
+      fi
       log "${T_ID[$i]}	$label	$(human $freed)"
     else
       printf "${cr}  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "${${${(f)out}[-1]}//[[:cntrl:]]/?}"
@@ -593,10 +602,14 @@ run_targets() {
   (( DRY )) && return
   forget_cache
   after=$(free_kb); (( DEMO )) || total=$(( after - start > 0 ? after - start : 0 ))
-  print "\n  ${G}${B}Freed about $(human $total)${N}. Free on disk: ${B}$(human $(( after + (DEMO ? total : 0) )))${N}."
-  print "  ${D}macOS can take a minute to report all of the freed space.${N}"
-  for i in "$@"; do [[ ${T_KIND[$i]} == leftover ]] && { print "  ${D}Moved folders stay in the Trash until you empty it.${N}"; break; }; done
-  notify "Freed about $(human $total). $(human $after) free on disk."
+  print ""
+  if (( cleaned_n )); then
+    print "  ${G}${B}Freed about $(human $total)${N}. Free on disk: ${B}$(human $(( after + (DEMO ? total : 0) )))${N}."
+    print "  ${D}macOS can take a minute to report all of the freed space.${N}"
+  fi
+  (( moved_n )) && print "  ${G}${B}Moved $moved_n item$( (( moved_n > 1 )) && print -n s) ($(human $moved_kb)) to the Trash.${N} ${D}Empty the Trash to free that space.${N}"
+  if (( cleaned_n )); then notify "Freed about $(human $total). $(human $after) free on disk."
+  else notify "Moved $moved_n item(s) to the Trash."; fi
 }
 
 # Expand target IDs and profile names into target indexes.
@@ -610,7 +623,13 @@ resolve() {
         if [[ $id == @safe ]]; then
           for i in {1..$#T_ID}; do safe $i && available $i && RESOLVED+=($i); done
         else
-          i=$(idx_of $id); [[ -n $i ]] && available $i && RESOLVED+=($i)
+          i=$(idx_of $id); [[ -n $i ]] && available $i || continue
+          # Profiles run unattended (schedules use --yes): never their careful targets.
+          if (( YES )) && ! safe $i; then
+            print -u2 "  skip $id: it removes data, so it never runs from a profile with --yes. Clean it by name."
+            continue
+          fi
+          RESOLVED+=($i)
         fi
       done
     else
@@ -689,7 +708,10 @@ cmd_clean() {
   (( ${#idx} )) || { print "  ${G}Nothing to clean.${N} Those targets are already empty."; return 0; }
   for i in $idx; do (( T_KB[i] > 0 )) && (( t += T_KB[i] )); done
   if (( ! YES && ! DRY )); then
-    for i in $idx; do printf "  %-26s %-44s %9s\n" "${T_ID[$i]}" "$(fit "${T_LABEL[$i]}" 44)" "$(human ${T_KB[$i]})"; done
+    for i in $idx; do
+      printf "  %-26s %-44s %9s\n" "${T_ID[$i]}" "$(fit "${T_LABEL[$i]}" 44)" "$(human ${T_KB[$i]})"
+      [[ ${T_ID[$i]} == profiles-stale ]] && certs_stale_list "moves to Trash: "
+    done
     printf "\n  Clean these (about %s)? [y/N] " "$(human $t)"; read -r ok
     [[ $ok == [yY]* ]] || { print "  Nothing changed."; return; }
   fi
@@ -830,6 +852,8 @@ cmd_schedule() {
     *) die "use: maclean schedule weekly|daily|monthly|off|status|run" ;;
   esac
   [[ -n ${PROFILES[$prof]} ]] || die "unknown profile '$prof'. See maclean profiles."
+  local -a risky=(${${=PROFILES[$prof]}:*CAREFUL} ${(M)${=PROFILES[$prof]}:#runtime-*})
+  (( ${#risky} )) && print "  ${Y}Skipped when scheduled:${N} ${(u)risky} (they remove data, so scheduled runs never clean them)."
   mkdir -p "${LAUNCH_PLIST:h}" "$CONFIG_DIR"
   cat > "$LAUNCH_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1153,9 +1177,9 @@ sel_summary() {  # REPLY: "3 selected · about 21.4 GB", empty when nothing is s
   if (( SEL_KB > 0 )); then
     hum $SEL_KB; size=$REPLY
     if (( W >= 70 )); then REPLY="$SEL_N selected $dot about $size"; else REPLY="$SEL_N selected $dot $size"; fi
-    (( SEL_UNKNOWN )) && REPLY+=" + $SEL_UNKNOWN unknown"
+    (( SEL_UNKNOWN )) && REPLY+=" + $SEL_UNKNOWN not measured"
   else
-    REPLY="$SEL_N selected $dot size unknown"
+    REPLY="$SEL_N selected $dot not measured yet"
   fi
 }
 
@@ -1349,16 +1373,18 @@ shell_header() {  # LN: app name, tabs (hitboxes screen:N) and free space on the
       ui_icon next; x=$(( LNW + 1 )); ln_put "$C" "$REPLY"; mouse_hit $x 1 $LNW 1 tab
       (( W >= 46 )) && ln_put "$D" "  1-5" ;;
   esac
-  # Right side, most important last so it is the last thing dropped.
+  # Right side. When room runs out DEMO goes first, then free space; DRY RUN stays.
   hum ${DISK_FREE:-0}; (( ${DISK_FREE:-0} > 0 )) && right+=("free:$REPLY free")
   (( DEMO )) && right+=("demo:DEMO")
   (( DRY )) && right+=("dry:DRY RUN")
   ui_icon dot; dot=$REPLY
+  local sep=" $dot " drop
   while (( ${#right} )); do
-    text=${(pj: $dot :)${right[@]#*:}}
+    text=${(pj:$sep:)${right[@]#*:}}
     rw=${(m)#text}
     (( LNW + 2 + rw + 1 <= W )) && break
-    shift right
+    drop=${right[(i)demo:*]}; (( drop > ${#right} )) && drop=1
+    right[drop]=()
   done
   (( ${#right} )) || return 0
   ln_to $(( W - 1 - rw ))
@@ -1384,9 +1410,8 @@ shell_status() {  # LN: selection or message on the left, key hints on the right
     (( ${HINT_PIN[(Ie)${acts[i]}]} )) || continue
     keep[i]=1; (( total += ${(m)#labs[i]} + (count ? 3 : 0), count++ ))
   done
-  # Messages and the review's y line win over optional hints.
-  if [[ -n $MSG || -n $STATUS_LEFT ]]; then (( reserve > W - total - 5 )) && reserve=$(( W - total - 5 ))
-  else (( reserve > 34 )) && reserve=34; (( W < 70 && reserve > 20 )) && reserve=20; fi
+  # The selection total, messages and the review's y line win over optional hints.
+  (( reserve > W - total - 5 )) && reserve=$(( W - total - 5 ))
   (( reserve < 0 )) && reserve=0
   avail=$(( W - 2 - (reserve ? reserve + 2 : 0) ))
   for (( i=1; i<=${#acts}; i++ )); do
@@ -1471,12 +1496,13 @@ overview_sample() {  # SAFE_TOTAL_KB, OV_CATS ("kb:group", biggest first) and OV
     OV_LOOK+=("careful|1|$look|Clean up")
   fi
   cert_counts
-  local bad=$CC_BAD soon=$CC_SOON soonest=$CC_SOONEST
+  local bad=$CC_CERTS soon=$CC_SOON soonest=$CC_SOONEST
   if (( bad )); then OV_LOOK+=("certs|1|$bad signing certificate$( (( bad > 1 )) && print -n s) need$( (( bad == 1 )) && print -n s) attention|Certificates")
   elif (( soon )); then OV_LOOK+=("certs|1|$soon signing certificate$( (( soon > 1 )) && print -n s) expire$( (( soon == 1 )) && print -n s) in $soonest days|Certificates"); fi
+  [[ -n $CERTS_WWDR_HINT ]] && OV_LOOK+=("certs|1|An Apple intermediate certificate is missing|Certificates")
   n=0 kb=0
   for (( i=1; i<=$#PROF_PATH; i++ )); do certs_stale $i && (( n++, kb += PROF_KB[i] )); done
-  if (( n )); then hum $kb; OV_LOOK+=("profiles|0|$n provisioning profile$( (( n > 1 )) && print -n s) $( (( n > 1 )) && print -n are || print -n is) expired or unused, $REPLY|Certificates"); fi
+  if (( n )); then hum $kb; OV_LOOK+=("profiles|0|$n provisioning profile$( (( n > 1 )) && print -n s) $( (( n > 1 )) && print -n are || print -n is) expired or replaced, $REPLY|Certificates"); fi
   n=0 kb=0
   for i in $ITEMS; do [[ ${T_KIND[i]} == leftover ]] && (( n++, kb += T_KB[i] )); done
   if (( n )); then hum $kb; OV_LOOK+=("leftovers|0|$n folder$( (( n > 1 )) && print -n s) left by apps you deleted, $REPLY|Clean up"); fi
@@ -1574,9 +1600,9 @@ overview_render() {
       done
     else
       parts=()
-      for g in "${cats[@]:0:3}"; do hum ${g%%:*}; parts+=("${g#*:} ${REPLY% GB}"); done
+      for g in "${cats[@]:0:3}"; do hum ${g%%:*}; parts+=("${g#*:} $REPLY"); done
       (( ${#cats} > 3 )) && parts+=(more)
-      text=${(pj: $dot :)parts}; body_text "" "    $text"
+      local sep=" $dot "; text=${(pj:$sep:)parts}; body_text "" "    $text"
     fi
   else
     body_text "" "  Nothing to clean right now. Caches are small or already clean."
@@ -1690,7 +1716,7 @@ clean_badge() {  # key -> BADGE, BADGE_SHORT, BADGE_STYLE, ROW_STYLE, ROW_OK (se
   clean_kind $key; kind=$REPLY
   case $kind in
     safe) BADGE=Safe BADGE_SHORT=Safe ;;
-    careful) BADGE='! Deletes data' BADGE_SHORT='! Data' BADGE_STYLE=$Y
+    careful) BADGE='! Deletes data' BADGE_SHORT='! Deletes' BADGE_STYLE=$Y
       (( ${T_SEL[i]:-0} )) && ROW_STYLE=$Y ;;
     leftovers|profiles) BADGE='Moves to Trash' BADGE_SHORT=Trash ;;
     projects)
@@ -1806,7 +1832,7 @@ clean_row() {  # key focused -> LN (width LW)
     r:*) name=${PROF_NAME[i]}
          case ${PROF_STATUS[i]} in
            expired) ui_date ${PROF_EXPIRES[i]}; sub="expired $REPLY" ;;
-           orphaned) sub='no certificate' ;;
+           orphaned) sub='no key here' ;;
            superseded) sub='older copy' ;;
          esac ;;
   esac
@@ -1989,7 +2015,7 @@ clean_render() {
     fi
   fi
   if (( W >= 100 )); then HINTS=(enter 'enter Review' space 'space Select' i 'i Details' p 'p Profiles' '?' '? Keys' q 'q Quit')
-  else HINTS=(enter 'enter Review' space 'space Select' '?' '? Keys' q 'q Quit'); fi
+  else HINTS=(enter 'enter Review' space 'space Select' f 'f Filter' '?' '? Keys' q 'q Quit'); fi
   (( LY_PANE )) && HINTS=(enter 'enter Review' space 'space Select' / '/ Search' f 'f Filter' '?' '? Keys' q 'q Quit')
   shell_paint
 }
@@ -2354,6 +2380,7 @@ help_src() {
     '?' 'These keys'
     'q' 'Quit'
   )
+  local note='"+ N not measured" in the status bar: some selected items only know their size once they run.'
   local n half colw i left right
   PAGE_SRC=()
   if (( W >= 80 )); then
@@ -2370,7 +2397,7 @@ help_src() {
   else
     for (( i=1; i<=${#k}/2; i++ )); do PAGE_SRC+=("n	18	  ${(r:15:)k[2*i-1]} ${k[2*i]}"); done
   fi
-  PAGE_SRC+=("" "h	2	  Safety"
+  PAGE_SRC+=("" "d	2	  $note" "" "h	2	  Safety"
     "n	2	  Nothing is removed until you read the whole review and type y. Project folders also need DELETE typed. \"! Deletes data\" items are never selected for you. Leftovers and profiles go to the Trash. Certificates are never removed.")
 }
 
@@ -2502,7 +2529,7 @@ review_src() {
   REVIEW_GO="y Clean up $n item$( (( n != 1 )) && print -n s) (type y)"
   (( DRY )) && REVIEW_GO='y Show what would happen (type y)'
   (( ! n && ${#proj} )) && REVIEW_GO='y Continue to the DELETE step (type y)'
-  (( W < 70 )) && REVIEW_GO="${REVIEW_GO% (type y)}"
+  (( W < 70 )) && REVIEW_GO=${REVIEW_GO% \(type y\)}
   return 0
 }
 
@@ -2526,7 +2553,7 @@ review_item() {  # key kind -> PAGE_SRC lines
   case $kind in
     careful) cons=${T_NOTE[i]}; [[ -n $cons ]] && cons="${(U)cons[1]}${cons[2,-1]}."; cons+=" This removes data, not just a cache." ;;
     trash) if [[ $key == r:* ]]; then ui_home "${PROF_PATH[i]}"; else ui_home "${T_PATHS[i]}"; fi; cons=$REPLY
-           [[ ${T_ID[i]} == profiles-stale && $key == c:* ]] && cons='Every expired, orphaned or superseded profile' ;;
+           [[ ${T_ID[i]} == profiles-stale && $key == c:* ]] && cons='Every expired or replaced profile of yours' ;;
     safe) cmd_text $i; cons=$REPLY ;;
     project) cons="You'll type DELETE for this one after the items above are done." ;;
   esac
@@ -2534,13 +2561,23 @@ review_item() {  # key kind -> PAGE_SRC lines
   if (( W < 70 )); then
     PAGE_SRC+=("n	6	      $name ${(l:12:)size}")
     [[ $kind == (careful|project) ]] && PAGE_SRC+=("y	6	      $cons")
+    [[ $key == c:* && ${T_ID[i]} == profiles-stale ]] && review_profiles
     return 0
   fi
   case $kind in
     careful|project) PAGE_SRC+=("n	$(( 6 + nw + 15 ))	      $name${(l:12:)size}   $cons") ;;
-    trash) ui_midclip $cw "$cons"; PAGE_SRC+=("m	0	      $name${(l:12:)size}   "$'\x1f'"$REPLY") ;;
+    trash) ui_midclip $cw "$cons"; PAGE_SRC+=("m	0	      $name${(l:12:)size}   "$'\x1f'"$REPLY")
+           [[ $key == c:* && ${T_ID[i]} == profiles-stale ]] && review_profiles ;;
     *) ui_clip $cw "$cons"; PAGE_SRC+=("m	0	      $name${(l:12:)size}   "$'\x1f'"$REPLY") ;;
   esac
+}
+
+review_profiles() {  # the profiles behind the profiles-stale row, by name
+  local j
+  for (( j=1; j<=$#PROF_PATH; j++ )); do
+    certs_stale $j || continue
+    PAGE_SRC+=("d	10	          ${PROF_NAME[j]} (${PROF_STATUS[j]/superseded/replaced by a newer profile}, ${PROF_PATH[j]:t})")
+  done
 }
 
 tui_confirm() {
@@ -2575,7 +2612,7 @@ cert_badge() {  # cert index -> BADGE BADGE_SHORT BADGE_STYLE
         expired) BADGE="$g Expired" BADGE_SHORT="$g Expired" ;;
         revoked) BADGE="$g Revoked" BADGE_SHORT="$g Revoked" ;;
         untrusted) BADGE="$g Not trusted" BADGE_SHORT="$g Not trusted" ;;
-        no-key) BADGE="$g Private key missing" BADGE_SHORT="$g No key" ;;
+        no-key) ui_icon unavailable; BADGE="$REPLY No private key here" BADGE_SHORT="$REPLY No key here"; BADGE_STYLE=$D; return 0 ;;
         key-unusable) BADGE="$g Key blocked for codesign" BADGE_SHORT="$g Key blocked" ;;
         *) BADGE="$g ${CERT_STATUS[i]}" BADGE_SHORT=$BADGE ;;
       esac
@@ -2591,7 +2628,7 @@ prof_badge() {  # profile index -> BADGE BADGE_SHORT BADGE_STYLE
     expiring) days=$(( (PROF_EXPIRES[i] - EPOCHSECONDS) / 86400 ))
       BADGE="! Expires in $days days" BADGE_SHORT="! $days days left" BADGE_STYLE=$Y ;;
     expired) BADGE="$g Expired" BADGE_SHORT=$BADGE BADGE_STYLE=$R ;;
-    orphaned) BADGE="$g No certificate" BADGE_SHORT="$g No cert" BADGE_STYLE=$R ;;
+    orphaned) ui_icon unavailable; BADGE="$REPLY No key here" BADGE_SHORT=$BADGE BADGE_STYLE=$D ;;
     superseded) BADGE="$g Older copy" BADGE_SHORT=$BADGE BADGE_STYLE=$R ;;
     *) BADGE="? Can't read" BADGE_SHORT=$BADGE BADGE_STYLE=$D ;;
   esac
@@ -2616,13 +2653,13 @@ wwdr_text() {  # REPLY: one line about the Apple intermediates
   else ui_icon unavailable; REPLY="$REPLY None installed. Only needed to sign Apple apps."; WWDR_STYLE=$D; fi
 }
 
-cert_counts() {  # CC_BAD (certificates and intermediates that need attention), CC_SOON, CC_SOONEST days, CC_STALE profiles
+cert_counts() {  # CC_CERTS (certificates that need attention), CC_BAD (plus intermediates and keychain), CC_SOON, CC_SOONEST days, CC_STALE profiles
   local i d
-  CC_BAD=0 CC_SOON=0 CC_SOONEST=999999 CC_STALE=0
+  CC_BAD=0 CC_CERTS=0 CC_SOON=0 CC_SOONEST=999999 CC_STALE=0
   for (( i=1; i<=$#CERT_STATUS; i++ )); do
     if [[ ${CERT_STATUS[i]} == expiring ]]; then
       (( CC_SOON++ )); d=$(( (CERT_EXPIRES[i] - EPOCHSECONDS) / 86400 )); (( d < CC_SOONEST )) && CC_SOONEST=$d
-    elif certs_problem ${CERT_STATUS[i]}; then (( CC_BAD++ )); fi
+    elif certs_problem ${CERT_STATUS[i]}; then (( CC_BAD++, CC_CERTS++ )); fi
   done
   [[ -n $CERTS_WWDR_HINT ]] && (( CC_BAD++ ))
   (( CERTS_KEYCHAIN_OK )) || (( CC_BAD++ ))
@@ -2632,7 +2669,7 @@ cert_counts() {  # CC_BAD (certificates and intermediates that need attention), 
 
 cert_rank() {  # status -> REPLY sort rank (problems first)
   case $1 in
-    ok) REPLY=3 ;; not-apple) REPLY=4 ;; expiring|duplicate) REPLY=2 ;; unreadable) REPLY=2 ;; *) REPLY=1 ;;
+    ok) REPLY=3 ;; not-apple|no-key|orphaned) REPLY=4 ;; expiring|duplicate) REPLY=2 ;; unreadable) REPLY=2 ;; *) REPLY=1 ;;
   esac
 }
 
@@ -2659,8 +2696,9 @@ cert_view() {  # CR_ROWS: s:text section, e:style:text message, b blank, k:N, w:
 
 cert_row() {  # row focused -> LN (width LW)
   local row=$1 cur=$2 i=${1#*:} name mid date box bstyle nstyle
-  local datew=11 midw=0 badgew=22
+  local datew=11 midw=0 badgew=22 dfmt='%f %b %Y'
   (( LW < 100 )) && badgew=16
+  (( LW < 80 )) && datew=9 dfmt='%f %b %y' badgew=14
   (( LW >= 100 )) && midw=12
   ln_new; LNMAX=$LW
   if (( cur )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
@@ -2669,12 +2707,12 @@ cert_row() {  # row focused -> LN (width LW)
     k:*)
       cert_badge $i; name=${CERT_NAME[i]} mid=${CERT_TEAM[i]}
       (( midw )) && [[ -n $mid && $name == *" ($mid)" ]] && name=${name% \($mid\)}
-      ui_date ${CERT_EXPIRES[i]}; date=$REPLY
-      ln_put "" "  " ;;
+      date=-; (( CERT_EXPIRES[i] > 0 )) && strftime -s date "$dfmt" ${CERT_EXPIRES[i]}
+      ln_put "" "    " ;;
     r:*)
       prof_badge $i; name=${PROF_NAME[i]} mid=${PROF_APPID[i]#*.}
       (( LW >= 100 )) && midw=22
-      ui_date ${PROF_EXPIRES[i]}; date=$REPLY
+      date=-; (( PROF_EXPIRES[i] > 0 )) && strftime -s date "$dfmt" ${PROF_EXPIRES[i]}
       if (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i; then ui_icon selected; box="[$REPLY]" bstyle=$G
       elif certs_stale $i && ! row_cover r:$i; then box='[ ]' bstyle=
       else ui_icon unavailable; box="[$REPLY]" bstyle=$D; fi
@@ -2682,10 +2720,10 @@ cert_row() {  # row focused -> LN (width LW)
     w:*)
       wwdr_text; name=$REPLY; ln_put "" "  "; ln_put "$WWDR_STYLE${nstyle}" "$name"; ln_to $LW; return 0 ;;
   esac
-  local end=$(( LW - 1 - badgew - 2 - (LW >= 80 ? datew + 2 : 0) - (midw ? midw + 2 : 0) ))
+  local end=$(( LW - 1 - badgew - 2 - datew - 2 - (midw ? midw + 2 : 0) ))
   ln_put "$nstyle" "$name" $end
   if (( midw )); then ln_to $(( end + 2 )); ln_put "$D" "$mid" $(( end + 2 + midw )); fi
-  if (( LW >= 80 )); then ln_to $(( LW - 1 - badgew - 2 - datew )); ln_put "" "$date"; fi
+  ln_to $(( LW - 1 - badgew - 2 - datew )); ln_put "" "$date"
   ln_to $(( LW - 1 - badgew ))
   if (( LW >= 100 )); then ln_put "$BADGE_STYLE" "$BADGE"; else ln_put "$BADGE_STYLE" "$BADGE_SHORT"; fi
   ln_to $LW
@@ -2718,12 +2756,18 @@ cert_render() {
     ln_new; LNMAX=$LW
     case $row in
       top)
-        ln_put "$B" "  Code signing"; ln_to 22
+        ln_put "$B" "  Code signing"; ln_to $(( LW >= 80 ? 22 : 16 ))
         if (( CC_BAD || CC_SOON || stale )); then
           text=
-          (( CC_BAD + CC_SOON )) && text="$(( CC_BAD + CC_SOON )) need$( (( CC_BAD + CC_SOON == 1 )) && print -n s) attention"
-          (( CC_BAD + CC_SOON && stale )) && text+=" $dot "
-          (( stale )) && text+="$stale profile$( (( stale > 1 )) && print -n s) can go to Trash"
+          if (( LW >= 80 )); then
+            (( CC_BAD + CC_SOON )) && text="$(( CC_BAD + CC_SOON )) need$( (( CC_BAD + CC_SOON == 1 )) && print -n s) attention"
+            (( CC_BAD + CC_SOON && stale )) && text+=" $dot "
+            (( stale )) && text+="$stale profile$( (( stale > 1 )) && print -n s) can go to Trash"
+          else
+            (( CC_BAD + CC_SOON )) && text="$(( CC_BAD + CC_SOON )) to check"
+            (( CC_BAD + CC_SOON && stale )) && text+=" $dot "
+            (( stale )) && text+="$stale to Trash"
+          fi
           ln_put "$Y" "$text"
         else ln_put "$G" "All good $dot nothing to clean"; fi
         if (( LW >= 90 && CERTS_AT > 0 )); then strftime -s text '%H:%M' $CERTS_AT; ln_right "$D" "Checked at $text" $(( LW - 1 )); fi ;;
@@ -2917,7 +2961,7 @@ settings_render() {
     ln_to $(( 4 + lw + 1 ))
     if [[ $value == '!'* ]]; then ln_put "$Y" "$value"; else ln_put "" "$value"; fi
     if (( W >= 80 )); then
-      ln_to $(( 4 + lw + 13 ))
+      if (( LNW + 2 > 4 + lw + 13 )); then ln_put "" "  "; else ln_to $(( 4 + lw + 13 )); fi
       [[ $id == dry ]] && (( DRY != ${SET_START_DRY:-$DRY} )) && note='This session only'
       ln_put "$D" "$note"
     fi
@@ -2926,7 +2970,7 @@ settings_render() {
   if (( ${#BODY} + 2 <= LY_BODY )); then
     BODY+=("")
     ui_home "$CONFIG_FILE"
-    body_text "$D" "  Saved in $REPLY. Edit that file for folders and protected paths."
+    body_text "$D" "  Changes here last for this session. To keep them, or to change folders and protected paths, edit $REPLY (press e)."
   fi
   HINTS=(enter 'enter Change' e 'e Open config file' '?' '? Keys' q 'q Quit')
   if [[ -n ${CONFIRM_TEXT:-} ]]; then
@@ -3096,7 +3140,8 @@ tui_projects_entire_mac() {
   chmod 700 "$tmp" || return 1
   # These traps also cover terminal closure while a native find is running.
   trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 130' INT
-  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 143' TERM HUP
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 143' TERM
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 129' HUP
   {
     {
     (
@@ -3163,7 +3208,8 @@ tui_project_cleanup() {
   setopt localoptions localtraps
   unsetopt monitor
   trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 130' INT
-  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 143' TERM HUP
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 143' TERM
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 129' HUP
   tui_restore
   # Restore the saved canonical settings before any review or typed approval.
   if ! stty "$SAVED_STTY" echo icanon < "$TTY"; then
@@ -3188,7 +3234,7 @@ tui_project_cleanup() {
   worker=0
   # projects_clean handles signals during approval; propagate its interruption
   # rather than treating it as a normal return and entering the TUI again.
-  case $result in 130|143) tui_restore; exit $result ;; esac
+  case $result in 129|130|143) tui_restore; exit $result ;; esac
   if [[ $mode != preview ]] && (( ! DRY )); then
     P_ELIGIBLE[index]=0
     P_REASON[index]='cleanup review completed; refresh selected project metadata'
@@ -3209,7 +3255,7 @@ tui_project_cleanup() {
 
 # ------------------------------------------------------------- running it --
 run_profiles() {  # profile file paths approved in the review; each moves to the Trash
-  local p i name kb found mark='✓' bad=0 stamp=$(date +%Y%m%d-%H%M%S) arrow='→'
+  local p i name kb found mark='✓' bad=0 stamp=$(date +%Y%m%d-%H%M%S) arrow='→' moved=0 moved_kb=0 skipped=0
   (( UI_ASCII )) && { mark=ok; arrow='->'; }
   print ""
   if (( DRY )); then
@@ -3227,14 +3273,21 @@ run_profiles() {  # profile file paths approved in the review; each moves to the
     (( found )) && name=${PROF_NAME[found]} kb=${PROF_KB[found]}
     ui_text "$name"; name=$REPLY
     if (( DEMO )); then sleep 0.2
-    elif (( ! found )) || ! certs_trash_one $found "$stamp"; then
-      printf "  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$name" 46)" "not moved: it changed or is in use"
+    elif (( ! found )) || ! certs_stale $found; then
+      # Renewed, replaced or gone since the review: nothing to do, not a failure.
+      printf "  ${D}-${N} %-46s ${D}%s${N}\n" "$(fit "$name" 46)" "skipped: no longer stale"
+      (( skipped++ )); continue
+    elif ! certs_trash_one $found "$stamp"; then
+      printf "  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$name" 46)" "not moved: macOS refused the move"
       log "provisioning-profile	$name	failed"; bad=1; continue
     fi
+    (( moved++, moved_kb += kb ))
     printf "  ${G}$mark${N} %-46s ${D}%s${N}\n" "$(fit "$name $arrow Trash" 46)" "$(human $kb)"
     log "provisioning-profile	$name	$(human $kb)"
   done
-  print "  ${D}Moved profiles stay in the Trash until you empty it.${N}"
+  print ""
+  (( moved )) && print "  ${G}${B}Moved $moved profile$( (( moved > 1 )) && print -n s) ($(human $moved_kb)) to the Trash.${N} ${D}They stay there until you empty it.${N}"
+  (( skipped )) && print "  ${D}$skipped skipped because they no longer need cleaning.${N}"
   return $bad
 }
 
@@ -3499,7 +3552,8 @@ cmd_picker() {
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
   trap 'tui_restore; exit 130' INT
-  trap 'tui_restore; exit 143' TERM HUP
+  trap 'tui_restore; exit 143' TERM
+  trap 'tui_restore; exit 129' HUP
   trap 'UI_RESIZED=1' WINCH
   print -r -- "  ${D}$start_msg${N}" >&2
   tui_measure
@@ -3643,17 +3697,24 @@ projects_clean() {
 #     PROF_CERTS     comma-separated SHA-1s of its DeveloperCertificates
 #     PROF_KB        size on disk in KB
 #     PROF_STATUS    ok expiring expired orphaned superseded unreadable
+#                    orphaned: no certificate with a private key on this Mac (often a
+#                    teammate's or an app's profile); informational, never stale
+#                    superseded: a newer, usable profile with the same name, team and app ID exists
 #     PROF_HINT      one line of what to do, empty for ok
+#     PROF_MINE      1 when the profile's team matches a signing identity on this Mac;
+#                    only these can be stale (certs_stale) and move to the Trash
 #   Summary
 #     CERTS_KEYCHAIN_OK  0 when the identity list could not be read; profiles are
 #                        then never called orphaned
 #     CERTS_PROBLEMS     how many entries need attention (see certs_problem)
 #     CERTS_STALE_KB     size of the profiles that profiles-stale would move to the Trash
+#   A keychain with zero signing identities counts as unreadable for profiles: with
+#   nothing to compare against, no profile is called orphaned or stale.
 # Statuses that count as problems: everything except ok, expiring and not-apple,
 # plus a missing WWDR intermediate when Apple-issued certificates are present.
 typeset -ga CERT_SHA1 CERT_NAME CERT_KIND CERT_TEAM CERT_ISSUED CERT_EXPIRES CERT_KEY CERT_REASON CERT_SIGNTEST CERT_STATUS CERT_HINT
 typeset -ga WWDR_NAME WWDR_GEN WWDR_EXPIRES WWDR_KEYCHAIN WWDR_STATUS CERTS_WWDR_MISSING
-typeset -ga PROF_PATH PROF_NAME PROF_UUID PROF_APPID PROF_TEAM PROF_CREATED PROF_EXPIRES PROF_CERTS PROF_KB PROF_STATUS PROF_HINT
+typeset -ga PROF_PATH PROF_NAME PROF_UUID PROF_APPID PROF_TEAM PROF_CREATED PROF_EXPIRES PROF_CERTS PROF_KB PROF_STATUS PROF_HINT PROF_MINE
 CERTS_KEYCHAIN_OK=1 CERTS_WWDR_OK=0 CERTS_WWDR_HINT= CERTS_PROBLEMS=0 CERTS_STALE_KB=0
 CERT_PROFILE_DIRS=("$L/MobileDevice/Provisioning Profiles" "$DEV/Xcode/UserData/Provisioning Profiles")
 CERT_WWDR_CN="Apple Worldwide Developer Relations Certification Authority"
@@ -3666,22 +3727,26 @@ _cert_openssl()  { "${MACLEAN_OPENSSL:-/usr/bin/openssl}" "$@"; }
 _cert_codesign() { "${MACLEAN_CODESIGN:-/usr/bin/codesign}" "$@"; }
 
 _cert_epoch() {  # "Nov  9 12:00:00 2027 GMT" -> epoch seconds in REPLY (0 when unparsable)
-  local TZ=UTC
+  # openssl prints English month names; parse them the same way in every locale.
+  local TZ=UTC LC_ALL=C
   REPLY=0
   strftime -r -s REPLY '%b %d %H:%M:%S %Y GMT' "$1" 2>/dev/null || REPLY=0
   [[ $REPLY == <-> ]] || REPLY=0
 }
 _cert_date() { (( $1 > 0 )) && strftime '%Y-%m-%d' "$1" || print -n unknown; }
 _cert_days() { print -n $(( ($1 - EPOCHSECONDS) / 86400 )); }
-certs_problem() { [[ $1 != (ok|expiring|not-apple) ]]; }
-certs_stale() { [[ ${PROF_STATUS[$1]} == (expired|orphaned|superseded) ]]; }
+# no-key certificates and orphaned profiles are often a teammate's (the key is on
+# their Mac) or installed by an app or MDM: reported, never a problem or stale.
+certs_problem() { [[ $1 != (ok|expiring|not-apple|no-key|orphaned) ]]; }
+# Only the user's own expired or replaced profiles may move to the Trash.
+certs_stale() { [[ ${PROF_STATUS[$1]} == (expired|superseded) ]] && (( ${PROF_MINE[$1]:-0} )); }
 
 _certs_reset() {
   CERT_SHA1=() CERT_NAME=() CERT_KIND=() CERT_TEAM=() CERT_ISSUED=() CERT_EXPIRES=() CERT_KEY=()
   CERT_REASON=() CERT_SIGNTEST=() CERT_STATUS=() CERT_HINT=()
   WWDR_NAME=() WWDR_GEN=() WWDR_EXPIRES=() WWDR_KEYCHAIN=() WWDR_STATUS=() CERTS_WWDR_MISSING=()
   PROF_PATH=() PROF_NAME=() PROF_UUID=() PROF_APPID=() PROF_TEAM=() PROF_CREATED=() PROF_EXPIRES=()
-  PROF_CERTS=() PROF_KB=() PROF_STATUS=() PROF_HINT=()
+  PROF_CERTS=() PROF_KB=() PROF_STATUS=() PROF_HINT=() PROF_MINE=()
   CERTS_KEYCHAIN_OK=1 CERTS_WWDR_OK=0 CERTS_WWDR_HINT= CERTS_PROBLEMS=0 CERTS_STALE_KB=0
 }
 
@@ -3694,6 +3759,7 @@ _prof_add() {  # path name uuid appid team created expires certs kb status hint
   PROF_PATH+=("$1") PROF_NAME+=("${2//[[:cntrl:]]/?}") PROF_UUID+=("${3//[[:cntrl:]]/?}")
   PROF_APPID+=("${4//[[:cntrl:]]/?}") PROF_TEAM+=("${5//[[:cntrl:]]/?}")
   PROF_CREATED+=("$6") PROF_EXPIRES+=("$7") PROF_CERTS+=("$8") PROF_KB+=("$9") PROF_STATUS+=("${10}") PROF_HINT+=("${11}")
+  PROF_MINE+=("${12:-0}")
 }
 
 # Made-up data for MACLEAN_DEMO=1 (README GIF); nothing here comes from this Mac.
@@ -3717,6 +3783,7 @@ _certs_demo() {
     CERT_SIGNTEST[3]=passed
   fi
   WWDR_NAME=("$CERT_WWDR_CN" "$CERT_WWDR_CN") WWDR_GEN=(G3 G1) WWDR_KEYCHAIN=(System login)
+  local -a mine
   WWDR_EXPIRES=($(( now + 1180*d )) $(( now - 1010*d ))) WWDR_STATUS=(ok expired) CERTS_WWDR_OK=1
   _prof_add "$pd/0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0.mobileprovision" "iOS Team Provisioning Profile: com.example.notes" \
     0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0 ABCDE12345.com.example.notes ABCDE12345 $(( now - 40*d )) $(( now + 325*d )) \
@@ -3727,13 +3794,14 @@ _certs_demo() {
   _prof_add "$pd/2D3C4B5A-6978-8796-A5B4-C3D2E1F00F1E.mobileprovision" "Notes App Store" \
     2D3C4B5A-6978-8796-A5B4-C3D2E1F00F1E ABCDE12345.com.example.notes ABCDE12345 $(( now - 120*d )) $(( now + 245*d )) \
     6F708192A3B4C5D6E7F8091A2B3C4D5E6F708192 20 orphaned \
-    "None of its certificates has a private key on this Mac. Download it again in Xcode or remove it."
+    "No matching private key on this Mac. It may be a teammate's or an app's profile; keep it unless you know it is unused."
   _prof_add "$pd/3C4B5A69-7887-96A5-B4C3-D2E1F00F1E2D.mobileprovision" "Notes Ad Hoc" \
     3C4B5A69-7887-96A5-B4C3-D2E1F00F1E2D ABCDE12345.com.example.notes ABCDE12345 $(( now - 300*d )) $(( now + 65*d )) \
-    3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F 16 superseded "A newer profile with the same name exists. Remove this one."
+    3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F 16 superseded "A newer, working profile with the same name and app ID exists. Remove this one."
   _prof_add "$pd/4B5A6978-8796-A5B4-C3D2-E1F00F1E2D3C.mobileprovision" "Notes Ad Hoc" \
     4B5A6978-8796-A5B4-C3D2-E1F00F1E2D3C ABCDE12345.com.example.notes ABCDE12345 $(( now - 10*d )) $(( now + 355*d )) \
     3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F 16 ok ""
+  PROF_MINE=(1 1 1 1 1)
 }
 
 _certs_identities() {  # fills the caller's id_reason and id_name (sha -> reason, sha -> name)
@@ -3753,6 +3821,9 @@ _certs_identities() {  # fills the caller's id_reason and id_name (sha -> reason
       id_name[${(U)match[1]}]=${match[2]}
     fi
   done
+  # A new Mac, CI or a keychain outside the search list lists no identities at
+  # all. That says nothing about the profiles, so treat it like an unreadable list.
+  (( ${#id_name} )) || CERTS_KEYCHAIN_OK=0
 }
 
 _certs_pems() {  # writes <dir>/<SHA1>.pem for every certificate in the login and System keychains
@@ -3809,7 +3880,7 @@ _certs_status() {  # index: work out CERT_STATUS and CERT_HINT for one signing c
   elif [[ $r == *REVOKED* ]]; then
     st=revoked; hint="Apple revoked it. Create a new certificate in $CERT_XCODE_HINT, then remove this one in Keychain Access."
   elif (( ! CERT_KEY[i] )); then
-    st=no-key; hint="The private key is not on this Mac, so it can't sign. Import the .p12 from the Mac that made it, or create a new certificate in $CERT_XCODE_HINT."
+    st=no-key; hint="No private key on this Mac, so this Mac can't sign with it. Fine if a teammate or another Mac signs with it; otherwise import the .p12 from the Mac that made it."
   elif [[ -n $r ]]; then
     st=untrusted; hint="macOS doesn't trust it ($r). Install the Apple WWDR intermediate certificate from apple.com/certificateauthority, or create a new certificate in $CERT_XCODE_HINT."
   elif (( e > 0 && e - now < warn )); then
@@ -3820,9 +3891,13 @@ _certs_status() {  # index: work out CERT_STATUS and CERT_HINT for one signing c
 
 _certs_profiles() {  # tmp dir, then identity SHA-1s with a private key
   local tmp=$1; shift
-  local -a keyed=("$@") files plists; local dir f n=0 line
+  local -a keyed=("$@") files plists real; local dir f n=0 line
   for dir in $CERT_PROFILE_DIRS; do
-    for f in "$dir"/*.(mobileprovision|provisionprofile)(N.); do files+=("$f"); done
+    for f in "$dir"/*.(mobileprovision|provisionprofile)(N.); do
+      # One file reached through a symlinked folder is listed once.
+      (( ${real[(Ie)${f:A}]} )) && continue
+      real+=("${f:A}"); files+=("$f")
+    done
   done
   (( ${#files} )) || return 0
   for f in $files; do
@@ -3867,31 +3942,43 @@ for p in sys.argv[1:]:
     _prof_add "$f" "${fld[1]:-${f:t}}" "${fld[2]}" "${fld[3]}" "${fld[4]}" "${fld[5]:-0}" "${fld[6]:-0}" "${fld[7]}" "$kb" ok ""
   done
   local i j c e hit
+  local -a usable teams
+  teams=(${(u)CERT_TEAM:#})
+  # Pass 1: expired, orphaned, and whether each profile could sign here at all.
   for (( i=1; i<=$#PROF_PATH; i++ )); do
+    usable[i]=0
+    (( CERTS_KEYCHAIN_OK )) && [[ -n ${PROF_TEAM[i]} ]] && (( ${teams[(Ie)${PROF_TEAM[i]}]} )) && PROF_MINE[i]=1
     [[ ${PROF_STATUS[i]} == unreadable ]] && continue
     e=${PROF_EXPIRES[i]}
     if (( e > 0 && e < now )); then
-      PROF_STATUS[i]=expired PROF_HINT[i]="Expired $(_cert_date $e). Download it again in Xcode or remove it (maclean clean profiles-stale)."
+      PROF_STATUS[i]=expired PROF_HINT[i]="Expired $(_cert_date $e). Download it again in Xcode if you still need it."
+      (( PROF_MINE[i] )) && PROF_HINT[i]+=" Safe to move to the Trash (maclean clean profiles-stale)."
       continue
     fi
     if (( CERTS_KEYCHAIN_OK )); then
       hit=0
       for c in ${(s:,:)PROF_CERTS[i]}; do (( ${keyed[(Ie)$c]} )) && { hit=1; break; }; done
       if (( ! hit )); then
-        PROF_STATUS[i]=orphaned PROF_HINT[i]="None of its certificates has a private key on this Mac. Download it again in Xcode or remove it."
+        PROF_STATUS[i]=orphaned PROF_HINT[i]="No matching private key on this Mac. It may be a teammate's or an app's profile; keep it unless you know it is unused."
         continue
       fi
+      usable[i]=1
     fi
+  done
+  # Pass 2: replaced by a newer profile that itself works here, for the same app.
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
+    [[ ${PROF_STATUS[i]} == ok ]] || continue
     for (( j=1; j<=$#PROF_PATH; j++ )); do
-      (( i == j )) && continue
-      [[ ${PROF_STATUS[j]} == unreadable || ${PROF_UUID[j]} == "${PROF_UUID[i]}" ]] && continue
-      [[ ${PROF_NAME[j]} == "${PROF_NAME[i]}" && ${PROF_TEAM[j]} == "${PROF_TEAM[i]}" ]] || continue
+      (( i != j && usable[j] )) || continue
+      [[ ${PROF_UUID[j]} == "${PROF_UUID[i]}" ]] && continue
+      [[ ${PROF_NAME[j]} == "${PROF_NAME[i]}" && ${PROF_TEAM[j]} == "${PROF_TEAM[i]}" && ${PROF_APPID[j]} == "${PROF_APPID[i]}" ]] || continue
       if (( PROF_CREATED[j] > PROF_CREATED[i] )); then
-        PROF_STATUS[i]=superseded PROF_HINT[i]="A newer profile with the same name exists. Remove this one (maclean clean profiles-stale)."
+        PROF_STATUS[i]=superseded PROF_HINT[i]="A newer, working profile with the same name and app ID exists. Remove this one (maclean clean profiles-stale)."
         break
       fi
     done
     [[ ${PROF_STATUS[i]} == superseded ]] && continue
+    e=${PROF_EXPIRES[i]}
     if (( e > 0 && e - now < warn )); then
       PROF_STATUS[i]=expiring PROF_HINT[i]="Expires in $(_cert_days $e) days. Xcode renews automatically managed profiles; download others again."
     fi
@@ -4024,6 +4111,17 @@ certs_test_signing() {
 # Size provider and clean command for the profiles-stale target.
 certs_stale_kb() { certs_collect >/dev/null 2>&1; print -- $CERTS_STALE_KB; }
 
+certs_stale_list() {  # prefix: one line per profile that profiles-stale would move
+  local i n=0
+  (( ${#PROF_PATH} )) || certs_collect >/dev/null 2>&1
+  for (( i=1; i<=$#PROF_PATH; i++ )); do
+    certs_stale $i || continue
+    (( n++ ))
+    print -r -- "      ${D}$1${N}${PROF_NAME[i]//[[:cntrl:]]/?} ${D}(${PROF_STATUS[i]/superseded/replaced by a newer profile}, ${PROF_PATH[i]:t})${N}"
+  done
+  (( n )) || print -r -- "      ${D}no profiles to move${N}"
+}
+
 _cert_profile_ok() {  # a plain file directly inside one of CERT_PROFILE_DIRS
   local p=$1
   [[ -f $p && ! -L $p && ${p:e} == (mobileprovision|provisionprofile) ]] || return 1
@@ -4063,7 +4161,7 @@ _certs_mark() {  # status -> colored mark in REPLY
   case $1 in
     ok)                 REPLY="${G}$( (( ascii )) && print -n ok || print -n ✓)${N}" ;;
     expiring)           REPLY="${Y}!${N}" ;;
-    not-apple|info)     REPLY="${D}-${N}" ;;
+    not-apple|info|no-key|orphaned) REPLY="${D}-${N}" ;;
     *)                  REPLY="${R}$( (( ascii )) && print -n x || print -n ✗)${N}" ;;
   esac
 }
@@ -4155,7 +4253,7 @@ certs_report() {
   else
     print "  ${G}${B}Code signing looks healthy.${N}"
   fi
-  (( CERTS_STALE_KB > 0 )) && print "  ${D}Move expired, orphaned and superseded profiles ($(human $CERTS_STALE_KB)) to the Trash: maclean clean profiles-stale${N}"
+  (( CERTS_STALE_KB > 0 )) && print "  ${D}Move your expired and replaced profiles ($(human $CERTS_STALE_KB)) to the Trash: maclean clean profiles-stale${N}"
   (( ${TESTSIGN:-0} )) || print "  ${D}Check that each private key really works: maclean certs --test-signing (macOS may ask for keychain access)${N}"
 }
 

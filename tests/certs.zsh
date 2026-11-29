@@ -112,10 +112,10 @@ os.makedirs(md, exist_ok=True); os.makedirs(ud, exist_ok=True)
 for d in (md, ud):
     for f in os.listdir(d): os.remove(os.path.join(d, f))
 def dt(t): return datetime.datetime.utcfromtimestamp(t)
-def prof(d, fname, name, created, expires, cert_ids, uid=None, team="ABCDE12345"):
+def prof(d, fname, name, created, expires, cert_ids, uid=None, team="ABCDE12345", app="com.example.notes"):
     uid = uid or str(uuid.uuid4()).upper()
     p = {"Name": name, "UUID": uid, "TeamIdentifier": [team], "CreationDate": dt(created), "ExpirationDate": dt(expires),
-         "Entitlements": {"application-identifier": team + ".com.example.notes"},
+         "Entitlements": {"application-identifier": team + "." + app},
          "DeveloperCertificates": [b"fixture-" + c.encode() for c in cert_ids]}
     with open(os.path.join(d, fname), "wb") as f: plistlib.dump(p, f)
     return uid
@@ -129,6 +129,12 @@ prof(md, "p-expiring.mobileprovision", "Notes Beta", now-350*day, now+10*day, ["
 with open(os.path.join(md, "p-unreadable.mobileprovision"), "w") as f: f.write("CORRUPT\n")
 prof(ud, "p-mac.provisionprofile", "Notes Mac", now-5*day, now+360*day, ["dev-ok"])
 prof(ud, same + ".mobileprovision", "Notes Dev", now-10*day, now+300*day, ["dev-ok"], uid=same)
+# A newer same-name profile for another app, and one for a teammate's certificate
+# (no key here), must not make the working Notes Dev profile "superseded".
+prof(md, "p-otherapp.mobileprovision", "Notes Dev", now-5*day, now+300*day, ["dev-ok"], app="com.example.widget")
+prof(md, "p-teammate.mobileprovision", "Notes Dev", now-2*day, now+300*day, ["dist-nokey"])
+# An expired profile an app or MDM installed for another team is not yours to trash.
+prof(md, "p-mdm.mobileprovision", "Intune MDM Agent DevID Dist", now-400*day, now-3*day, ["vpn"], team="UBF8T346G9", app="com.microsoft.intune")
 EOF
 }
 
@@ -169,7 +175,7 @@ check "every problem has a hint"       q "$TMPD/full.json" 'all(x["hint"] for x 
 check "WWDR valid one found"           q "$TMPD/full.json" 'd["intermediates"]["ok"] is True'
 check "WWDR generations"               q "$TMPD/full.json" 'sorted((c["generation"], c["status"], c["keychain"]) for c in d["intermediates"]["certificates"]) == [("G1","expired","login"),("G3","ok","System")]'
 check "WWDR G4 reported missing"       q "$TMPD/full.json" 'd["intermediates"]["missing"] == ["G4"] and "apple.com/certificateauthority" in d["intermediates"]["hint"]'
-check "eight profiles"                 q "$TMPD/full.json" 'len(d["profiles"]) == 8'
+check "eleven profiles"                q "$TMPD/full.json" 'len(d["profiles"]) == 11'
 check "profile ok"                     q "$TMPD/full.json" "$(st profiles path "'$MD/p-ok.mobileprovision'") == ['ok']"
 check "same UUID copy not superseded"  q "$TMPD/full.json" "[x['status'] for x in d['profiles'] if x['path'].startswith('$UD/') and x['name']=='Notes Dev'] == ['ok']"
 check "profile superseded"             q "$TMPD/full.json" "$(st profiles path "'$MD/p-superseded.mobileprovision'") == ['superseded']"
@@ -178,9 +184,15 @@ check "profile orphaned"               q "$TMPD/full.json" "$(st profiles path "
 check "profile expiring"               q "$TMPD/full.json" "$(st profiles path "'$MD/p-expiring.mobileprovision'") == ['expiring']"
 check "profile unreadable"             q "$TMPD/full.json" "$(st profiles path "'$MD/p-unreadable.mobileprovision'") == ['unreadable']"
 check ".provisionprofile is read"      q "$TMPD/full.json" "$(st profiles path "'$UD/p-mac.provisionprofile'") == ['ok']"
-check "profile fields"                 q "$TMPD/full.json" 'all(p["app_id"]=="ABCDE12345.com.example.notes" and p["team"]=="ABCDE12345" and p["kb"]>0 and len(p["uuid"])==36 for p in d["profiles"] if p["status"]!="unreadable")'
+check "profile fields"                 q "$TMPD/full.json" 'all(p["app_id"]=="ABCDE12345.com.example.notes" and p["team"]=="ABCDE12345" and p["kb"]>0 and len(p["uuid"])==36 for p in d["profiles"] if p["status"]!="unreadable" and not p["path"].endswith(("otherapp.mobileprovision","mdm.mobileprovision")))'
+check "other app id never supersedes"  q "$TMPD/full.json" "$(st profiles path "'$MD/p-otherapp.mobileprovision'") == ['ok']"
+check "teammate profile is orphaned"   q "$TMPD/full.json" "$(st profiles path "'$MD/p-teammate.mobileprovision'") == ['orphaned']"
+check "unusable newer copy no supersede" q "$TMPD/full.json" "$(st profiles path "'$MD/p-ok.mobileprovision'") == ['ok']"
+check "orphaned hint is not 'remove'"  q "$TMPD/full.json" 'all("Trash" not in p["hint"] and "remove it" not in p["hint"] for p in d["profiles"] if p["status"]=="orphaned")'
+check "foreign expired profile"        q "$TMPD/full.json" "$(st profiles path "'$MD/p-mdm.mobileprovision'") == ['expired']"
+check "no-key and orphaned not problems" q "$TMPD/full.json" 'd["problems"] == len([x for x in d["identities"] + d["profiles"] if x["status"] not in ("ok","expiring","not-apple","no-key","orphaned")]) + (1 if d["intermediates"]["hint"] else 0)'
 check "profile certificate SHA-1s"     q "$TMPD/full.json" "[p['certificates'] for p in d['profiles'] if p['path']=='$MD/p-ok.mobileprovision'][0] == ['$(print -n fixture-dev-ok | shasum -a 1 | awk '{print toupper($1)}')']"
-check "stale size is the three stale"  q "$TMPD/full.json" 'd["stale_profiles_kb"] == sum(p["kb"] for p in d["profiles"] if p["status"] in ("expired","orphaned","superseded"))'
+check "stale is expired+replaced, own" q "$TMPD/full.json" 'd["stale_profiles_kb"] == sum(p["kb"] for p in d["profiles"] if p["status"] in ("expired","superseded") and p["team"]=="ABCDE12345")'
 check "--test-signing not used"        test ! -e "$FIX/codesign.log"
 check "no forbidden security calls"    test ! -e "$FIX/forbidden.log"
 
@@ -219,6 +231,28 @@ check "unreadable keychain reported"   q "$TMPD/nokc.json" 'd["keychain_readable
 check "no orphaned without keychain"   q "$TMPD/nokc.json" 'all(p["status"] != "orphaned" for p in d["profiles"])'
 rm -f "$FIX/identity-fail"
 
+# ---- no identities at all (new Mac, CI, keychain outside the search list)
+cp "$FIX/identities.txt" "$TMPD/identities.saved"
+printf 'Policy: Code Signing\n  Matching identities\n     0 identities found\n\n  Valid identities only\n     0 valid identities found\n' > "$FIX/identities.txt"
+"$BIN" certs --json > "$TMPD/noid.json"
+check "zero identities: can't tell"    q "$TMPD/noid.json" 'd["keychain_readable"] is False and all(p["status"] != "orphaned" for p in d["profiles"])'
+check "zero identities: nothing stale" q "$TMPD/noid.json" 'd["stale_profiles_kb"] == 0'
+"$BIN" clean profiles-stale -y >/dev/null 2>&1
+check "zero identities: -y moves none" test -f "$MD/p-ok.mobileprovision" -a -f "$MD/p-expired.mobileprovision" -a -f "$MD/p-superseded.mobileprovision"
+cp "$TMPD/identities.saved" "$FIX/identities.txt"
+
+# ---- dates parse in any locale (openssl prints English month names)
+LC_ALL=de_DE.UTF-8 LANG=de_DE.UTF-8 "$BIN" certs --json > "$TMPD/de.json"
+check "German locale: dates parsed"    q "$TMPD/de.json" 'all(x["expires"] > 0 for x in d["identities"])'
+check "German locale: same statuses"   q "$TMPD/de.json" 'sorted(x["status"] for x in d["identities"]) == sorted(x["status"] for x in json.load(open(sys.argv[1].replace("de.json","full.json")))["identities"])'
+check "German locale: WWDR G1 expired" q "$TMPD/de.json" 'sorted(c["status"] for c in d["intermediates"]["certificates"]) == ["expired","ok"]'
+
+# ---- a symlinked profile folder lists each file once
+mv "$UD" "$UD.real" && ln -s "$MD" "$UD"
+"$BIN" certs --json > "$TMPD/link.json"
+check "symlinked folder deduplicated"  q "$TMPD/link.json" 'len(d["profiles"]) == len(set(p["uuid"] or p["path"] for p in d["profiles"])) == 9'
+rm "$UD" && mv "$UD.real" "$UD"
+
 # ---- healthy Mac
 FIX=$HEALTHY make_fixture "$HEALTHY" healthy
 FIX=$HEALTHY "$BIN" certs --json > "$TMPD/healthy.json"; code=$?
@@ -235,13 +269,29 @@ check "target is careful in scan"      q "$TMPD/scan.json" '[t["careful"] for t 
 check "target group"                   q "$TMPD/scan.json" '[t["group"] for t in d["targets"] if t["id"]=="profiles-stale"] == ["Certificates & profiles"]'
 check "all-safe profile skips it"      zsh -c "! '$BIN' clean -p all-safe -n | grep -q profiles-stale"
 check "light profile skips it"         zsh -c "! '$BIN' clean -p light -n | grep -q profiles-stale"
-"$BIN" clean profiles-stale -n >/dev/null 2>&1
+"$BIN" clean profiles-stale -n > "$TMPD/dry.txt" 2>&1
 check "dry run keeps profiles"         test -f "$MD/p-expired.mobileprovision"
+check "dry run names each profile"     zsh -c "grep -q 'would move to Trash: Notes Old' '$TMPD/dry.txt' && grep -q 'Notes Dev (replaced by a newer profile' '$TMPD/dry.txt' && ! grep -q 'Notes Store' '$TMPD/dry.txt'"
+print n | "$BIN" clean profiles-stale > "$TMPD/confirm.txt" 2>&1
+check "confirm names each profile"     zsh -c "grep -q 'moves to Trash: Notes Old' '$TMPD/confirm.txt' && grep -q 'Nothing changed' '$TMPD/confirm.txt'"
+check "declining keeps profiles"       test -f "$MD/p-expired.mobileprovision"
+# Profiles run unattended with --yes (schedules) never run careful targets.
+mkdir -p "$HOME/.config/maclean"
+print 'profile risky profiles-stale logs' > "$HOME/.config/maclean/config.zsh"
+"$BIN" clean -p risky -y > "$TMPD/risky.txt" 2>&1
+check "--yes profile skips careful"    zsh -c "grep -q 'skip profiles-stale' '$TMPD/risky.txt'"
+check "--yes profile moved nothing"    test -f "$MD/p-expired.mobileprovision"
+MACLEAN_NO_LAUNCHCTL=1 "$BIN" schedule weekly -p risky > "$TMPD/sched.txt" 2>&1
+check "schedule warns about careful"   grep -q 'Skipped when scheduled: profiles-stale' "$TMPD/sched.txt"
+MACLEAN_NO_LAUNCHCTL=1 "$BIN" schedule off >/dev/null 2>&1
+rm -f "$HOME/.config/maclean/config.zsh"
 "$BIN" clean profiles-stale -y >/dev/null 2>&1
 check "expired profile moved"          test ! -e "$MD/p-expired.mobileprovision"
-check "orphaned profile moved"         test ! -e "$MD/p-orphaned.mobileprovision"
+check "orphaned profile kept"          test -f "$MD/p-orphaned.mobileprovision"
+check "teammate profile kept"          test -f "$MD/p-teammate.mobileprovision"
+check "other team's profile kept"      test -f "$MD/p-mdm.mobileprovision"
 check "superseded profile moved"       test ! -e "$MD/p-superseded.mobileprovision"
-check "moved into the Trash"           test ${#${(f)"$(print -l $HOME/.Trash/p-(expired|orphaned|superseded)\ *.mobileprovision(N))"}} -eq 3
+check "moved into the Trash"           test ${#${(f)"$(print -l $HOME/.Trash/p-(expired|orphaned|superseded|teammate|mdm)\ *.mobileprovision(N))"}} -eq 2
 check "ok profile kept"                test -f "$MD/p-ok.mobileprovision"
 check "expiring profile kept"          test -f "$MD/p-expiring.mobileprovision"
 check "unreadable profile kept"        test -f "$MD/p-unreadable.mobileprovision"
@@ -255,7 +305,7 @@ check "arrays filled when sourced"     zsh -c "
   source <(sed '/^# ---* main --/,\$d' '$BIN') >/dev/null
   certs_collect
   (( \${#CERT_SHA1} == 9 && \${#CERT_STATUS} == 9 && \${#CERT_HINT} == 9 && \${#CERT_EXPIRES} == 9 )) || exit 1
-  (( \${#PROF_PATH} == \${#PROF_STATUS} && \${#PROF_KB} == \${#PROF_PATH} && \${#PROF_PATH} == 5 )) || exit 1
+  (( \${#PROF_PATH} == \${#PROF_STATUS} && \${#PROF_KB} == \${#PROF_PATH} && \${#PROF_MINE} == \${#PROF_PATH} && \${#PROF_PATH} == 9 )) || exit 1
   [[ \${CERT_EXPIRES[1]} == <-> && -n \$CERTS_PROBLEMS ]]"
 
 # ---- demo mode: fake data only, no external calls
