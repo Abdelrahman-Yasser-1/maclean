@@ -57,7 +57,7 @@ class FrameFixtures(unittest.TestCase):
                 with self.subTest(width=width, height=height):
                     lines = self.render(width, height, True)
                     text = '\n'.join(lines)
-                    self.assertIn('maclean 1.2.1', text)
+                    self.assertIn('maclean 1.2.2', text)
                     self.assertIn('Getting things ready', text)
                     self.assertIn('q Quit', text)
                     self.assertIn('Abdelrahman Yasser', text)
@@ -68,7 +68,7 @@ class FrameFixtures(unittest.TestCase):
                     left = min(len(line) - len(line.lstrip()) for line in block)
                     right = width - max(len(line) for line in block)
                     self.assertLessEqual(abs(left - right), 2)
-                    first = next(i for i, line in enumerate(lines) if 'maclean 1.2.1' in line)
+                    first = next(i for i, line in enumerate(lines) if 'maclean 1.2.2' in line)
                     last = max(i for i, line in enumerate(lines) if line in block)
                     margin = int(height >= 16)
                     self.assertLessEqual(abs((first - margin) - (height - margin - 3 - last)), 2)

@@ -14,7 +14,7 @@ typeset -gi _P_ZSTAT=0 P_LOAD_WORKER=0
 typeset -g P_LOAD_PROGRESS= PROJECT_SCAN_HOOK=
 zmodload -F zsh/stat b:zstat 2>/dev/null && _P_ZSTAT=1
 
-VERSION=1.2.1
+VERSION=1.2.2
 REPO=Abdelrahman-Yasser-1/maclean
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/maclean
 CONFIG_FILE=$CONFIG_DIR/config.zsh
@@ -5297,7 +5297,7 @@ tui_clean_remeasure() {
 tui_clean_render() {
   shell_begin || return 0
   UI_RESIZED=0
-  local full_w=$W area=$(( H - 2 )) bw=76 n k i start end rows_max tail_n=5 top indent sc lw
+  local full_w=$W area=$(( H - 2 - ${LY_FOOT_GAP:-0} )) bw=76 n k i start end rows_max tail_n=5 top indent sc lw
   local fill rest track bwid stat style ic ist tx plain dot title sub line
   local -a out fr tail_lines
   (( W < bw )) && bw=$W
@@ -5369,7 +5369,8 @@ tui_clean_render() {
     if [[ ${CL_ST[k]} == failed ]]; then ln_put "$Y" "$stat"; else ln_put "${style:-$D}" "$stat"; fi
     BODY+=("$LN")
   done
-  while (( ${#BODY} < 3 + 2 + rows_max )); do BODY+=(""); done
+  # Pad only to the rows shown, so a short list leaves room for the mascot.
+  while (( ${#BODY} < 3 + 2 + end - start + 1 )); do BODY+=(""); done
   BODY+=("")
   if (( tail_n )); then
     if [[ $CL_PHASE == run && ${CL_ST[CL_CUR]:-} == running && -r $CL_TMP/log.$CL_CUR ]]; then
@@ -5424,6 +5425,7 @@ tui_clean_render() {
   (( ${#out} > area )) && out=("${(@)out[1,area]}")
   mouse_clear
   shell_bottom_rule; out+=("$LN")
+  (( ${LY_FOOT_GAP:-0} )) && out+=("")
   mouse_clear; mouse_frame_begin
   local h1 h2 w1 w2 x
   case $CL_PHASE in

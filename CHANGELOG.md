@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 - 2026-11-30
+
+- The Cleaning screen shows the mascot again: it sweeps while items run and reacts when cleaning ends (success, error or stopped). A short list no longer reserves the whole screen.
+- The Cleaning screen keeps the blank row between the credit and the keys, like every other screen.
+- New demo gif with the animated mascot: loading, Overview, cleaning and About.
+
 ## 1.2.1 - 2026-11-30
 
 - Fix stray mouse text (like `[<65;40;12M`) still reaching the shell after quitting on slow or busy Macs and over SSH: leftover input is read all at once, the app waits for 150 ms of quiet, checks once more before it ends, and empties anything left at its time limit.
