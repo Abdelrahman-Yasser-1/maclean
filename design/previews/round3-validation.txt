@@ -1,0 +1,65 @@
+Round 3 verification
+
+zsh -n design/mascot-preview.zsh: exit 0
+
+dark truecolor : 288 checked and dumped
+dark 256 : 288 checked and dumped
+dark 16 : 288 checked and dumped
+dark mono : 288 checked and dumped
+light truecolor : 288 checked and dumped
+light 256 : 288 checked and dumped
+light 16 : 288 checked and dumped
+light mono : 288 checked and dumped
+ASCII, NO_COLOR, theme detection and invalid arguments: OK
+PTY action b'q'
+PTY action <Signals.SIGINT: 2>
+PTY action <Signals.SIGTERM: 15>
+q / interrupt / terminate: cursor restored; no screen clear
+All requested interactive controls: OK
+inline timed PTY render: OK
+compact timed PTY render: OK
+large timed PTY render: OK
+showcase timed PTY render: OK
+all timed PTY render: OK
+Saved eight genuine PTY render recordings + controls recording.
+
+A/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 70 70
+A/showcase/scanning changed pixels vs previous (loop): 0 0 28 28 0 0 28 28
+A/showcase/cleaning changed pixels vs previous (loop): 5 28 31 24 5 23 32 29
+A/large/idle changed pixels vs previous (loop): 0 0 2 0 0 2 20 20
+A/large/scanning changed pixels vs previous (loop): 0 0 10 10 0 0 10 10
+A/large/cleaning changed pixels vs previous (loop): 3 10 10 13 4 13 9 10
+A/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+A/compact/scanning changed pixels vs previous (loop): 0 0 0 8 0 0 8 0
+A/compact/cleaning changed pixels vs previous (loop): 2 2 8 2 2 2 8 2
+A/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+A/inline/scanning changed pixels vs previous (loop): 0 0 1 1 0 0 1 1
+A/inline/cleaning changed pixels vs previous (loop): 0 2 2 2 0 2 2 2
+B/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 70 70
+B/showcase/scanning changed pixels vs previous (loop): 0 0 28 28 0 0 28 28
+B/showcase/cleaning changed pixels vs previous (loop): 5 28 31 24 5 23 32 29
+B/large/idle changed pixels vs previous (loop): 0 0 2 0 0 2 20 20
+B/large/scanning changed pixels vs previous (loop): 0 0 10 10 0 0 10 10
+B/large/cleaning changed pixels vs previous (loop): 3 10 10 13 4 13 9 10
+B/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+B/compact/scanning changed pixels vs previous (loop): 0 0 0 8 0 0 8 0
+B/compact/cleaning changed pixels vs previous (loop): 2 2 8 2 2 2 8 2
+B/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+B/inline/scanning changed pixels vs previous (loop): 0 0 1 1 0 0 1 1
+B/inline/cleaning changed pixels vs previous (loop): 0 2 2 2 0 2 2 2
+C/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 28 28
+C/showcase/scanning changed pixels vs previous (loop): 0 0 30 30 0 0 30 30
+C/showcase/cleaning changed pixels vs previous (loop): 5 28 31 24 5 23 32 29
+C/large/idle changed pixels vs previous (loop): 0 0 1 0 0 1 8 8
+C/large/scanning changed pixels vs previous (loop): 0 0 20 20 0 0 20 20
+C/large/cleaning changed pixels vs previous (loop): 3 10 10 13 4 13 9 10
+C/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+C/compact/scanning changed pixels vs previous (loop): 0 0 0 8 0 0 8 0
+C/compact/cleaning changed pixels vs previous (loop): 2 2 8 2 2 2 8 2
+C/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+C/inline/scanning changed pixels vs previous (loop): 0 0 1 1 0 0 1 1
+C/inline/cleaning changed pixels vs previous (loop): 0 2 2 2 0 2 2 2
+Checked 288 frames: A/B/C, 40x16 / 26x10 / 14x5 / 6x2, all three states; widths and both pixel color maps OK.
+
+SHA-256 protected-file comparison: maclean, PLAN.md, REVIEW.md, REVIEW-2.md, REVIEW-3.md unchanged.
+No commit performed.

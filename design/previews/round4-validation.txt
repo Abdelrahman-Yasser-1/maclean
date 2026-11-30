@@ -1,0 +1,20 @@
+dark truecolor : 288 checked and dumped
+dark 256 : 288 checked and dumped
+dark 16 : 288 checked and dumped
+dark mono : 288 checked and dumped
+light truecolor : 288 checked and dumped
+light 256 : 288 checked and dumped
+light 16 : 288 checked and dumped
+light mono : 288 checked and dumped
+ASCII, NO_COLOR, theme detection and invalid arguments: OK
+PTY action b'q'
+PTY action <Signals.SIGINT: 2>
+PTY action <Signals.SIGTERM: 15>
+q / interrupt / terminate: cursor restored; no screen clear
+All requested interactive controls: OK
+inline timed PTY render: OK
+compact timed PTY render: OK
+large timed PTY render: OK
+showcase timed PTY render: OK
+all timed PTY render: OK
+Saved eight genuine PTY render recordings + controls recording.

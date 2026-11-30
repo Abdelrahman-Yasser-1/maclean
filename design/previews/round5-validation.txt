@@ -1,0 +1,27 @@
+All 144 showcase/large truecolor frames are byte-for-byte unchanged.
+compact pixel grid:
+...t......t...
+....o....o....
+...bbb..bbb...
+..bbbbbbbbbb..
+.bqkbbbbbqkbb.
+.bkkkbbbbkkkb.
+.bbkbbbbbbkbb.
+..bbbkbkbbbb..
+...bbbkbbbb...
+....b....b....
+inline pixel grid:
+.b..b..
+bb..bb.
+bkbbkb
+.bbbb.
+dark truecolor 288 frames OK
+dark 256 288 frames OK
+dark 16 288 frames OK
+dark mono 288 frames OK
+light truecolor 288 frames OK
+light 256 288 frames OK
+light 16 288 frames OK
+light mono 288 frames OK
+ASCII: 288 frames OK
+All compact open eyes: round 1/3/1 dark rows, one upper-left highlight, four-pixel gap; smile clear of eyes.

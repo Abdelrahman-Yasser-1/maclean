@@ -1,0 +1,47 @@
+A/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 108 108
+A/showcase/scanning changed pixels vs previous (loop): 0 0 38 38 0 0 38 38
+A/showcase/cleaning changed pixels vs previous (loop): 11 45 40 39 10 40 41 43
+A/large/idle changed pixels vs previous (loop): 0 0 1 0 0 1 64 64
+A/large/scanning changed pixels vs previous (loop): 0 0 28 28 0 0 28 28
+A/large/cleaning changed pixels vs previous (loop): 5 21 28 16 5 17 30 21
+A/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+A/compact/scanning changed pixels vs previous (loop): 0 0 10 10 0 0 10 10
+A/compact/cleaning changed pixels vs previous (loop): 2 2 9 2 2 2 10 2
+A/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+A/inline/scanning changed pixels vs previous (loop): 0 0 0 4 0 0 4 0
+A/inline/cleaning changed pixels vs previous (loop): 0 0 1 2 0 2 1 0
+B/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 108 108
+B/showcase/scanning changed pixels vs previous (loop): 0 0 38 38 0 0 38 38
+B/showcase/cleaning changed pixels vs previous (loop): 11 45 40 39 10 40 41 43
+B/large/idle changed pixels vs previous (loop): 0 0 2 0 0 2 64 64
+B/large/scanning changed pixels vs previous (loop): 0 0 28 28 0 0 28 28
+B/large/cleaning changed pixels vs previous (loop): 5 21 28 16 5 17 30 21
+B/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+B/compact/scanning changed pixels vs previous (loop): 0 0 10 10 0 0 10 10
+B/compact/cleaning changed pixels vs previous (loop): 2 2 9 2 2 2 10 2
+B/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+B/inline/scanning changed pixels vs previous (loop): 0 0 0 4 0 0 4 0
+B/inline/cleaning changed pixels vs previous (loop): 0 2 2 2 0 2 2 2
+C/showcase/idle changed pixels vs previous (loop): 0 0 2 0 0 2 108 108
+C/showcase/scanning changed pixels vs previous (loop): 0 0 38 38 0 0 38 38
+C/showcase/cleaning changed pixels vs previous (loop): 11 45 40 39 10 40 41 43
+C/large/idle changed pixels vs previous (loop): 0 0 1 0 0 1 64 64
+C/large/scanning changed pixels vs previous (loop): 0 0 28 28 0 0 28 28
+C/large/cleaning changed pixels vs previous (loop): 5 22 28 16 5 17 30 22
+C/compact/idle changed pixels vs previous (loop): 0 0 1 0 0 1 6 6
+C/compact/scanning changed pixels vs previous (loop): 0 0 10 10 0 0 10 10
+C/compact/cleaning changed pixels vs previous (loop): 2 2 9 2 2 2 10 2
+C/inline/idle changed pixels vs previous (loop): 0 0 0 0 0 0 2 2
+C/inline/scanning changed pixels vs previous (loop): 0 0 0 4 0 0 4 0
+C/inline/cleaning changed pixels vs previous (loop): 0 2 2 2 0 2 2 2
+Checked 288 frames: A/B/C, 40x16 / 26x10 / 14x5 / 6x2, all three states; widths and both pixel color maps OK.
+
+Additional checks passed:
+- zsh syntax check.
+- 288 frames each in truecolor, 256, 16, mono and ASCII.
+- Injected transparent inline scanning frame rejected in pixel and ASCII modes.
+- Compact highlighted 2x2 iris pixel check; old cross design fails.
+- Fractional epoch clock copy regression: old copy yields negative time; arithmetic copy preserves positive time.
+- Real PTY inline playback: all 60 tile rows retain visible ink across all states and concepts.
+- Showcase and large truecolor --frames dumps byte-for-byte unchanged.
+- Dark/light truecolor --frames dumps and PNG contact sheets generated for compact and inline.
