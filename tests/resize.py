@@ -38,7 +38,7 @@ class ResizeFixtures(unittest.TestCase):
                     UI_ENTERED=1
                     tui_restore >> "$HOME/output"; tui_restore >> "$HOME/output"
                     ''', 'resize-fixture', str(Path(__file__).resolve().parents[1] / 'maclean')],
-                    env=dict(dict(HOME=home, PATH='/usr/bin:/bin', TERM='xterm'),
+                    env=dict(dict(HOME=home, PATH='/usr/bin:/bin', TERM='xterm', MACLEAN_NO_ANIMATION='1'),
                              TEST_ROWS=str(rows), TEST_COLS=str(cols),
                              TEST_RESPONDS='yes' if responds else 'no', **extra),
                     stdout=slave if tty else subprocess.PIPE,
@@ -76,7 +76,7 @@ class ResizeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name)
         env = dict(HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
-                   MACLEAN_DEMO='1', LC_ALL='en_US.UTF-8', **overrides)
+                   MACLEAN_DEMO='1', LC_ALL='en_US.UTF-8', MACLEAN_NO_ANIMATION='1', **overrides)
         t = WindowTerminal(self, width, [], home=home, env=env, height=height,
                            fixture=lambda h, c: (c / 'settings.zsh').write_text(
                                'grow_window = off\n' if overrides.get('OFF') else ''))

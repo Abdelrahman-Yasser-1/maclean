@@ -30,7 +30,7 @@ class CleanUpProjectTests(clean.ProjectCleanTests):
         # Nothing outside HOME is consulted: keychain and simulator tools are fakes.
         for tool in ("security", "openssl", "xcrun"):
             self.snapshot(tool, "exit 1\n")
-        self.env.update(MACLEAN_SECURITY=str(self.tools / "security"),
+        self.env.update(MACLEAN_NO_ANIMATION="1", MACLEAN_SECURITY=str(self.tools / "security"),
                         MACLEAN_OPENSSL=str(self.tools / "openssl"))
         self.env.pop("MACLEAN_DEMO", None)
 

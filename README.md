@@ -57,6 +57,12 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 
 Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to measure again instead of using sizes from the last 10 minutes.
 
+### Terminal companion
+
+The mint mascot follows loading, review and cleanup, with a quiet companion on Overview and Certificates when there is room. It uses the approved A character at 40×16, 26×10 and 14×5 cells, and the small C mark at 6×2 cells. Expressions reflect the current work; the mascot never delays startup.
+
+Use `maclean --no-mascot` to hide it for one run, or `maclean config set mascot off` to save that choice. `--no-animation` keeps static expressions; Settings → Display → Animation offers full, reduced and off. Reduced and off both change expressions only when the state changes. `MACLEAN_NO_MASCOT=1` and `MACLEAN_NO_ANIMATION=1` work too. CLI commands and redirected/CI output have no mascot. `NO_COLOR` keeps a monochrome shape; `--ascii` uses plain characters. See [configuration](docs/configuration.md) for palette controls.
+
 ### The interactive app
 
 `maclean` opens six screens. Switch with **1**–**6**, **Tab** / **Shift-Tab**, or a click on the tab row.

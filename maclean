@@ -84,6 +84,8 @@ AGE_DAYS=30                  # "not used in N days" for the age-based targets
 GROW_WINDOW=1               # ask supporting terminals to grow small windows
 UI_MOUSE=1                  # set to 0 to keep native terminal mouse behavior
 UI_ICONS=${UI_ICONS:-auto}   # set to ascii for plain terminal glyphs
+MASCOT=1 ANIMATION=full MASCOT_THEME=auto
+NO_MASCOT_OPT=0 NO_ANIMATION_OPT=0
 ASCII_OPT=0
 [[ $UI_ICONS == ascii ]] && ASCII_OPT=1
 CACHE_TTL=600                # reuse measured sizes for this many seconds
@@ -153,6 +155,8 @@ ${B}Options${N}
       --test-signing     certs: also try signing with each identity (may show a keychain dialog)
       --no-color         plain output (NO_COLOR=1 works too)
       --ascii            plain terminal glyphs (UI_ICONS=ascii works too)
+      --no-mascot        hide the terminal companion for this run
+      --no-animation     static companion expressions for this run
 
 ${B}Config${N}  ($CONFIG_DIR)
   settings.zsh  saved settings (data, never executed)
@@ -190,6 +194,8 @@ while (( $# )); do
     --test-signing) TESTSIGN=1 ;;
     --no-color)    PLAIN=1 ;;
     --ascii)       ASCII_OPT=1 ;;
+    --no-mascot)   NO_MASCOT_OPT=1 ;;
+    --no-animation) NO_ANIMATION_OPT=1 ;;
     -o|--older-than) shift; [[ $1 == <-> ]] || bad_opt "--older-than needs a number of days"; AGE_OPT=$1 ;;
     --older-than=*)  AGE_OPT=${1#*=}; [[ $AGE_OPT == <-> ]] || bad_opt "--older-than needs a number of days" ;;
     -p|--profile)  shift; [[ -n $1 ]] || bad_opt "--profile needs a name"; PROFILE_OPT=$1 ;;
@@ -238,6 +244,9 @@ protected_path|PROJECT_PROTECTED_PATHS|list||||node_modules in these folders are
 cert_warn_days|CERT_WARN_DAYS|int|1|365|30|Warn this long before a certificate or profile expires|Warn before expiry|Certificates|7 14 30 60
 grow_window|GROW_WINDOW|bool|||on|Ask the terminal to enlarge the window to 100×30 when it's smaller|Grow small windows|Display|
 mouse|UI_MOUSE|bool|||on|Click rows, tabs and key hints|Mouse|Display|
+mascot|MASCOT|bool|||on|Show the terminal companion|Mascot|Display|
+animation|ANIMATION|choice|||full|Reduced and off show static expressions|Animation|Display|
+theme|MASCOT_THEME|choice|||auto|Mascot ink palette; auto uses COLORFGBG|Mascot theme|Display|
 symbols|UI_ICONS|choice|||auto|ASCII is for terminals that can't show symbols|Symbols|Display|
 TABLE
 }
@@ -250,7 +259,7 @@ settings_value() {  # public value in REPLY; lists separated by newlines
   else
     REPLY=${(P)var}
     case $name in
-      dry_run|mouse|setup_done|grow_window) (( REPLY )) && REPLY=on || REPLY=off ;;
+      dry_run|mouse|setup_done|grow_window|mascot) (( REPLY )) && REPLY=on || REPLY=off ;;
       cache_minutes) REPLY=$(( REPLY / 60 )) ;;
       min_leftover_mb) REPLY=$(( REPLY / 1024 )) ;;
     esac
@@ -262,7 +271,7 @@ settings_assign() {  # validated public values -> application units
     if [[ -n $value ]]; then set -A "$var" "${(@f)value}"; else set -A "$var"; fi
   else
     case $name in
-      dry_run|mouse|setup_done|grow_window) [[ $value == on ]] && value=1 || value=0 ;;
+      dry_run|mouse|setup_done|grow_window|mascot) [[ $value == on ]] && value=1 || value=0 ;;
       cache_minutes) value=$(( value * 60 )) ;;
       min_leftover_mb) value=$(( value * 1024 )) ;;
     esac
@@ -292,6 +301,10 @@ settings_validate() {  # normalized value or plain error in REPLY; no shell eval
     choice)
       if [[ $name == symbols ]]; then
         [[ $value == auto || $value == ascii ]] || { REPLY='symbols must be auto or ascii.'; return 1; }
+      elif [[ $name == animation ]]; then
+        [[ $value == (full|reduced|off) ]] || { REPLY='animation must be full, reduced or off.'; return 1; }
+      elif [[ $name == theme ]]; then
+        [[ $value == (auto|dark|light) ]] || { REPLY='theme must be auto, dark or light.'; return 1; }
       else
         (( ${+PROFILES[$value]} )) || { REPLY="schedule_profile must be one of: ${(j:, :)${(ok)PROFILES}}."; return 1; }
       fi ;;
@@ -1024,6 +1037,8 @@ run_one() {
 run_targets() {
   local i before after freed out start=$(free_kb) label total=0 cr= done_mark='✓' active_mark='…' arrow='→'
   local trash moved_n=0 moved_kb=0 cleaned_n=0
+  local result_mark
+  CLEAN_FAILURES=0
   (( UI_ASCII )) && { done_mark='ok'; active_mark='>'; arrow='->'; }
   [[ -t 1 ]] && cr=$'\r\e[K'
   print ""
@@ -1037,22 +1052,26 @@ run_targets() {
       [[ ${T_ID[$i]} == profiles-stale ]] && certs_stale_list "would move to Trash: "
       continue
     fi
-    [[ -t 1 ]] && printf "  ${C}$active_mark${N} %s" "$label"
+    mascot_mark cleaning; result_mark=$REPLY
+    [[ -t 1 ]] && printf "  $result_mark${C}$active_mark${N} %s" "$label"
     # Leftovers and profiles go to the Trash: the space comes back when it is emptied.
     trash=0; [[ ${T_KIND[$i]} == leftover || ${T_ID[$i]} == profiles-stale ]] && trash=1
     before=$(free_kb)
     if out=$(run_one $i); then
+      mascot_mark success full; result_mark=$REPLY
       if (( trash )); then
         freed=$(( T_KB[i] > 0 ? T_KB[i] : 0 )); (( moved_n++, moved_kb += freed ))
-        printf "${cr}  ${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label $arrow Trash" 46)" "$(human $freed)"
+        printf "${cr}  $result_mark${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label $arrow Trash" 46)" "$(human $freed)"
       else
         after=$(free_kb); freed=$(( after - before )); (( DEMO )) && freed=${T_KB[$i]}; (( freed < 0 )) && freed=0
         (( total += freed, cleaned_n++ ))
-        printf "${cr}  ${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
+        printf "${cr}  $result_mark${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
       fi
       log "${T_ID[$i]}	$label	$(human $freed)"
     else
-      printf "${cr}  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "${${${(f)out}[-1]}//[[:cntrl:]]/?}"
+      (( CLEAN_FAILURES++ ))
+      mascot_mark error full; result_mark=$REPLY
+      printf "${cr}  $result_mark${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "${${${(f)out}[-1]}//[[:cntrl:]]/?}"
       log "${T_ID[$i]}	$label	failed"
     fi
   done
@@ -1529,7 +1548,8 @@ wrap_text() {  # width hang text -> WRAP: word-wrapped lines, later lines indent
   (( hang > w - 16 )) && hang=2
   pad=${(l:hang:: :)}
   lead=${rest%%[^ ]*}
-  while (( ${(m)#rest} > w )); do
+  while true; do
+    (( ${(m)#rest} > w )) || break
     cut=${rest[1,w+1]}
     pos=${cut[(I) ]}
     if (( pos > ${#lead} + 1 )); then
@@ -1697,7 +1717,10 @@ sel_drop_children() {  # T index that was just selected: unselect what it alread
   return 0
 }
 
-say() { MSG_STYLE=$1 MSG=$2; }
+say() {
+  MSG_EXPRESSION= MSG_STYLE=$1 MSG=$2
+  case $1 in warning) MSG_STYLE=$Y MSG_EXPRESSION=warning ;; error) MSG_STYLE=$R MSG_EXPRESSION=error ;; esac
+}
 
 sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
   local key=$1 i=${1#*:} j name
@@ -1706,8 +1729,8 @@ sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
       if (( ${T_SEL[i]:-0} )); then T_SEL[i]=0; return 0; fi
       if row_cover $key; then
         row_name $REPLY; name=$REPLY
-        if [[ $COVER == included ]]; then say "$Y" "Already included in $name."
-        else say "$Y" "Overlaps $name. Choose one of the two."; fi
+        if [[ $COVER == included ]]; then say warning "Already included in $name."
+        else say warning "Overlaps $name. Choose one of the two."; fi
         return 1
       fi
       T_SEL[i]=1; sel_drop_children $i ;;
@@ -1720,27 +1743,27 @@ sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
       fi
       if [[ -n $REPLY && $REPLY != whole_mac ]]; then
         block_copy $REPLY
-        say "$Y" "${P_NAME[i]} can't be removed: $BLOCK_SAY. Press i for details."
+        say warning "${P_NAME[i]} can't be removed: $BLOCK_SAY. Press i for details."
         return 1
       fi
       for (( j=1; j<=$#P_PATH; j++ )); do
         if (( ${P_SELECTED[j]:-0} )); then
-          P_SELECTED[j]=0; say "$Y" "node_modules folders are cleaned one at a time. Switched to ${P_NAME[i]}."
+          P_SELECTED[j]=0; say warning "node_modules folders are cleaned one at a time. Switched to ${P_NAME[i]}."
         fi
       done
       P_SELECTED[i]=1 ;;
     r:*)
       if (( ${PROF_SEL[i]:-0} )); then PROF_SEL[i]=0; return 0; fi
-      if row_cover $key; then say "$Y" "Already included in all stale profiles."; return 1; fi
+      if row_cover $key; then say warning "Already included in all stale profiles."; return 1; fi
       if ! certs_stale $i; then
-        if [[ ${PROF_STATUS[i]} == unreadable ]]; then say "$Y" "maclean can't read this profile, so it won't trash it."
-        else say "$Y" "This profile still works, so maclean won't trash it."; fi
+        if [[ ${PROF_STATUS[i]} == unreadable ]]; then say warning "maclean can't read this profile, so it won't trash it."
+        else say warning "This profile still works, so maclean won't trash it."; fi
         return 1
       fi
       PROF_SEL[i]=1 ;;
     k:*|w:*)
-      if (( LY_INFO || LY_PANE )); then say "$Y" 'maclean never removes certificates. Follow "What to do" below.'
-      else say "$Y" 'maclean never removes certificates. Press i for what to do.'; fi
+      if (( LY_INFO || LY_PANE )); then say warning 'maclean never removes certificates. Follow "What to do" below.'
+      else say warning 'maclean never removes certificates. Press i for what to do.'; fi
       return 1 ;;
     *) return 1 ;;
   esac
@@ -1865,6 +1888,7 @@ block_copy() {  # code -> BLOCK_BADGE, BLOCK_SHORT, BLOCK_WHY, BLOCK_DO, BLOCK_S
 
 # ------------------------------------------------------------------ shell --
 shell_begin() {  # start a frame; returns 1 after painting the too-small notice
+  mascot_off
   screen_size; ui_layout
   mouse_frame_begin
   BODY=() HINTS=() HINT_PIN=('?' q) STATUS_LEFT= STATUS_STYLE=
@@ -1956,6 +1980,14 @@ shell_status() {  # LN: selection or message on the left, key hints on the right
   if [[ -n $MSG ]]; then left=$MSG lstyle=$MSG_STYLE
   elif [[ -n $STATUS_LEFT ]]; then left=$STATUS_LEFT lstyle=$STATUS_STYLE
   else sel_summary; left=$REPLY lstyle=$G selection=1; fi
+  local expression=${MSG_EXPRESSION:-} mark
+  if [[ -z $MSG && -n ${SET_ERROR:-}${CONFIRM_TEXT:-} ]]; then expression=warning; fi
+  if [[ -z $expression && -n $lstyle && ( $lstyle == $Y || $lstyle == $R ) ]]; then
+    expression=warning; [[ $lstyle == $R ]] && expression=error
+  fi
+  if [[ -n $left && -n $expression ]]; then
+    mascot_mark $expression; mark=${REPLY//$'\e'\[[0-9;]#m/}
+  fi
   for (( i=1; i+1<=${#HINTS}; i+=2 )); do
     acts+=("${HINTS[i]}"); ui_text "${HINTS[i+1]}"; labs+=("$REPLY")
   done
@@ -1974,6 +2006,8 @@ shell_status() {  # LN: selection or message on the left, key hints on the right
     left="$SEL_N selected $dot $size"; (( SEL_UNKNOWN )) && left+='+'
     (( ${(m)#left} > avail )) && left="$SEL_N selected"
   fi
+  # A status message has priority over its optional expression mark.
+  if [[ -n $mark ]] && (( ${(m)#left} + ${(m)#mark} <= avail )); then left="$mark$left"; fi
   ui_clip $avail "$left"; left=$REPLY; reserve=${(m)#left}
   avail=$(( W - 2 - (reserve ? reserve + 2 : 0) ))
   for (( i=1; i<=${#acts}; i++ )); do
@@ -2025,7 +2059,7 @@ shell_paint() {  # the frame's hitboxes survive this paint (paint clears them ot
   shell_bottom_rule; out+=("$LN")
   (( LY_FOOT_GAP )) && out+=("")
   shell_status; out+=("$LN")
-  MSG= MSG_STYLE=
+  MSG= MSG_STYLE= MSG_EXPRESSION=
   paint "${out[@]}"
 }
 
@@ -2152,7 +2186,8 @@ overview_render() {
     (( used = DISK_TOTAL - DISK_FREE, pct = used * 100 / DISK_TOTAL ))
     hum $DISK_FREE; text="$REPLY free of "; hum $DISK_TOTAL; text+=$REPLY
     if (( W >= 80 )); then body_text "" "  Disk   $text"; else body_text "" "  $text"; fi
-    bw=$(( W - 18 )); (( bw > 80 )) && bw=80; (( bw < 8 )) && bw=8
+    bw=$(( W - 18 ))
+    (( bw > 80 )) && bw=80; (( bw < 8 )) && bw=8
     fill=$(( pct * bw / 100 )); rest=$(( bw - fill ))
     bar_style=$G; (( pct >= 80 )) && bar_style=$Y; (( pct >= 90 )) && bar_style=$R
     ln_new; ln_put "" "  "
@@ -2225,6 +2260,12 @@ overview_render() {
   if (( OV_CUR )); then HINTS=(enter 'enter Open' a 'a Select all safe caches' '?' '? Keys' q 'q Quit')
   else HINTS=(enter 'enter Choose what to clean' a 'a Select all safe caches' '?' '? Keys' q 'q Quit'); fi
   (( W < 80 )) && HINTS=(enter 'enter Choose' a 'a Select safe' '?' '? Keys' q 'q Quit')
+  local expression=idle entry look_rest
+  (( CC_BAD || CC_SOON )) && expression=warning
+  for entry in "${OV_LOOK[@]}"; do
+    look_rest=${entry#*|}; (( ${look_rest%%|*} )) && expression=warning
+  done
+  mascot_corner $expression
   shell_paint
 }
 
@@ -2807,6 +2848,7 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
           (( pages > 1 )) && HINTS+=(pgdn 'pgdn More')
           HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
       esac
+      [[ $mode == review ]] && mascot_corner waiting
       shell_paint
       painted_last=$last
       UI_LAST_PAINT=$EPOCHREALTIME
@@ -2825,7 +2867,7 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
       y|Y)
         if [[ $mode == review ]]; then
           (( painted_last >= ${#lines} )) && return 0
-          say "$Y" "Read every page first: press pgdn."
+          say warning "Read every page first: press pgdn."
         fi ;;
       '?') [[ $mode == help ]] || help_overlay; (( QUIT )) && return 1 ;;
       q|Q|eof) QUIT=1; return 1 ;;
@@ -3238,7 +3280,7 @@ tui_confirm() {
 
 tui_review() {  # enter / x on any screen
   sel_stats
-  if (( ! SEL_N )); then say "$Y" 'Select something first: space selects, a selects all safe caches.'; return 1; fi
+  if (( ! SEL_N )); then say warning 'Select something first: space selects, a selects all safe caches.'; return 1; fi
   tui_confirm && RUN=1
   case $PAGES_KEY in screen:<->) SCREEN=${PAGES_KEY#screen:} ;; esac
   return 0
@@ -3636,6 +3678,9 @@ cert_render() {
   fi
   HINTS=(enter 'enter Review' space 'space Select' r 'r Check again' '?' '? Keys' q 'q Quit')
   (( ! boxh && ! LY_PANE )) && HINTS=(enter 'enter Review' space 'space Select' i 'i Details' r 'r Check again' '?' '? Keys' q 'q Quit')
+  local expression=idle
+  (( CC_BAD || CC_SOON || CC_STALE )) && expression=warning
+  mascot_corner $expression
   shell_paint
 }
 
@@ -3784,7 +3829,7 @@ about_open() {
   local i=${ABOUT_CUR:-1} url=${ABOUT_URL[${ABOUT_CUR:-1}]} value=${ABOUT_TEXT[${ABOUT_CUR:-1}]}
   [[ -n $url ]] || return 0
   if (( DEMO )); then say "" "Demo mode: would open $url"; return 0; fi
-  if ! _open_url "$url"; then say "$Y" "Couldn't open $value."; return 1; fi
+  if ! _open_url "$url"; then say warning "Couldn't open $value."; return 1; fi
   case $url in
     mailto:*) say "$G" "Opened a new email to $value" ;;
     tel:*) say "$G" "Calling $value with FaceTime (or the default phone app)." ;;
@@ -3847,7 +3892,7 @@ about_key() {
     enter) about_open; return ;;
     c)
       if print -rn -- "${ABOUT_TEXT[n]}" | "${MACLEAN_PBCOPY:-pbcopy}"; then say "$G" 'Copied.'
-      else say "$Y" "Couldn't copy."; fi ;;
+      else say warning "Couldn't copy."; fi ;;
     pgup|mousewheelup) ABOUT_OFF=$(( ${ABOUT_OFF:-0} - 3 )); ABOUT_FOLLOW=0 ;;
     pgdn|mousewheeldown) ABOUT_OFF=$(( ${ABOUT_OFF:-0} + 3 )); ABOUT_FOLLOW=0 ;;
     esc|left|backspace) SCREEN=1 ;;
@@ -3886,7 +3931,7 @@ settings_rows() {
       value=${(j:, :)shown}; [[ -n $value ]] || value=none
     fi
     case $name in
-      dry_run|mouse|setup_done|grow_window) [[ $value == on ]] && value=On || value=Off ;;
+      dry_run|mouse|setup_done|grow_window|mascot) [[ $value == on ]] && value=On || value=Off ;;
       scan_depth) value+=" folders" ;;
       age_days|project_inactive_days) value+=" days" ;;
       cache_minutes) value+=" min" ;;
@@ -4048,13 +4093,13 @@ settings_apply_effects() {
   return 0
 }
 settings_saved_message() {
-  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'
+  if (( DEMO )); then say warning 'Demo mode: not saved.'
   elif [[ $1 == age_days ]]; then say "$G" "Saved: age $AGE_DAYS days."
   else say "$G" 'Saved.'; fi
 }
 settings_ui_save() {
   local name=$1 value=$2
-  settings_save "$name" "$value" "${3:-set}" || { say "$Y" "$REPLY"; return 1; }
+  settings_save "$name" "$value" "${3:-set}" || { say warning "$REPLY"; return 1; }
   settings_apply_effects "$name"
   settings_saved_message "$name"
 }
@@ -4068,7 +4113,7 @@ settings_change() {
   case ${SET_TYPE[$name]} in
     bool) [[ $value == on ]] && value=off || value=on ;;
     choice)
-      if [[ $name == symbols ]]; then choices=(auto ascii); else choices=("${(@ok)PROFILES}"); fi
+      case $name in symbols) choices=(auto ascii) ;; animation) choices=(full reduced off) ;; theme) choices=(auto dark light) ;; *) choices=("${(@ok)PROFILES}") ;; esac
       i=${choices[(Ie)$value]}; i=$(( (i - 1 + direction + ${#choices}) % ${#choices} + 1 )); value=${choices[i]} ;;
     int)
       if [[ $KEY != left && $KEY != right ]]; then SET_EDIT=$name SET_INPUT=$value SET_REPLACE=1; return; fi
@@ -4085,8 +4130,8 @@ settings_change() {
 
 settings_reset() {
   local name=$1 var=${SET_VAR[$1]} raw=${SET_BASE[$1]} old_profile=$SCHEDULE_PROFILE
-  [[ $name == schedule ]] && { say "$Y" 'Use enter to change the schedule.'; return; }
-  settings_write "$name" '' reset || { say "$Y" 'Could not save settings.zsh.'; return 1; }
+  [[ $name == schedule ]] && { say warning 'Use enter to change the schedule.'; return; }
+  settings_write "$name" '' reset || { say warning 'Could not save settings.zsh.'; return 1; }
   if [[ ${SET_TYPE[$name]} == list ]]; then
     if [[ -n $raw ]]; then set -A "$var" "${(@f)raw}"; else set -A "$var"; fi
   else typeset -g "$var=$raw"; fi
@@ -4106,7 +4151,7 @@ settings_editor_key() {
     enter)
       if [[ $SET_EDIT == list ]]; then settings_list_change "$name" add "$SET_INPUT"
       else settings_validate "$name" "$SET_INPUT"; fi
-      if (( $? )); then SET_ERROR=$REPLY; say "$Y" "$REPLY"; return; fi
+      if (( $? )); then SET_ERROR=$REPLY; say warning "$REPLY"; return; fi
       value=$REPLY
       if [[ $SET_EDIT == list ]]; then settings_ui_save "$name" "$SET_INPUT" add
       else settings_ui_save "$name" "$value"; fi
@@ -4130,7 +4175,7 @@ settings_key() {
   [[ -n $SET_EDIT ]] && { settings_editor_key; return; }
   if [[ -n $SET_REMOVE ]]; then
     if [[ $KEY == [yY] ]]; then
-      settings_list_change "$SET_LIST" remove "$SET_REMOVE" && settings_ui_save "$SET_LIST" "$SET_REMOVE" remove || say "$Y" "$REPLY"
+      settings_list_change "$SET_LIST" remove "$SET_REMOVE" && settings_ui_save "$SET_LIST" "$SET_REMOVE" remove || say warning "$REPLY"
       SET_REMOVE=
     elif [[ $KEY == [nN] || $KEY == esc ]]; then SET_REMOVE=; fi
     return
@@ -4168,10 +4213,10 @@ settings_key() {
   return 0
 }
 tui_edit_config() {
-  if (( DEMO )); then say "$Y" 'Demo mode: would open settings.zsh in your text editor.'; return; fi
+  if (( DEMO )); then say warning 'Demo mode: would open settings.zsh in your text editor.'; return; fi
   if settings_edit; then
     say '' 'Opened settings.zsh in your text editor. Changes are picked up automatically.'
-  else say "$Y" 'Could not open settings.zsh.'; fi
+  else say warning 'Could not open settings.zsh.'; fi
 }
 settings_reload_if_changed() {
   SET_RELOADED=0
@@ -4340,10 +4385,10 @@ folder_browser_render() {
 }
 folder_browser_save() {
   local dir=$1 action=$2
-  if ! settings_save "$FB_SETTING" "$dir" "$action"; then say "$Y" "$REPLY"; return 1; fi
+  if ! settings_save "$FB_SETTING" "$dir" "$action"; then say warning "$REPLY"; return 1; fi
   FB_DIRTY=1
   ui_home "$dir"
-  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'
+  if (( DEMO )); then say warning 'Demo mode: not saved.'
   elif [[ $action == add ]]; then say "$G" "Added $REPLY."
   else say "$G" "Removed $REPLY."; fi
 }
@@ -4351,12 +4396,12 @@ folder_browser_choose() {
   local dir=$1 item chosen
   [[ $dir == '!'* || -z $dir ]] && return 0
   dir=${dir:A}
-  settings_validate "$FB_SETTING" "$dir" || { say "$Y" "$REPLY"; return 1; }
+  settings_validate "$FB_SETTING" "$dir" || { say warning "$REPLY"; return 1; }
   settings_value "$FB_SETTING"; chosen=$REPLY
   if [[ -n $chosen ]]; then
     for item in "${(@f)chosen}"; do
       if [[ $dir == ${item:A} ]]; then folder_browser_save "$dir" remove; return
-      elif [[ $dir == ${item:A}/* ]]; then ui_home "$item"; say "$Y" "$REPLY already covers this folder."; return 1; fi
+      elif [[ $dir == ${item:A}/* ]]; then ui_home "$item"; say warning "$REPLY already covers this folder."; return 1; fi
     done
   fi
   folder_browser_state "$dir"
@@ -4491,10 +4536,10 @@ settings_picker_render() {
 }
 settings_schedule_apply() {
   local when=$1 out
-  if (( DEMO )); then DEMO_SCHEDULE=$(( when != off )); say "$Y" 'Demo mode: not saved.'; return 0; fi
+  if (( DEMO )); then DEMO_SCHEDULE=$(( when != off )); say warning 'Demo mode: not saved.'; return 0; fi
   if out=$( ARGS=("$when"); PROFILE_OPT=; cmd_schedule 2>&1 ); then
     say "$G" 'Schedule saved.'
-  else say "$Y" "Could not change schedule: $out"; return 1; fi
+  else say warning "Could not change schedule: $out"; return 1; fi
 }
 settings_picker_done() {
   SET_PICKER= PICK_CONFIRM= PICK_WANT=
@@ -4554,10 +4599,10 @@ setup_start() {
   SETUP_STEP=folders SCREEN=5 SET_LIST=scan_root
   folder_browser_open scan_root
   # Persist detected roots via the same validated add/remove API as manual choices.
-  for folder_path in "${candidates[@]}"; do settings_save scan_root "$folder_path" add || say "$Y" "$REPLY"; done
+  for folder_path in "${candidates[@]}"; do settings_save scan_root "$folder_path" add || say warning "$REPLY"; done
   if (( ${#candidates} )); then
     for folder_path in "${original[@]}"; do
-      (( ${candidates[(Ie)$folder_path]} )) || settings_save scan_root "$folder_path" remove || say "$Y" "$REPLY"
+      (( ${candidates[(Ie)$folder_path]} )) || settings_save scan_root "$folder_path" remove || say warning "$REPLY"
     done
     FB_DIRTY=1
   fi
@@ -4588,7 +4633,7 @@ setup_finish() {
       settings_apply_effects scan_root
     fi
     say "$G" 'Setup saved.'
-  else say "$Y" "$REPLY"; fi
+  else say warning "$REPLY"; fi
 }
 
 # --------------------------------------------------------- projects (TUI) --
@@ -4771,7 +4816,7 @@ tui_projects_entire_mac() {
       tui_busy "Search stopped. Showing node_modules from ${PROJECT_SCOPE:-~/Projects} again..."
       tui_scan_projects
       P_SCAN_STATUS=cancelled
-      say "$Y" "Search stopped. Showing node_modules from ${PROJECT_SCOPE:-~/Projects} only."
+      say warning "Search stopped. Showing node_modules from ${PROJECT_SCOPE:-~/Projects} only."
     elif [[ -f $tmp/done && $(<"$tmp/done") == 0 ]] && projects_scan_import "$tmp/result"; then
       result=0
       P_SELECTED=()
@@ -4783,7 +4828,7 @@ tui_projects_entire_mac() {
         local error=$(tail -n 1 "$tmp/errors")
         P_SCAN_WARNINGS+=("$error")
       fi
-      say "$Y" "Search entire Mac failed. Press v for the scan report."
+      say warning "Search entire Mac failed. Press v for the scan report."
     fi
   } always {
     tui_projects_stop_worker $worker
@@ -4802,9 +4847,9 @@ tui_project_cleanup() {
   selected=${P_PATH[index]}
   setopt localoptions localtraps
   unsetopt monitor
-  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 130' INT
-  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 143' TERM
-  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; exit 129' HUP
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; mascot_cancel; exit 130' INT
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; mascot_cancel; exit 143' TERM
+  trap 'if (( worker>0 )); then kill -TERM "$worker" 2>/dev/null; wait "$worker" 2>/dev/null; fi; tui_restore; mascot_cancel; exit 129' HUP
   tui_restore
   # Restore the saved canonical settings before any review or typed approval.
   if ! stty "$SAVED_STTY" echo icanon < "$TTY"; then
@@ -4829,7 +4874,9 @@ tui_project_cleanup() {
   worker=0
   # projects_clean handles signals during approval; propagate its interruption
   # rather than treating it as a normal return and entering the TUI again.
-  case $result in 129|130|143) tui_restore; exit $result ;; esac
+  case $result in 129|130|143) tui_restore; mascot_cancel; exit $result ;; esac
+  (( result )) && (( CLEAN_FAILURES++ ))
+  mascot_result
   if [[ $mode != preview ]] && (( ! DRY )); then
     P_ELIGIBLE[index]=0
     P_REASON[index]='cleanup review completed; refresh selected project metadata'
@@ -4851,6 +4898,7 @@ tui_project_cleanup() {
 # ------------------------------------------------------------- running it --
 run_profiles() {  # profile file paths approved in the review; each moves to the Trash
   local p i name kb found mark='✓' bad=0 stamp=$(date +%Y%m%d-%H%M%S) arrow='→' moved=0 moved_kb=0 skipped=0
+  local result_mark
   (( UI_ASCII )) && { mark=ok; arrow='->'; }
   print ""
   if (( DRY )); then
@@ -4870,14 +4918,17 @@ run_profiles() {  # profile file paths approved in the review; each moves to the
     if (( DEMO )); then sleep 0.2
     elif (( ! found )) || ! certs_stale $found; then
       # Renewed, replaced or gone since the review: nothing to do, not a failure.
-      printf "  ${D}-${N} %-46s ${D}%s${N}\n" "$(fit "$name" 46)" "skipped: no longer stale"
+      mascot_mark warning full; result_mark=$REPLY
+      printf "  $result_mark${D}-${N} %-46s ${D}%s${N}\n" "$(fit "$name" 46)" "skipped: no longer stale"
       (( skipped++ )); continue
     elif ! certs_trash_one $found "$stamp"; then
-      printf "  ${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$name" 46)" "not moved: macOS refused the move"
+      mascot_mark error full; result_mark=$REPLY
+      printf "  $result_mark${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$name" 46)" "not moved: macOS refused the move"
       log "provisioning-profile	$name	failed"; bad=1; continue
     fi
     (( moved++, moved_kb += kb ))
-    printf "  ${G}$mark${N} %-46s ${D}%s${N}\n" "$(fit "$name $arrow Trash" 46)" "$(human $kb)"
+    mascot_mark success full; result_mark=$REPLY
+    printf "  $result_mark${G}$mark${N} %-46s ${D}%s${N}\n" "$(fit "$name $arrow Trash" 46)" "$(human $kb)"
     log "provisioning-profile	$name	$(human $kb)"
   done
   print ""
@@ -4891,17 +4942,430 @@ tui_run() {  # after the review's y: caches, then profiles, then the one project
   for i in $ITEMS; do (( T_SEL[i] )) && ! row_cover c:$i && chosen+=($i); done
   for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i && profs+=("${PROF_PATH[i]}"); done
   for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && { proj=$i; break; }; done
+  CLEAN_FAILURES=0
+  mascot_state cleaning
   (( ${#chosen} )) && run_targets $chosen
-  (( ${#profs} )) && run_profiles $profs
+  if (( ${#profs} )); then run_profiles $profs || (( CLEAN_FAILURES++ )); fi
   TUI_ANSWER=
   if (( proj )); then
-    tui_project_cleanup $proj
+    tui_project_cleanup $proj || { CLEAN_FAILURES=1; mascot_state error; }
   else
+    mascot_result
     print -r -- ''
     print -r -- 'Press Enter to return to maclean, or q to quit.'
     IFS= read -r TUI_ANSWER < $TTY || TUI_ANSWER=q
   fi
   return 0
+}
+
+# Approved A (showcase/large/compact), C (inline). Paired vertical pixel roles.
+# Each pose is a base bitmap plus sparse 1-based pixel replacements. No geometry at runtime.
+typeset -A M_BASE M_POSES M_DELTA
+mascot_data() {
+  (( ${#M_BASE} )) && return 0
+  M_BASE[showcase]='.............tlt.t.....................................tlt.t..................................t.o..o.................................oo.t...........................................o..o.........................oo..........................................o.oolololol.o.o.................o.oololobol.o.o.............................oollllllblbbbbbbbtbot.o.........oollllllblbbbbbbbtbot.o.......................oollllbbbbkbkkbkbbbbbbbtbob.o.oollllllbkbkbkbbkbbbbbbtbot.o...................oollllbbbbbbbbbbbbbbbbbbbbbbbbbbblblbbbbbbbbbbbbbbbbbbbbbtbot.o................oolblbbbbbbwbwwkwkwkbwbwbbbbbbbbbbbbbbbbbwbwwkwkwkbwbwbbbbbbttoo...............oobbbbbbbbwwkqqqqkkkkkkwkbwbbbbbbbbbbbbbwwkqqqqkkkkkkwkbwbbbbtbot.o..........oobtbtbtbbbbwwkkkkkkkkkqkkkkwwbbbbbbbbbbbbwwkkkkkkkkkqkkkkwwbbbbbtbtttoo..........o.o.o.bobbbbwwkwkkkkkkkwwwbbbbbbbbbbbbbbbbwwkwkkkkkkkwwwbbbtboo.o.o...................o.tobbbbbbwbwbwbbbbbbbbbbmbbbbbbbmbbbbbbwbwbwbbbbbbttoo.............................ootobtbtbtbbbbbtbtbtbtmtmtmtbtbtbtbbbbbtbtbttooo....................................o.o.o.boboo.o.o.o.o.o.o.o.o.o.boboo.o.o.............................................o.totoo.................o.totoo.............................................................................................................'
+  M_POSES[showcase/startup]='1 1 2 2 3 2 3 3'
+  M_POSES[showcase/idle]='3 3 4 4 4 3 2 3'
+  M_POSES[showcase/scanning]='5 5 3 6 6 6 3 5'
+  M_POSES[showcase/analyzing]='7 8 9 7 8 9 7 8'
+  M_POSES[showcase/cleaning]='10 11 12 13 14 15 16 17'
+  M_POSES[showcase/waiting]='6 6 6 6 6 6 6 2'
+  M_POSES[showcase/processing]='3 3 18 18 18 3 3 3'
+  M_POSES[showcase/success]='3 19 20 20 21 19 3 3'
+  M_POSES[showcase/warning]='22 22 22 22 22 22 22 22'
+  M_POSES[showcase/error]='23 23 23 23 23 23 23 23'
+  M_POSES[showcase/cancellation]='24 24 24 24 24 24 24 24'
+  M_POSES[showcase/exit]='25 26 25 26 25 26 25 26'
+  M_BASE[large]='.........tlt.t.......................tlt.t....................t.o..o...................oo.t......................oololol.o.............oololol.o.................oolllklkbkbtbot.o.....oolllklkbkbtbot.o...........oollllbbwbwbwbbbbbboboblllllbbwbwbwbbtbot.o........oolllwwkkqkkkkwkbwbbbbbbbbbwwkkqkkkkwkbwttoo......o.lolowwkkkkkkkqkkwwbbbbbbbbwwkkkkkkkqkkwwtotoo...........o.wokwkwkwwbbtbmbtbtbmbtwtkwkwkwwoo.......................o.boboo.o.m.m.o.o.o.tooo............................o.totoo...........o.totoo...............'
+  M_POSES[large/startup]='27 27 28 28 29 28 29 29'
+  M_POSES[large/idle]='29 29 30 30 30 29 28 29'
+  M_POSES[large/scanning]='31 31 29 32 32 32 29 31'
+  M_POSES[large/analyzing]='33 34 35 33 34 35 33 34'
+  M_POSES[large/cleaning]='36 37 38 39 40 41 42 43'
+  M_POSES[large/waiting]='32 32 32 32 32 32 32 28'
+  M_POSES[large/processing]='29 29 44 44 44 29 29 29'
+  M_POSES[large/success]='45 46 47 47 48 46 45 45'
+  M_POSES[large/warning]='49 49 49 49 49 49 49 49'
+  M_POSES[large/error]='50 50 50 50 50 50 50 50'
+  M_POSES[large/cancellation]='51 51 51 51 51 51 51 51'
+  M_POSES[large/exit]='52 53 52 53 52 53 52 53'
+  M_BASE[compact]='......t..o.........ot............bblbbbb.b.bblbbbb.b......bbqkkkbbbbbbbbbbqkkkbbtt....b.bbbbbbbmbbbmbbbbbbbbt.........t.ttt.m.t.t.ttt.......'
+  M_POSES[compact/startup]='54 54 55 55 56 55 56 56'
+  M_POSES[compact/idle]='56 56 57 57 57 56 55 56'
+  M_POSES[compact/scanning]='58 58 56 59 59 59 56 58'
+  M_POSES[compact/analyzing]='60 61 62 60 61 62 60 61'
+  M_POSES[compact/cleaning]='63 64 65 66 67 68 69 70'
+  M_POSES[compact/waiting]='59 59 59 59 59 59 59 55'
+  M_POSES[compact/processing]='56 56 71 71 71 56 56 56'
+  M_POSES[compact/success]='72 73 74 74 75 73 72 72'
+  M_POSES[compact/warning]='76 76 76 76 76 76 76 76'
+  M_POSES[compact/error]='77 77 77 77 77 77 77 77'
+  M_POSES[compact/cancellation]='78 78 78 78 78 78 78 78'
+  M_POSES[compact/exit]='79 80 79 80 79 80 79 80'
+  M_BASE[inline]='.bbb....bb.bb.kbbbbbkbb.'
+  M_POSES[inline/startup]='81 81 82 82 83 82 83 83'
+  M_POSES[inline/idle]='83 83 83 83 83 83 82 83'
+  M_POSES[inline/scanning]='84 84 84 85 85 85 84 84'
+  M_POSES[inline/analyzing]='86 87 88 86 87 88 86 87'
+  M_POSES[inline/cleaning]='89 90 91 92 92 91 90 89'
+  M_POSES[inline/waiting]='85 85 85 85 85 85 85 82'
+  M_POSES[inline/processing]='83 83 93 93 93 83 83 83'
+  M_POSES[inline/success]='94 95 96 96 97 95 94 94'
+  M_POSES[inline/warning]='98 98 98 98 98 98 98 98'
+  M_POSES[inline/error]='99 99 99 99 99 99 99 99'
+  M_POSES[inline/cancellation]='94 94 94 94 94 94 94 94'
+  M_POSES[inline/exit]='100 101 100 101 100 101 100 101'
+  M_DELTA[1]='.:14,15,16,18,56,57,58,60,97,100,134,135,181,184,210,211,254,256,257,258,259,260,262,263,266,268,286,288,289,292,293,294,295,296,298,300,330,331,332,333,335,345,347,349,350,352,362,363,364,365,367,377,379,381,382,384,408,409,431,433,434,436,438,439,440,441,463,466,486,487,515,517,545,548,565,627,644,710,721,722,723,789,791,792 t:94,96,98,136,138,140,175,217,427,430,459,462,511,541,544,623,706,785,804,806,808,866,868,869,870,942,971,1020,1021,1055,1058,1060,1062,1068,1070,1072,1074,1076,1078,1080,1082,1084,1086,1092,1094,1096,1097,1223,1225,1247,1249 l:95,137,338,340,342,344,370,372,376,414,415,416,417,419,446,447,448,449,451,492,493,520,522,523,524,525,568,570,571,599,601,647,649 o:177,180,214,215,264,290,334,336,337,339,341,343,346,348,366,368,369,371,373,375,378,380,410,411,429,432,442,443,461,464,488,489,513,516,518,519,543,546,567,625,646,708,724,725,787,790,801,802,871,872,883,885,887,890,944,945,947,949,969,972,1022,1023,1053,1054,1056,1098,1099,1100,1137,1139,1149,1151,1153,1155,1157,1159,1161,1163,1173,1175,1221,1224,1226,1227,1245,1248,1250,1251 b:418,420,421,423,454,576,578,579,580,581,582,583,584,586,588,606,608,609,610,611,612,613,614,616,618,654,655,657,665,667,670,684,685,687,695,697,700,726,728,733,749,763,779,786,803,805,807,810,862,864,865,867,889,891,892,914,922,940,941,943,973,974,975,976,978,980,982,988,990,992,995,996,997,998,999,1000,1004,1006,1012,1014,1016,1017,1018,1019,1057,1059,1061,1064,1066,1067,1069,1071,1073,1081,1083,1085,1088,1090,1091,1093,1095,1143,1145,1167,1169 k:498,500,501,503,527,529,531,534,660,690,744,774,815,816,818,826,827,828,845,846,848,856,857,858,897,899,900,901,902,903,904,905,927,929,930,931,932,933,934,935 w:656,658,659,661,663,666,668,686,688,689,691,693,696,698,735,747,765,777,813,814,829,830,843,844,859,860,895,896,898,906,907,908,925,926,928,936,937,938,979,981,983,1009,1011,1013 q:737,738,739,740,767,768,769,770,824,854 m:994,1002,1075,1077,1079'
+  M_DELTA[2]='b:576,578,579,580,581,582,583,584,586,588,606,608,609,610,611,612,613,614,616,618,655,656,657,658,659,660,661,662,663,664,665,666,667,668,685,686,687,688,689,690,691,692,693,694,695,696,697,698,734,736,738,740,742,744,746,748,750,764,766,768,770,772,774,776,778,780,815,816,817,818,819,820,821,822,823,824,825,826,827,828,845,846,847,848,849,850,851,852,853,854,855,856,857,858,899,901,903,929,931,933 k:654,670,684,700,733,749,763,779'
+  M_DELTA[3]=''
+  M_DELTA[4]='b:643 t:707'
+  M_DELTA[5]='k:578,608,654,659,660,684,689,690,733,734,744,763,764,774,815,818,845,848 w:584,614,665,668,695,698,747,748,777,778,824,825,854,855 q:655,656,685,686,742,772'
+  M_DELTA[6]='w:580,610,656,657,686,687,735,736,765,766,817,820,847,850 k:586,616,658,667,670,688,697,700,744,749,750,774,779,780,826,827,856,857 q:661,662,691,692,746,776'
+  M_DELTA[7]='k:417,419,425,446,448,450,452,658,659,660,688,689,690,744,774 b:418,420,447,449,451,995,997,999 d:560 m:916,918'
+  M_DELTA[8]='k:417,419,425,446,448,450,452,658,659,660,688,689,690,744,774 b:418,420,447,449,451,995,997,999 d:560,638 m:916,918'
+  M_DELTA[9]='k:417,419,425,446,448,450,452,658,659,660,688,689,690,744,774 b:418,420,447,449,451,995,997,999 d:560,638,720 m:916,918'
+  M_DELTA[10]='h:707,708,787,868,869,946,947,1024,1025 b:788,790 g:880,960 f:1035,1110 o:1099,1101,1103 v:1100,1178,1179,1180 r:1102,1181,1182,1184 s:1104,1185,1186,1188 d:1105,1183'
+  M_DELTA[11]='h:707,708,787,869,870,948,949,1027,1107 b:788,790 g:879,958,959 f:1028,1109 d:1104 o:1106,1108 v:1183,1184,1261,1263 r:1185,1186,1265,1267 s:1187,1188,1190,1269,1271'
+  M_DELTA[12]='h:707,708,787,869,870,949,950,1029,1030 b:788,790 g:880,957,1032 f:1027,1105 o:1107,1109,1111 v:1108,1186,1187,1188 r:1110,1189,1190,1192 s:1112,1191,1193,1194,1196'
+  M_DELTA[13]='h:707,708,787,869,870,951,952 b:788,790 g:880,950,1031 f:1026 o:1032,1034,1036 v:1111,1112,1189,1191 r:1113,1114,1193,1195 s:1115,1116,1118,1197,1199 d:1117'
+  M_DELTA[14]='h:707,708,787,869,870,951,952,1031 b:788,790 g:949,954,1027 o:1032,1034,1036 d:1038,1116 v:1111,1112,1189,1191 r:1113,1114,1193,1195 s:1115,1118,1197,1199'
+  M_DELTA[15]='h:707,708,787,869,870,949,950,1029,1030 b:788,790 g:872,948 f:1039 o:1107,1109,1111 v:1108,1186,1187,1188 r:1110,1189,1190,1192 s:1112,1191,1193,1194,1196 d:1114,1115'
+  M_DELTA[16]='h:707,708,787,869,870,948,1027,1028,1107 b:788,790 g:949 f:960,1038 o:1104,1106,1108 d:1113,1188 v:1183,1184,1261,1263 r:1185,1186,1265,1267 s:1187,1190,1269,1271'
+  M_DELTA[17]='h:707,708,787,868,869,946,947,1024,1025 b:788,790 g:959 f:1036,1037 o:1099,1101,1103 v:1100,1178,1179,1180 r:1102,1181,1182,1184 s:1104,1183,1185,1186,1188 d:1106,1187'
+  M_DELTA[18]='t:93,96,97,135,138,139,348,380,429,432,462,544,706,787,803,805,807,865,867,869,892,942,976,1018,1019,1057,1059,1061,1067,1069,1071,1073,1075,1077,1079,1081,1083,1085,1091,1093,1095,1144,1146,1168,1170 o:98,136,179,182,212,213,258,260,262,264,290,292,294,296,332,333,335,345,347,350,364,365,367,377,379,382,410,431,434,440,441,464,488,515,517,546,646,708,723,789,801,804,806,808,866,868,870,871,890,944,971,1021,1053,1055,1058,1060,1062,1068,1070,1072,1074,1076,1078,1080,1082,1084,1086,1092,1094,1096,1097,1099,1142,1143,1145,1148,1166,1167,1169,1172,1223,1225,1247,1249 .:100,134,181,184,210,211,254,256,257,259,261,266,268,286,288,291,293,295,298,300,330,331,349,352,362,363,381,384,408,433,436,438,439,466,486,548,644,710,721,791,1141,1147,1165,1171 l:338,340,341,343,370,372,375,414,415,446,447,492,520,522,523,568,570 b:418,420,421,423,449,451,454,576,578,579,581,583,586,588,606,608,609,611,613,616,618,654,670,684,700,724,726,728,786,788,810,862,864,891,914,922,940,973,975,978,980,982,988,990,992,994,995,997,999,1002,1004,1006,1012,1014,1016,1017,1064,1066,1088,1090 k:422,424,448,450,452,497,499,533,659,689,744,774,815,818,826,827,845,848,856,857,899,901,903,929,931,933 w:580,582,584,610,612,614,656,657,665,668,686,687,695,698,813,829,843,859,895,897,900,902,904,905,907,925,927,930,932,934,935,937 q:737,739,767,769,823,853 m:993,996,998,1000,1001'
+  M_DELTA[19]='q:154,155,156,158,235'
+  M_DELTA[20]='t:13,15,17,55,57,59,268,300,349,352,381,463,545,707,710,723,725,727,785,787,812,861,896,938,939,977,979,981,987,989,991,993,995,997,999,1001,1003,1005,1011,1013,1015,1064,1066,1088,1090 .:14,60,95,97,100,134,135,137,181,211,722,792,803,805,807,865,867,869,889,892,942,943,974,976,1018,1020,1057,1059,1061,1067,1069,1071,1073,1075,1077,1079,1081,1083,1085,1091,1093,1095,1141,1144,1146,1147,1165,1168,1170,1171 o:18,56,99,102,132,133,178,180,182,183,209,212,214,216,252,253,255,265,267,270,284,285,287,297,299,302,329,351,354,360,361,383,407,435,437,465,485,547,642,643,709,712,724,726,728,786,788,790,809,863,891,894,940,941,975,978,980,982,988,990,992,994,996,998,1000,1002,1004,1006,1012,1014,1016,1017,1062,1063,1065,1068,1086,1087,1089,1092,1143,1145,1167,1169 q:154,155,156,158,235,578,580,608,610,743,773 l:254,256,257,259,261,263,286,288,289,291,295,331,362,363,409,439,487 b:262,264,266,293,296,298,336,337,339,347,350,369,371,379,413,418,420,421,423,431,433,436,438,444,445,447,449,451,454,461,491,519,521,543,567,569,644,645,705,708,734,750,764,780,816,818,826,828,846,848,856,858,899,901,903,914,922,929,931,933 k:342,344,368,370,372,417,419,453,579,581,583,586,609,611,613,616,655,658,660,667,685,688,690,697,744,774 w:500,502,504,530,532,534,575,577,585,587,605,607,615,617,653,669,683,699,736,748,766,778,817,820,822,824,825,847,850,852,854,855 m:913,916,918,920,921'
+  M_DELTA[21]='t:13,15,17,55,57,59,268,300,349,352,381,463,545,707,710,723,725,727,785,787,812,861,896,938,939,977,979,981,987,989,991,993,995,997,999,1001,1003,1005,1011,1013,1015,1064,1066,1088,1090 .:14,60,95,97,100,134,135,137,181,211,722,792,803,805,807,865,867,869,889,892,942,943,974,976,1018,1020,1057,1059,1061,1067,1069,1071,1073,1075,1077,1079,1081,1083,1085,1091,1093,1095,1141,1144,1146,1147,1165,1168,1170,1171 o:18,56,99,102,132,133,178,180,182,183,209,212,214,216,252,253,255,265,267,270,284,285,287,297,299,302,329,351,354,360,361,383,407,435,437,465,485,547,642,643,709,712,724,726,728,786,788,790,809,863,891,894,940,941,975,978,980,982,988,990,992,994,996,998,1000,1002,1004,1006,1012,1014,1016,1017,1062,1063,1065,1068,1086,1087,1089,1092,1143,1145,1167,1169 l:254,256,257,259,261,263,286,288,289,291,295,331,362,363,409,439,487 b:262,264,266,293,296,298,336,337,339,347,350,369,371,379,413,418,420,421,423,431,433,436,438,444,445,447,449,451,454,461,491,519,521,543,567,569,644,645,705,708,734,750,764,780,816,818,826,828,846,848,856,858,899,901,903,914,922,929,931,933 k:342,344,368,370,372,417,419,453,579,581,583,586,609,611,613,616,655,658,660,667,685,688,690,697,744,774 w:500,502,504,530,532,534,575,577,585,587,605,607,615,617,653,669,683,699,736,748,766,778,817,820,822,824,825,847,850,852,854,855 q:578,580,608,610,743,773 m:913,916,918,920,921'
+  M_DELTA[22]='k:425,445,452 b:451,995,997,999 m:916,918'
+  M_DELTA[23]='k:346,366,419 b:420,995,997 m:916,918,991'
+  M_DELTA[24]='h:787,788,867,948,949,1026,1027,1104,1105 m:916,918,920 b:995,997,999 o:1179,1181,1183 v:1180,1258,1259,1260 r:1182,1261,1262,1264 s:1184,1265,1266,1268'
+  M_DELTA[25]='b:638,717,718 l:639,640,719'
+  M_DELTA[26]='b:638,717,718 l:640,719,720'
+  M_DELTA[27]='.:10,11,12,14,38,39,40,42,65,68,88,89,114,116,118,119,122,136,137,138,139,142,144,162,163,164,165,173,175,176,178,184,185,186,187,195,197,198,200,212,213,229,231,232,233,234,235,251,254,263,305,313,359,505 t:62,64,66,90,92,94,115,143,225,228,247,250,301,356,407,409,436,440,442,446,448 l:63,91,170,172,192,194,218,220,240,242,268,269,287,288,289,290,291,318,319,367,369 o:120,140,166,167,169,171,174,188,189,191,193,196,214,215,227,230,236,237,249,252,265,283,285,303,315,357,365,368,370,408,410,411,423,426,456,457,489,495,497,503 k:219,221,223,241,243,245,328,350,373,374,376,378,381,382,395,396,398,400,403,404,427,429,431,449,451,453 b:222,224,244,246,270,271,273,275,277,278,280,292,293,295,297,299,300,302,331,341,353,386,388,390,392,434,435,437,439,441,443,445,483,485 w:272,274,276,294,296,298,321,329,343,351,371,372,383,384,393,394,405,406,425,428,430,432,433,447,450,452,454,455 q:324,346,380,402 m:438,444,491,493'
+  M_DELTA[28]='b:220,222,224,242,244,246,269,270,271,272,273,274,275,276,277,278,291,292,293,294,295,296,297,298,299,300,322,324,326,328,330,332,342,344,346,348,350,352,377,379,380,381,395,397,398,399,400 k:268,280,290,302,319,331,341,353 t:320,354,373,375,378,401,403 o:376,402'
+  M_DELTA[29]=''
+  M_DELTA[30]='b:263'
+  M_DELTA[31]='k:268,269,272,290,291,294,319,320,328,341,342,350,373,395 q:270,292,326,348 w:275,278,297,300,329,330,351,352,379,401'
+  M_DELTA[32]='w:270,271,292,293,321,322,343,344,375,397 k:272,277,280,294,299,302,328,331,332,350,353,354,381,403 q:274,296,330,352'
+  M_DELTA[33]='k:188,190,192,272,294,328,350 b:189,191,386,392,439,441 d:208 q:271,293 m:388,390'
+  M_DELTA[34]='k:188,190,192,272,294,328,350 b:189,191,386,392,439,441 d:208,258 q:271,293 m:388,390'
+  M_DELTA[35]='k:188,190,192,272,294,328,350 b:189,191,386,392,439,441 d:208,258,312 q:271,293 m:388,390'
+  M_DELTA[36]='h:202,253,254,305,306,356,404,405 b:357 f:408,466 g:416 v:452,502,503,504 o:453,455 r:454,505,506,508 s:456,509,510,512 d:458,507'
+  M_DELTA[37]='h:202,253,254,305,306,358,406,407 b:357 f:408,459 g:416,467 o:453,455,457 v:454,504,505,506 r:456,508,510 s:458,509,511,512,514 d:507'
+  M_DELTA[38]='h:202,253,254,305,306,358,410 b:357 g:409,467 o:457,461 f:458,459 r:460,511,512,514 s:462,513,515,516,518 v:508,509,510'
+  M_DELTA[39]='h:202,253,254,305,306,358 b:357 g:409,410 f:458 o:459,461,463 v:460,510,511,512 r:462,513,514,516 s:464,515,517,518,520'
+  M_DELTA[40]='h:202,253,254,305,306,358,409 b:357 g:360,410,459 v:460,510,511,512 o:461,463 r:462,513,514,516 d:464 s:515,517,518,520'
+  M_DELTA[41]='h:202,253,254,305,306,358,409,410 b:357 g:411,459 o:457,461 v:458,508,509,510 r:460,511,512,514 s:462,513,516,518 d:464,515'
+  M_DELTA[42]='h:202,253,254,305,306,358,406,407 b:357 g:410 o:453,455 v:454,504,505,506 r:456,507,508,510 d:457,515 s:458,509,511,512,514 f:465'
+  M_DELTA[43]='h:202,253,254,305,306,356,404,405 b:357 v:452,502,503,504 o:453,455 r:454,505,506,508 s:456,507,509,510,512 d:457,458 f:465,466'
+  M_DELTA[44]='t:61,64,65,89,92,93,174,196,227,250,356,358,435,439,441,445,447,450,484,486,502,504 o:66,90,116,118,120,138,140,142,164,165,173,176,186,187,195,198,214,229,232,234,235,252,314,315,357,360,367,369,372,406,407,409,425,430,436,438,444,446,448,455,482,483,485,488,500,501,503,506 .:68,88,114,115,117,122,136,137,141,144,162,163,175,178,184,185,197,200,212,231,233,254,313,359,481,487,499,505 l:167,169,171,189,191,193,218,219,240,241,268,287,289,316,318 k:168,170,172,190,192,194,272,294,328,350,373,376,378,380,381,395,398,400,402,403 b:220,222,224,242,244,246,269,277,280,290,291,299,302,384,386,388,390,392,394,432,434 w:270,271,273,275,278,292,293,295,297,300,371,374,382,383,393,396,404,405,427,429,431,449,451,453 q:323,345,379,401 m:437,440,442,443'
+  M_DELTA[45]='b:388,390,437,443'
+  M_DELTA[46]='q:98,99,100,102,151 b:388,390,437,443'
+  M_DELTA[47]='t:9,11,13,37,39,41,122,144,175,197,251,306,383,393,395,398,432,434,450,452 .:10,42,63,65,89,91,313,316,318,356,358,359,371,374,376,402,404,405,429,435,437,439,441,443,445,447,481,484,486,487,499,502,504,505 o:14,38,64,66,67,86,87,90,112,113,121,124,134,135,143,146,161,177,180,182,183,199,211,253,262,308,315,317,320,354,355,357,373,378,384,394,396,400,403,430,431,433,436,448,449,454,483,485,501,503 q:98,99,100,102,151,271,293,327,349 l:114,115,117,119,136,137,139,141,163,167,184,185,189,213,264 k:116,118,120,138,140,142,220,222,224,242,244,246,269,272,277,291,294,299,328,350 b:168,169,171,173,176,178,190,191,193,195,217,231,233,236,238,239,249,332,342,380,381,386,392 w:218,219,221,223,226,240,241,243,245,248,267,279,289,301,322,330,344,352,375,377,379,397,399,401 m:385,388,390,391'
+  M_DELTA[48]='t:9,11,13,37,39,41,122,144,175,197,251,306,383,393,395,398,432,434,450,452 .:10,42,63,65,89,91,313,316,318,356,358,359,371,374,376,402,404,405,429,435,437,439,441,443,445,447,481,484,486,487,499,502,504,505 o:14,38,64,66,67,86,87,90,112,113,121,124,134,135,143,146,161,177,180,182,183,199,211,253,262,308,315,317,320,354,355,357,373,378,384,394,396,400,403,430,431,433,436,448,449,454,483,485,501,503 l:114,115,117,119,136,137,139,141,163,167,184,185,189,213,264 k:116,118,120,138,140,142,220,222,224,242,244,246,269,272,277,291,294,299,328,350 b:168,169,171,173,176,178,190,191,193,195,217,231,233,236,238,239,249,332,342,380,381,386,392 w:218,219,221,223,226,240,241,243,245,248,267,279,289,301,322,330,344,352,375,377,379,397,399,401 q:271,293,327,349 m:385,388,390,391'
+  M_DELTA[49]='b:167,191,386,392,439,441 k:168,187,192 m:388,390'
+  M_DELTA[50]='k:120,136,168,192 b:167,171,191,386,392,439,441 m:388,390,437,443'
+  M_DELTA[51]='h:254,305,306,357,358,408,456,457 m:388,390 b:437,439,441,443 v:502,504 r:506,508 o:507 s:510,512'
+  M_DELTA[52]='b:258,309,310 l:259,260,311'
+  M_DELTA[53]='b:258,309,310 l:260,311,312'
+  M_DELTA[54]='.:7,10,20,21,34,36,37,39,40,42,44,45,46,47,50,52,59,60,61,69,71,79,81,82 t:35,49,110,137 o:38,48 b:62,63,75,76,77,78,88,96,100,115,117,118,119,120,121,122,123,125,126,127,129,130,131,132,133,134,135,136 l:64,74 q:89,103 k:90,91,92,104,105,106 m:124,128'
+  M_DELTA[55]='b:61,63,75,77 k:66,80'
+  M_DELTA[56]=''
+  M_DELTA[57]='b:58'
+  M_DELTA[58]='q:59,73 k:60,61,74,75 b:63,64,77,78'
+  M_DELTA[59]='b:61,62,75,76 q:63,77 k:65,66,79,80'
+  M_DELTA[60]='k:35,37,39,46,48,50 d:55 b:96,125 m:98'
+  M_DELTA[61]='k:35,37,39,46,48,50 d:55,81 b:96,125 m:98'
+  M_DELTA[62]='k:35,37,39,46,48,50 d:55,81,111 b:96,125 m:98'
+  M_DELTA[63]='h:84,108,109 d:110 r:133,135,138'
+  M_DELTA[64]='h:84,108 d:109 r:133,135,138'
+  M_DELTA[65]='d:82 h:84,110,111 r:135,137,140'
+  M_DELTA[66]='h:84,111 d:110 r:135,137,140'
+  M_DELTA[67]='h:84,110 f:111 r:135,137,140'
+  M_DELTA[68]='f:84 h:110,111 r:135,137,140'
+  M_DELTA[69]='h:84,108,109 f:112 r:133,135,138'
+  M_DELTA[70]='h:84,108,109 f:111 r:133,135,138'
+  M_DELTA[71]='.:34,35,39,42,44,45,49,52,59,81 b:36,46,61,75,77,88,96,100,117,119,121,125,129,131,133,135 o:37,47 q:62,76 l:63,73 k:89,91,103,105 t:110,120,124,128,130,134 m:123,126,127'
+  M_DELTA[72]='b:123,127'
+  M_DELTA[73]='q:50,51,52,54,79 b:123,127'
+  M_DELTA[74]='.:7,21,87,90,108,109,119,122,123,125,127,129,132,133 b:8,10,12,18,20,22,32,33,41,43,46,62,64,76,78,96,100 o:9,19 q:34,48,50,51,52,54,79 l:35,45 k:36,61,75 t:92,94,102,104,106 m:95,98,99'
+  M_DELTA[75]='.:7,21,87,90,108,109,119,122,123,125,127,129,132,133 b:8,10,12,18,20,22,32,33,41,43,46,51,62,64,76,78,96,100 o:9,19 q:34,48 l:35,45 k:36,50,61,75 t:54,92,94,102,104,106 m:95,98,99'
+  M_DELTA[76]='k:36,37,39,45,47,50 b:96,125 m:98'
+  M_DELTA[77]='k:36,37,39,45,47,50 b:96,125 m:98,123,129'
+  M_DELTA[78]='m:98 h:112,137 b:123,125,127 r:134,136,138'
+  M_DELTA[79]='b:54,81,82 l:55,56,83'
+  M_DELTA[80]='b:54,81,82 l:56,83,84'
+  M_DELTA[81]='.:2,3,4,9,10,12,13,17,18,19,20,23 b:14,15,21,24'
+  M_DELTA[82]='b:15,21'
+  M_DELTA[83]=''
+  M_DELTA[84]='k:19 b:21'
+  M_DELTA[85]='b:15 k:17'
+  M_DELTA[86]='t:6 d:11'
+  M_DELTA[87]='t:6 d:10,11'
+  M_DELTA[88]='t:6 d:10,11,24'
+  M_DELTA[89]='t:16'
+  M_DELTA[90]='t:18'
+  M_DELTA[91]='t:20'
+  M_DELTA[92]='t:22'
+  M_DELTA[93]='b:14,15,21,24 k:16,22 .:17,19'
+  M_DELTA[94]='m:18,20'
+  M_DELTA[95]='q:6,7,8,10,19 m:18,20'
+  M_DELTA[96]='b:1,11,15,21 k:4 q:6,7,8,10,19 .:13,16,18,20,22,23 m:17'
+  M_DELTA[97]='b:1,6,8,11,15,21 k:4,10 .:13,16,18,20,22,23 m:17,19'
+  M_DELTA[98]='q:15,21 m:18,20'
+  M_DELTA[99]='k:4,10 q:15,21 m:16,17,19,22'
+  M_DELTA[100]='l:12 b:21'
+  M_DELTA[101]='b:21 l:23'
+}
+# --------------------------------------------------------------- mascot --
+# One foreground instance; frames are derived from the wall-clock
+# sample exposed by zsh/datetime. No timer, worker, sleeps or input reads here.
+typeset -A M_WIDTH=(showcase 40 large 26 compact 14 inline 6)
+typeset -A M_HEIGHT=(showcase 16 large 10 compact 5 inline 2) M_CACHE
+typeset -a M_LINES
+M_STATE=idle M_SIZE=compact M_VISIBLE=0 M_LAST=0 M_ROW=0 M_COL=0 M_COMPOSE=0
+float M_STARTED=0 M_PAINTED=0
+mascot_enabled() {
+  (( ${TUI_MASCOT:-0} && MASCOT && ! NO_MASCOT_OPT && ! JSON )) &&
+    [[ -t 1 && ! -v CI && $TERM != dumb && ${MACLEAN_NO_MASCOT:-0} != 1 ]]
+}
+mascot_animated() {
+  mascot_enabled && (( M_VISIBLE )) && [[ $ANIMATION == full && $NO_ANIMATION_OPT == 0 && ${MACLEAN_NO_ANIMATION:-0} != 1 ]]
+}
+mascot_state() {
+  [[ $1 == (startup|idle|scanning|analyzing|cleaning|waiting|processing|success|warning|error|cancellation|exit) ]] || return 1
+  if [[ $M_STATE != $1 ]]; then M_STATE=$1; M_STARTED=$EPOCHREALTIME; M_LAST=0; fi
+  return 0
+}
+mascot_size() {
+  local sz=$1
+  if [[ $sz == auto ]]; then
+    sz=compact
+    (( W >= 42 && H >= 28 )) && sz=showcase
+    [[ $sz == compact ]] && (( W >= 28 && H >= 22 )) && sz=large
+  fi
+  [[ -n ${M_WIDTH[$sz]} ]] || return 1
+  M_SIZE=$sz M_W=$M_WIDTH[$sz] M_H=$M_HEIGHT[$sz]
+  return 0
+}
+mascot_frame() {
+  REPLY=1
+  [[ $ANIMATION == full && $NO_ANIMATION_OPT == 0 && ${MACLEAN_NO_ANIMATION:-0} != 1 ]] || return 0
+  local elapsed=$(( EPOCHREALTIME - M_STARTED ))
+  local step=0.1
+  [[ $M_STATE == (idle|waiting|warning|error) ]] && step=0.4
+  local -i tick=$(( elapsed / step ))
+  REPLY=$(( tick % 8 + 1 ))
+}
+mascot_bitmap() { # size state pose -> paired vertical roles in REPLY
+  mascot_data
+  local sz=$1 st=$2 f=$3 group role index
+  local -a poses indexes
+  [[ -n ${M_WIDTH[$sz]} && -n ${M_POSES[$sz/$st]} && $f == [1-8] ]] || return 1
+  M_W=$M_WIDTH[$sz] M_H=$M_HEIGHT[$sz]
+  poses=(${=M_POSES[$sz/$st]})
+  REPLY=$M_BASE[$sz]
+  for group in ${=M_DELTA[$poses[f]]}; do
+    role=${group%%:*}; indexes=("${(@s:,:)${group#*:}}")
+    for index in $indexes; do REPLY[index]=$role; done
+  done
+  return 0
+}
+mascot_palette() {
+  local -a roles=(o b t l k w q m h r d f g s v)
+  local -a rgb indexed basic
+  if [[ $theme == dark ]]; then
+    rgb=('65;143;137' '183;229;205' '92;178;164' '222;245;224'
+      '9;55;60' '241;248;232' '255;255;255' '9;55;60'
+      '158;145;123' '220;213;183' '255;255;255' '150;150;150' '65;65;65' '180;158;110' '246;231;179')
+    indexed=(66 152 73 194 23 230 231 23 138 187 231 245 238 137 223)
+    basic=(36 92 36 97 30 97 97 30 33 37 97 37 90 33 97)
+  else
+    rgb=('27;103;99' '154;209;184' '60;143;131' '212;235;211'
+      '9;55;60' '249;252;241' '255;255;255' '9;55;60'
+      '99;84;68' '119;112;89' '49;90;85' '107;133;124' '185;195;190' '95;79;45' '163;145;94')
+    indexed=(23 115 66 194 23 230 231 23 59 101 23 66 250 58 137)
+    basic=(36 32 36 37 30 97 97 30 33 30 30 36 37 33 33)
+  fi
+  integer i
+  for i in {1..15}; do
+    case $color in
+      truecolor) fg[$roles[i]]=$'\e[38;2;'$rgb[i]m; bgink[$roles[i]]=$'\e[48;2;'$rgb[i]m;;
+      256) fg[$roles[i]]=$'\e[38;5;'$indexed[i]m; bgink[$roles[i]]=$'\e[48;5;'$indexed[i]m;;
+      16)
+        fg[$roles[i]]=$'\e['$basic[i]m
+        bgink[$roles[i]]=$'\e['$((basic[i]+10))m;;
+      mono) fg[$roles[i]]=''; bgink[$roles[i]]='';;
+    esac
+  done
+  fg[.]=$'\e[39m' bgink[.]=$'\e[49m'
+}
+mascot_ascii() {
+  local sz=$1 st=$2
+  integer f=$3
+  local eyes='| |' dust=' ' handle='\'
+  [[ $st == idle && $f -ge 7 ]] && eyes='- -'
+  [[ $st == warning ]] && eyes='o o'
+  [[ $st == error ]] && eyes='? ?'
+  [[ $st == analyzing ]] && eyes='^ o'
+  [[ $st == scanning && $gaze[f] -lt 0 ]] && eyes=': |'
+  [[ $st == scanning && $gaze[f] -gt 0 ]] && eyes='| :'
+  [[ $st == cleaning ]] && { dust=+; (( f%2 )) && handle='/'; (( f>4 )) && dust=.; }
+  if [[ $sz == (showcase|large) ]]; then
+    lines=('   `                    ' '     __    __           '
+      '    /  \__/  \          ' '   /          \         '
+      "  |    $eyes     |        " '  |     \_/    |__      '
+      "  |            /  $handle     " "   \___/  \___/    $handle $dust   "
+      '      |    |     /###   ' '     _|    |_     ///   ')
+  else
+    lines=(' /\ /\      ' "| $eyes|_    " ' \_u_/  \   '
+      "  | |   #$dust  " ' _| |_ /##  ')
+  fi
+  while (( ${#lines} < H )); do lines+=("${(pl:W:: :)}"); done
+  tops=() bottoms=()
+  local line map ch
+  for line in $lines; do
+    # Pad/clip by display cells (ASCII only); source literals stay readable.
+    line=${(r:W:: :)line}
+    map=''
+    for ch in ${(s::)line}; do
+      case $ch in ' ') map+=.;; '#'|'/'|'\\') map+=r;; '.'|'+') map+=d;; *) map+=o;; esac
+    done
+    tops+=("$map") bottoms+=("${(pl:W::.:)}")
+  done
+  for ((i=1; i<=${#lines}; i++)); do lines[i]=${(r:W:: :)lines[i]}; done
+  # Idle breath is a one-row shoulder change without moving the box.
+  if [[ $st == idle && $f -ge 3 && $f -le 5 && $sz == large ]]; then
+    line='      __  __'; lines[2]=${(r:W:: :)line}
+  fi
+}
+
+mascot_render() { # lazy render cache, keyed by accessibility and palette
+  local sz=$1 st=$2 f=$3 theme=${MASCOT_THEME:-auto} color=16
+  [[ $theme == auto ]] && { theme=dark; [[ ${COLORFGBG##*;} == (7|15) ]] && theme=light; }
+  if [[ $COLORTERM == (truecolor|24bit) ]]; then color=truecolor
+  elif zmodload zsh/terminfo 2>/dev/null && (( ${terminfo[colors]:-0} >= 256 )); then color=256; fi
+  [[ -v NO_COLOR || $PLAIN == 1 ]] && color=mono
+  local key=$sz/$st/$f/$theme/$color/${UI_ASCII:-0}
+  M_W=$M_WIDTH[$sz] M_H=$M_HEIGHT[$sz]
+  if [[ -n ${M_CACHE[$key]} ]]; then M_LINES=("${(@f)M_CACHE[$key]}"); return 0; fi
+  local -A fg bgink
+  mascot_palette
+  local raster row a b aa bb ch code previous reset='' eyes
+  local -a lines tops bottoms gaze=(-1 -1 0 1 1 1 0 -1)
+  local W=$M_W H=$M_H i x y
+  M_LINES=()
+  if (( ${UI_ASCII:-0} )); then
+    if [[ $sz == inline ]]; then lines=('o    o' 'M:..:M')
+    else mascot_ascii $sz $st $f; fi
+    # Preserve the silhouette, with concerned/uncertain faces in ASCII too.
+    if [[ $sz == inline && $st == (error|warning|analyzing) ]]; then
+      case $st in
+        warning) lines=(' /  \ ' 'M:o-oM') ;;
+        error) lines=(' /  \ ' 'M:?-?M') ;;
+        analyzing) lines=(' ^    ' 'M:^.oM') ;;
+      esac
+    elif [[ $st == warning ]]; then
+      lines=("${(@)lines//u/-}")
+    elif [[ $st == error ]]; then
+      lines=("${(@)lines//u/^}")
+    fi
+    M_LINES=("${lines[@]}")
+  else
+    mascot_bitmap $sz $st $f || return 1
+    raster=$REPLY
+    [[ $color != mono ]] && reset=$'\e[0m'
+    for ((y=0; y<M_H; y++)); do
+      row='' previous=''
+      for ((x=0; x<M_W; x++)); do
+        i=$(( (y*M_W+x)*2+1 )); a=$raster[i] b=$raster[i+1] aa=$a bb=$b
+        if [[ $color == mono ]]; then
+          [[ $aa == (k|m) ]] && aa=.
+          [[ $bb == (k|m) ]] && bb=.
+        fi
+        if [[ $aa == . && $bb == . ]]; then ch=' '
+        elif [[ $aa == . ]]; then ch=▄
+        elif [[ $bb == . ]]; then ch=▀
+        elif [[ $aa == $bb || $color == mono ]]; then ch=█
+        else ch=▀; fi
+        code=''
+        if [[ $color != mono ]]; then
+          if [[ $a == . ]]; then code="${fg[$b]}${bgink[.]}"
+          elif [[ $b == . || $a == $b ]]; then code="${fg[$a]}${bgink[.]}"
+          else code="${fg[$a]}${bgink[$b]}"; fi
+          [[ $code != $previous ]] && { row+=$code; previous=$code; }
+        fi
+        row+=$ch
+      done
+      M_LINES+=("$row$reset")
+    done
+  fi
+  M_CACHE[$key]="${(F)M_LINES}"
+}
+mascot_draw() { # drawable area coordinates (1-based), composed by paint
+  mascot_enabled || return 0
+  (( $1 > 0 && $2 > 0 && $1 + M_HEIGHT[$M_SIZE] - 1 <= H && $2 + M_WIDTH[$M_SIZE] - 1 <= W )) || return 0
+  M_ROW=$1 M_COL=$2 M_VISIBLE=1 M_COMPOSE=1
+  mascot_frame; M_LAST=$REPLY
+  mascot_render $M_SIZE $M_STATE $M_LAST
+}
+mascot_tick() {
+  mascot_animated || return 0
+  (( UI_RESIZED )) && { mascot_off; return 0; }
+  # Throttle independently of input/worker loops, which may run faster than 10 Hz.
+  (( EPOCHREALTIME - M_PAINTED >= 0.1 )) || return 0
+  mascot_frame
+  (( REPLY != M_LAST )) || return 0
+  M_LAST=$REPLY M_PAINTED=$EPOCHREALTIME
+  mascot_render $M_SIZE $M_STATE $M_LAST
+  local i output=''
+  for ((i=1; i<=M_H; i++)); do
+    output+=$'\e['"$((M_ROW+i-1+${Y0:-0}));$((M_COL+${X0:-0}))H${M_LINES[i]}"
+  done
+  print -rn -- "$output"
+}
+mascot_off() { M_VISIBLE=0 M_COMPOSE=0; }
+mascot_corner() { # Hide if any content would be covered; no layout or hitbox changes.
+  mascot_enabled || return 0
+  (( W >= 90 && LY_BODY >= 5 )) || return 0
+  local line plain i
+  for i in {1..5}; do
+    line=${BODY[i]}; plain=${line//$'\e'\[[0-9;]#m/}; plain=${plain%%[ ]#}
+    (( ${(m)#plain} <= W - 18 )) || return 0
+  done
+  mascot_state $1; mascot_size compact; mascot_draw 3 $(( W - 15 ))
+}
+mascot_mark() { # Lower row for status; optional full mark for scrollback.
+  local -a M_LINES
+  local M_W M_H
+  REPLY=''
+  mascot_enabled || return 0
+  mascot_render inline $1 1
+  REPLY="${M_LINES[2]} "
+  [[ ${2:-} == full ]] && REPLY="${M_LINES[1]}"$'\n'"  ${M_LINES[2]} "
+}
+mascot_result() {
+  local text='Cleanup complete.'
+  if (( ${CLEAN_FAILURES:-0} )); then mascot_state error; text='Cleanup finished with failures.'
+  else mascot_state success; fi
+  (( DRY || DEMO )) && text='Preview complete.'
+  mascot_mark $M_STATE full
+  [[ -n $REPLY ]] && print -r -- "  $REPLY$text"
+  return 0
+}
+mascot_cancel() {
+  mascot_state cancellation
+  mascot_mark cancellation full
+  [[ -n $REPLY ]] && print -r -- "  ${REPLY}Stopped."
+  return 0
+}
+mascot_exit() {
+  local -a M_LINES
+  local M_W M_H
+  mascot_enabled || return 0
+  mascot_render inline exit 1
+  print -r -- "${M_LINES[1]}"
+  print -r -- "${M_LINES[2]}${1:+ $1}"
 }
 
 # ------------------------------------------------------------ input/paint --
@@ -4978,6 +5442,8 @@ mouse_read() {
 # for the next read instead of being swallowed.
 read_key() {
   local k c1 c2 ch seq n
+  local -a wait_args
+  local poll_started=$EPOCHREALTIME
   while true; do
     KEY=
     if (( UI_MOUSE_DISCARD )); then
@@ -4986,9 +5452,18 @@ read_key() {
       return
     fi
     if (( UI_RESIZED )); then mouse_clear; UI_RESIZED=0; KEY=resize; return; fi
+    wait_args=()
+    if mascot_animated; then wait_args=(-t 0.1)
+    elif (( ${UI_POLL:-0} )); then wait_args=(-t ${UI_POLL_TIMEOUT:-1}); fi
     if [[ -n ${UI_PENDING:-} ]]; then k=$UI_PENDING; UI_PENDING=
-    elif ! read -ru 0 -k 1 -t ${UI_POLL_TIMEOUT:-1} k; then
-      (( ${UI_POLL:-0} )) && { KEY=tick; return; }
+    elif ! read -ru 0 -k 1 "${wait_args[@]}" k; then
+      (( UI_RESIZED )) && continue
+      mascot_tick
+      if (( ${UI_POLL:-0} )); then
+        if (( EPOCHREALTIME - poll_started >= ${UI_POLL_TIMEOUT:-1} )); then KEY=tick; return; fi
+        continue
+      fi
+      mascot_animated && continue
       local old_width=${OUTER_W:-$W} old_height=${OUTER_H:-$H}
       screen_size
       if (( old_width != ${OUTER_W:-$W} || old_height != ${OUTER_H:-$H} )); then mouse_clear; KEY=resize; return; fi
@@ -5055,6 +5530,18 @@ paint() {
   for line in "${(@)argv[1,H]}"; do out+=("$pad$line"); done
   while (( ${#out} < H + ${Y0:-0} )); do out+=("$pad"); done
   for (( k=0; k<${Y0:-0}; k++ )); do out+=(" "); done
+  if (( M_COMPOSE )) && mascot_enabled; then
+    local row plain used gap
+    for ((k=1; k<=M_H; k++)); do
+      row=$(( M_ROW+k-1+${Y0:-0} ))
+      out[row]=${out[row]%%( |$'\e'\[[0-9\;]#m)#}$N
+      plain=${out[row]//$'\e'\[[0-9;]#m/}; used=${(m)#plain}
+      gap=$(( x0+M_COL-1-used ))
+      if (( gap < 0 )); then mascot_off; break; fi
+      out[row]+="${(pl:gap:: :)}${M_LINES[k]}"
+    done
+    M_COMPOSE=0
+  else mascot_off; fi
   print -rn -- $'\e[H'"${(pj:\e[K\n:)out}"$'\e[K\e[J'
 }
 
@@ -5105,6 +5592,7 @@ tui_drain_input() {
 }
 
 tui_restore() {
+  mascot_off
   mouse_clear; UI_MOUSE_DISCARD=0; UI_PENDING=
   if (( UI_ENTERED )); then
     UI_ENTERED=0
@@ -5230,7 +5718,7 @@ tui_loading_render() {
   shell_begin || return 0
   UI_RESIZED=0
   local roots r ps=$LD_STEP s tip line plain
-  local area=$(( H - 2 - LY_FOOT_GAP )) block_w=0 indent top k
+  local area=$(( H - 2 - LY_FOOT_GAP )) block_w=0 indent top k mascot_h=0 mascot_w=0
   local -a out block
   local full_w=$W
   local -a rl
@@ -5274,6 +5762,21 @@ tui_loading_render() {
     wrap_text $W 0 "$tip"
     for s in "${WRAP[@]}"; do body_text "$D" "$s"; done
   fi
+  if mascot_enabled; then
+    if (( LD_TICK == 1 )); then mascot_state startup
+    elif (( LD_STEP <= 2 )); then mascot_state scanning
+    else mascot_state analyzing; fi
+    local available=$(( area - ${#BODY} - 1 )) sz=compact
+    (( available >= 10 && full_w >= 28 )) && sz=large
+    (( available >= 16 && full_w >= 42 )) && sz=showcase
+    if (( available >= 5 )); then
+      mascot_size $sz; mascot_h=$M_H mascot_w=$M_W
+      local -a reserve
+      for (( k=0; k<=mascot_h; k++ )); do reserve+=(""); done
+      BODY=("${reserve[@]}" "${BODY[@]}")
+      block_w=$mascot_w
+    fi
+  fi
   block=("${BODY[@]}")
   for line in "${block[@]}"; do
     plain=${line//$'\e'\[[0-9;]#m/}
@@ -5294,6 +5797,7 @@ tui_loading_render() {
   out+=("${(pl:indent:: :)}${B}q${N} Quit")
   mouse_hit $(( indent + 1 )) $H $(( indent + 6 )) $H q
   local UI_MOUSE_FRAME=1
+  (( mascot_h )) && mascot_draw $(( top+1 )) $(( (W-mascot_w)/2+1 ))
   paint "${out[@]}"
 }
 
@@ -5358,7 +5862,7 @@ tui_key() {  # one key on the current screen
     [1-6]) tui_go $KEY ;;
     '?') help_overlay ;;
     p) tui_profile; (( QUIT )) || SCREEN=2 ;;
-    d) DRY=$(( 1 - DRY )); settings_options; (( DRY )) && say "$Y" 'Dry run is on. Nothing will be changed.' || say "" 'Dry run is off.' ;;
+    d) DRY=$(( 1 - DRY )); settings_options; (( DRY )) && say warning 'Dry run is on. Nothing will be changed.' || say "" 'Dry run is off.' ;;
     n) sel_clear; say "" 'Selection cleared.' ;;
     a) sel_all_safe; SCREEN=2 ;;
     x) tui_review ;;
@@ -5406,7 +5910,8 @@ tui_loop() {
 
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
-  local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
+  local TUI_MASCOT=1 CLEAN_RESULT= CLEAN_FAILURES=0
+  local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= MSG_EXPRESSION= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
   local FB_SETTING= FB_CUR=1 FB_HIDDEN=0 FB_QUERY= FB_FILTER=0 FB_REPLACE= FB_DIRTY=0
   local -a FB_ROOTS FB_ROWS FB_DEPTH FB_PARENTS
   local -A FB_CHILDREN FB_LOADED FB_OPEN FB_CAN FB_NOTE FB_MORE FB_COUNT
@@ -5425,9 +5930,9 @@ cmd_picker() {
   [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
-  trap 'measure_stop; tui_stop_load_worker; tui_restore; exit 130' INT
-  trap 'measure_stop; tui_stop_load_worker; tui_restore; exit 143' TERM
-  trap 'measure_stop; tui_stop_load_worker; tui_restore; exit 129' HUP
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 130' INT
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 143' TERM
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 129' HUP
   trap 'UI_RESIZED=1' WINCH
   while true; do
     RUN=0 QUIT=0
@@ -5438,7 +5943,9 @@ cmd_picker() {
       if (( RAN )); then
         P_SELECTED=() PROF_SEL=()
         SCREEN=2 CUR=1 OFF=0
-        (( DRY )) && say "$Y" 'Dry run: nothing was changed.' || say "$G" 'Done. Measured again.'
+        if (( DRY )); then say warning 'Dry run: nothing was changed.'
+        elif [[ $CLEAN_RESULT == error ]]; then say error 'Cleanup finished with failures. Measured again.'
+        else say "$G" 'Done. Measured again.'; fi
       fi
       if [[ $CMD == setup ]] || { (( ! DEMO && ! SETUP_DONE )) && [[ $CMD != pick && ! -e $SETTINGS_FILE && ! -e $CONFIG_FILE ]]; }; then
         setup_start
@@ -5450,11 +5957,14 @@ cmd_picker() {
     (( RUN )) || break
     RAN=1
     tui_run
-    [[ $TUI_ANSWER == [qQ]* ]] && return 0
+    [[ $TUI_ANSWER == [qQ]* ]] && { mascot_exit; return 0; }
+    CLEAN_RESULT=$M_STATE
     load_title='Measuring again after cleanup'
     FRESH=1
   done
-  (( RAN )) || print "  Nothing changed."
+  if (( RAN )); then mascot_exit
+  elif mascot_enabled; then mascot_exit 'Nothing changed.'
+  else print "  Nothing changed."; fi
   return 0
 }
 

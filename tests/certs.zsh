@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Fixture tests for maclean certs and the profiles-stale target. They run with
 # a throwaway HOME and fake security, openssl and codesign binaries, so no
 # keychain is read and nothing on your Mac is touched.   Usage: zsh tests/certs.zsh

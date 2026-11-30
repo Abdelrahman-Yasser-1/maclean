@@ -1,6 +1,7 @@
 # Records docs/demo.gif. Run from the repository root:  vhs docs/demo.tape
 # Source demo-env.sh to isolate project fixtures and history.
 # MACLEAN_DEMO=1 shows made-up cache sizes and cleans nothing.
+# The default companion animates on Overview; typed cleanup prompts never tick.
 
 Output docs/demo.gif
 

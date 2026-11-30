@@ -17,7 +17,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dashboard import Terminal, ROOT, FRAME_END
+from dashboard import Terminal, ROOT
 
 
 FIND_SHIM = r'''
@@ -190,11 +190,7 @@ class FullScanTests(unittest.TestCase):
 
     def exchange(self, terminal, data):
         terminal.send(data)
-        screen = terminal.frame()
-        while FRAME_END in terminal.pending or terminal.read(.1):
-            if FRAME_END in terminal.pending:
-                screen = terminal.frame()
-        return screen
+        return terminal.settle(quiet=0.1)
 
     def projects(self, terminal):
         terminal.settle()
