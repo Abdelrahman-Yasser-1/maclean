@@ -32,7 +32,8 @@ class SettingsTests(unittest.TestCase):
         opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/open-args"\n')
         opener.chmod(0o755)
         self.env = dict(HOME=str(self.home), PATH=f'{tools}:/usr/bin:/bin:/usr/sbin:/sbin',
-                        NO_COLOR='1', LC_ALL='en_US.UTF-8', MACLEAN_OPEN=str(opener))
+                        NO_COLOR='1', LC_ALL='en_US.UTF-8', MACLEAN_OPEN=str(opener),
+                        MACLEAN_NO_ANIMATION='1')
         self.file = self.config / 'settings.zsh'
 
     def focus_setting(self, t, name):

@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Process visibility covers the invoking user's live processes before reporting
-# clear. Other users' processes and zombies cannot be inspected like the user's
-# own projects, so they are ignored; a surviving user process without a cwd is
-# still unknown and blocks cleanup.
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
+# Process visibility: the user's own live processes must be visible in lsof before
+# reporting clear. Other users' processes and zombies need not be visible, but any
+# cwd lsof does report (any user) counts. A surviving own process without a cwd is unknown.
 emulate -R zsh
 setopt extended_glob null_glob
 root=${0:A:h:h}

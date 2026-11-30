@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Footer credit placement, fallback, styling and safe mouse dispatch.
 emulate -R zsh
 setopt pipefail

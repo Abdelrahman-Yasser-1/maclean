@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Public About output, link dispatch, clipboard and compatibility in a temporary HOME.
 emulate -R zsh
 setopt pipefail

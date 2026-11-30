@@ -4,6 +4,7 @@ Only HOME fixtures are eligible for deletion. ps/lsof snapshots are the sole
 test doubles: sandbox process inspection is restricted and host activity is
 nondeterministic. Git, stat, traversal, cleanup, and terminal approval are real.
 """
+import sys as _sys, pathlib as _pl; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import sandbox  # noqa: E402  stand-ins for tools that act on the whole Mac
 import errno
 import fcntl
 import json
@@ -82,7 +83,8 @@ class ProcessTerminal:
         if self.process.poll() is None:
             raise AssertionError(f"Process did not exit: {self.text}")
         while self.read(0):
-            pass
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Output did not go quiet after exit: {self.text}")
         return self.process.returncode
 
     def close(self):
@@ -106,6 +108,7 @@ class ProjectCleanTests(unittest.TestCase):
         self.env = {
             "HOME": str(self.home), "PATH": f"{self.tools}:/usr/bin:/bin:/usr/sbin:/sbin",
             "TERM": "xterm-256color", "NO_COLOR": "1", "LC_ALL": "en_US.UTF-8",
+            "MACLEAN_NO_ANIMATION": "1",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
             "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",

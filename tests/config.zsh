@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Real CLI, isolated home: no UI or cleanup touches the user's files.
 emulate -R zsh
 setopt errexit pipe_fail
@@ -48,7 +49,10 @@ expect 14 "$BIN" config get age_days
 python3 -I - "$TMPD/list.json" <<'PY'
 import json, sys
 x=json.load(open(sys.argv[1])); assert x['schema']==1
-rows={r['name']:r for r in x['settings']}; assert len(rows)==13
+rows={r['name']:r for r in x['settings']}; assert len(rows)==16
+assert rows['mascot']['value']=='on'
+assert rows['animation']['value']=='full'
+assert rows['theme']['value']=='auto'
 assert rows['age_days']['value']==14 and rows['age_days']['source']=='settings.zsh'
 assert rows['age_days']['default']==30
 PY
@@ -104,7 +108,7 @@ expect 60 "$BIN" config get age_days
 print 'config CLI: passed'
 print '# boundary fixtures' > "$CFG/settings.zsh"
 # Boundaries and units for every scalar; malformed data cannot execute zsh.
-for spec in 'dry_run:on:off' 'age_days:1:3650' 'cache_minutes:0:1440' 'min_leftover_mb:0:102400' 'cert_warn_days:1:365' 'scan_depth:1:20' 'project_inactive_days:0:3650' 'mouse:on:off' 'symbols:auto:ascii' 'schedule_profile:ios:light'; do
+for spec in 'dry_run:on:off' 'age_days:1:3650' 'cache_minutes:0:1440' 'min_leftover_mb:0:102400' 'cert_warn_days:1:365' 'scan_depth:1:20' 'project_inactive_days:0:3650' 'mouse:on:off' 'mascot:on:off' 'animation:full:reduced' 'theme:auto:light' 'symbols:auto:ascii' 'schedule_profile:ios:light'; do
   parts=("${(@s.:.)spec}")
   "$BIN" config set "$parts[1]" "$parts[2]" >/dev/null
   expect "$parts[2]" "$BIN" config get "$parts[1]"
@@ -116,6 +120,8 @@ for spec in 'age_days:3651' 'cache_minutes:1441' 'min_leftover_mb:102401' 'cert_
   reject 'whole number' "$BIN" config set "$parts[1]" "$parts[2]"
 done
 reject 'on or off' "$BIN" config set mouse maybe
+reject 'full, reduced or off' "$BIN" config set animation fast
+reject 'auto, dark or light' "$BIN" config set theme bright
 reject 'auto or ascii' "$BIN" config set symbols emoji
 reject 'one of' "$BIN" config set schedule_profile absent
 # A removed directory can still be removed from a managed list.

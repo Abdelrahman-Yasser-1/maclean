@@ -106,7 +106,7 @@ class CertificateScreenTests(unittest.TestCase):
         self.stale = profile("Old Notes", "11111111-AAAA-BBBB-CCCC-000000000001", now - 400 * DAY, now - 10 * DAY)
         self.live = profile("Live Notes", "22222222-AAAA-BBBB-CCCC-000000000002", now - 10 * DAY, now + 300 * DAY)
         self.env = dict(HOME=str(self.home), PATH=f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin",
-                        LC_ALL="en_US.UTF-8", FIX=str(self.fix),
+                        LC_ALL="en_US.UTF-8", FIX=str(self.fix), MACLEAN_NO_ANIMATION="1",
                         MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
                         MACLEAN_CODESIGN=str(tools / "codesign"))
 
