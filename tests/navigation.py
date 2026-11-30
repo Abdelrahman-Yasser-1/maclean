@@ -94,7 +94,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(current_tab(screen), "Certificates")
 
     def test_missing_project_folder_is_a_hint_not_a_scan_failure(self):
-        terminal = term(self, 100, roots_fixture("NoSuchProjects"))
+        terminal = term(self, 104, roots_fixture("NoSuchProjects"))  # 100 inner columns after margins
         screen = terminal.settle()
         line = row(screen, "No ~/NoSuchProjects folder")
         self.assertTrue(line, screen)

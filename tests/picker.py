@@ -11,7 +11,7 @@ from dashboard import Terminal, current_tab, TIMEOUT
 
 
 def selected(screen):
-    match = re.search(r"(\d+) selected", screen.splitlines()[-1])
+    match = re.search(r"(\d+) selected", screen.splitlines()[-2])
     return int(match[1]) if match else 0
 
 
@@ -32,7 +32,7 @@ class PickerTests(unittest.TestCase):
         terminal = Terminal(self, 80, ["pick", "--dry-run"], no_color=True)
         screen = terminal.settle()
         self.assertEqual(current_tab(screen), "Clean up")
-        self.assertIn("DRY RUN", screen.splitlines()[0])
+        self.assertIn("DRY RUN", screen.splitlines()[1])
 
         self.assertEqual(selected(terminal.press(b" ")), 1)
         self.assertIn("Search:", terminal.press(b"/"))

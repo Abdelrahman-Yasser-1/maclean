@@ -63,7 +63,7 @@ class CleanUpProjectTests(clean.ProjectCleanTests):
         screen = self.open_projects(terminal)
         self.assertIn("Reinstall later", screen)
         screen = terminal.press(b" ")
-        self.assertRegex(screen.splitlines()[-1], r"1 selected")
+        self.assertRegex(screen.splitlines()[-2], r"1 selected")
         review = terminal.press(b"\r")
         self.assertIn("Separate approval (node_modules)", review)
         self.assertIn("type DELETE", review)
@@ -79,7 +79,7 @@ class CleanUpProjectTests(clean.ProjectCleanTests):
         self.assertIn("project-dependencies", self.history())
         terminal.send(b"\n")
         screen = terminal.until(lambda s: current_tab(s) == "Clean up")
-        self.assertNotRegex(screen.splitlines()[-1], r"\d+ selected")
+        self.assertNotRegex(screen.splitlines()[-2], r"\d+ selected")
         terminal.send(b"q")
         self.assertEqual(terminal.wait(), 0)
 

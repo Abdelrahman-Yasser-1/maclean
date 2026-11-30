@@ -77,6 +77,7 @@ PROJECT_SCAN_MAX_DEPTH=6
 PROJECT_INACTIVE_DAYS=60
 PROJECT_PROTECTED_PATHS=()
 AGE_DAYS=30                  # "not used in N days" for the age-based targets
+GROW_WINDOW=1               # ask supporting terminals to grow small windows
 UI_MOUSE=1                  # set to 0 to keep native terminal mouse behavior
 UI_ICONS=auto                # set to ascii for plain terminal glyphs
 CACHE_TTL=600                # reuse measured sizes for this many seconds
@@ -224,6 +225,7 @@ scan_depth|PROJECT_SCAN_MAX_DEPTH|int|1|20|6|How many folders deep to look for n
 project_inactive_days|PROJECT_INACTIVE_DAYS|int|0|3650|60|Projects changed more recently keep their node_modules|Unused for|node_modules|14 30 60 90 180
 protected_path|PROJECT_PROTECTED_PATHS|list||||node_modules in these folders are never removed|Protected folders|node_modules|
 cert_warn_days|CERT_WARN_DAYS|int|1|365|30|Warn this long before a certificate or profile expires|Warn before expiry|Certificates|7 14 30 60
+grow_window|GROW_WINDOW|bool|||on|Ask the terminal to enlarge the window to 100×30 when it's smaller|Grow small windows|Display|
 mouse|UI_MOUSE|bool|||on|Click rows, tabs and key hints|Mouse|Display|
 symbols|UI_ICONS|choice|||auto|ASCII is for terminals that can't show symbols|Symbols|Display|
 TABLE
@@ -237,7 +239,7 @@ settings_value() {  # public value in REPLY; lists separated by newlines
   else
     REPLY=${(P)var}
     case $name in
-      dry_run|mouse) (( REPLY )) && REPLY=on || REPLY=off ;;
+      dry_run|mouse|grow_window) (( REPLY )) && REPLY=on || REPLY=off ;;
       cache_minutes) REPLY=$(( REPLY / 60 )) ;;
       min_leftover_mb) REPLY=$(( REPLY / 1024 )) ;;
     esac
@@ -249,7 +251,7 @@ settings_assign() {  # validated public values -> application units
     if [[ -n $value ]]; then set -A "$var" "${(@f)value}"; else set -A "$var"; fi
   else
     case $name in
-      dry_run|mouse) [[ $value == on ]] && value=1 || value=0 ;;
+      dry_run|mouse|grow_window) [[ $value == on ]] && value=1 || value=0 ;;
       cache_minutes) value=$(( value * 60 )) ;;
       min_leftover_mb) value=$(( value * 1024 )) ;;
     esac
@@ -1549,7 +1551,7 @@ ui_layout() {
   LY_PANE=0; (( W >= 130 )) && LY_PANE=38
   LY_INFO=0; (( W >= 80 && H >= 20 && ! LY_PANE )) && LY_INFO=2
   LY_BODY=$(( H - 4 ))
-  LY_SMALL=0; (( W < 40 || H < 10 )) && LY_SMALL=1
+  LY_SMALL=0; (( ${OUTER_W:-$W} < 40 || ${OUTER_H:-$H} < 10 )) && LY_SMALL=1
   return 0
 }
 
@@ -1816,7 +1818,7 @@ shell_begin() {  # start a frame; returns 1 after painting the too-small notice
 
 shell_small() {
   local -a out; local line
-  wrap_text $(( W > 4 ? W - 2 : 2 )) 0 "Make the window bigger to use maclean (at least 40 x 10)."
+  wrap_text $(( W > 4 ? W - 2 : 2 )) 0 "Make the window bigger to use maclean. Make the window at least 40 × 10 (now ${OUTER_W:-$W} × ${OUTER_H:-$H})."
   for line in "${WRAP[@]}"; do out+=(" $line"); done
   out+=("" " ${B}q${N} Quit")
   mouse_hit 2 ${#out} 7 ${#out} q
@@ -2745,10 +2747,10 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
         HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
     esac
     shell_paint
-    before_w=$W; before_h=$H
+    before_w=${OUTER_W:-$W}; before_h=${OUTER_H:-$H}
     read_key
     screen_size
-    (( W == before_w && H == before_h )) || continue
+    (( ${OUTER_W:-$W} == before_w && ${OUTER_H:-$H} == before_h )) || continue
     case $KEY in
       down|j|pgdn|mousewheeldown) (( last < ${#lines} )) && offset=$last ;;
       space) if [[ $mode != review ]] && (( ${PAGES_SELECT:-0} )); then PAGES_KEY=space; return 1; fi
@@ -3809,7 +3811,7 @@ settings_rows() {
       value=${(j:, :)shown}; [[ -n $value ]] || value=none
     fi
     case $name in
-      dry_run|mouse) [[ $value == on ]] && value=On || value=Off ;;
+      dry_run|mouse|grow_window) [[ $value == on ]] && value=On || value=Off ;;
       scan_depth) value+=" folders" ;;
       age_days|project_inactive_days) value+=" days" ;;
       cache_minutes) value+=" min" ;;
@@ -4410,14 +4412,14 @@ tui_run() {  # after the review's y: caches, then profiles, then the one project
 typeset -a UI_MOUSE_HITS
 UI_MOUSE_W=0 UI_MOUSE_H=0 UI_MOUSE_DISCARD=0
 mouse_clear() { UI_MOUSE_HITS=(); UI_MOUSE_W=0; UI_MOUSE_H=0; }
-mouse_frame_begin() { mouse_clear; UI_MOUSE_W=$W; UI_MOUSE_H=$H; }
+mouse_frame_begin() { mouse_clear; UI_MOUSE_W=${OUTER_W:-$W}; UI_MOUSE_H=${OUTER_H:-$H}; }
 mouse_hit() {
   [[ ${UI_MOUSE:-0} == 1 ]] || return 0
   local x1=$1 y1=$2 x2=$3 y2=$4 action=$5
   (( x1 >= 1 && y1 >= 1 && x2 <= W && y2 <= H && x1 <= x2 && y1 <= y2 )) || return 0
   # Destructive approval is always typed, even if a caller supplies a bad box.
   [[ $action == y || $action == Y ]] && return 0
-  UI_MOUSE_HITS+=("$x1 $y1 $x2 $y2 $action")
+  UI_MOUSE_HITS+=("$(( x1 + ${X0:-0} )) $(( y1 + ${Y0:-0} )) $(( x2 + ${X0:-0} )) $(( y2 + ${Y0:-0} )) $action")
 }
 
 # Consume a whole SGR packet before interpreting it. Both reads and buffers are
@@ -4444,15 +4446,15 @@ mouse_read() {
   [[ $packet =~ $pattern ]] || return 0
   local button=$((10#${match[1]})) x=$((10#${match[2]})) y=$((10#${match[3]}))
   (( button <= 255 && x >= 1 && x <= 32767 && y >= 1 && y <= 32767 )) || return 0
-  local before_w=$W before_h=$H
+  local before_w=${OUTER_W:-$W} before_h=${OUTER_H:-$H}
   screen_size
-  if (( UI_RESIZED || before_w != W || before_h != H || UI_MOUSE_W != W || UI_MOUSE_H != H )); then
+  if (( UI_RESIZED || before_w != ${OUTER_W:-$W} || before_h != ${OUTER_H:-$H} || UI_MOUSE_W != ${OUTER_W:-$W} || UI_MOUSE_H != ${OUTER_H:-$H} )); then
     mouse_clear
-    (( UI_RESIZED || before_w != W || before_h != H )) && KEY=resize
+    (( UI_RESIZED || before_w != ${OUTER_W:-$W} || before_h != ${OUTER_H:-$H} )) && KEY=resize
     UI_RESIZED=0
     return 0
   fi
-  (( x <= W && y <= H )) || return 0
+  (( x <= ${OUTER_W:-$W} && y <= ${OUTER_H:-$H} )) || return 0
   case $button in
     64) KEY=mousewheelup; return 0 ;;
     65) KEY=mousewheeldown; return 0 ;;
@@ -4487,9 +4489,9 @@ read_key() {
     if [[ -n ${UI_PENDING:-} ]]; then k=$UI_PENDING; UI_PENDING=
     elif ! read -ru 0 -k 1 -t ${UI_POLL_TIMEOUT:-1} k; then
       (( ${UI_POLL:-0} )) && { KEY=tick; return; }
-      local old_width=$W old_height=$H
+      local old_width=${OUTER_W:-$W} old_height=${OUTER_H:-$H}
       screen_size
-      if (( old_width != W || old_height != H )); then mouse_clear; KEY=resize; return; fi
+      if (( old_width != ${OUTER_W:-$W} || old_height != ${OUTER_H:-$H} )); then mouse_clear; KEY=resize; return; fi
       [[ -t 0 ]] || { KEY=q; return; }
       continue
     fi
@@ -4528,17 +4530,68 @@ read_key() {
   done
 }
 
+# W/H always describe the drawable area; terminal and mouse coordinates are outer.
+frame_area() {
+  OUTER_W=$W OUTER_H=$H
+  X0=2; (( OUTER_W < 60 )) && X0=1
+  Y0=1; (( OUTER_H < 16 )) && Y0=0
+  W=$(( OUTER_W - 2 * X0 )) H=$(( OUTER_H - 2 * Y0 ))
+  (( W < 1 )) && W=1
+  (( H < 1 )) && H=1
+  return 0
+}
 screen_size() {
   local -a s=(${=$(stty size <$TTY 2>/dev/null)})
   H=${s[1]:-0} W=${s[2]:-0}
   (( H > 0 )) || H=${LINES:-24}; (( W > 0 )) || W=${COLUMNS:-100}
+  frame_area
 }
 paint() {
   (( ${UI_MOUSE_FRAME:-0} )) || mouse_clear
-  print -rn -- $'\e[H'"${(pj:\e[K\n:)@}"$'\e[K\e[J'
+  local -a out
+  local line k x0=${X0:-0} pad
+  pad=${(pl:x0:: :)}
+  for (( k=0; k<${Y0:-0}; k++ )); do out+=(" "); done
+  for line in "${(@)argv[1,H]}"; do out+=("$pad$line"); done
+  while (( ${#out} < H + ${Y0:-0} )); do out+=("$pad"); done
+  for (( k=0; k<${Y0:-0}; k++ )); do out+=(" "); done
+  print -rn -- $'\e[H'"${(pj:\e[K\n:)out}"$'\e[K\e[J'
 }
 
-tui_restore() { mouse_clear; UI_MOUSE_DISCARD=0; UI_PENDING=; (( UI_ENTERED )) || return 0; UI_ENTERED=0; print -n -- $'\e[?1000l\e[?1006l\e[?25h'; tput rmcup 2>/dev/null; stty "$SAVED_STTY" 2>/dev/null <$TTY; }
+# All window operations pass through one byte-emission boundary.
+tui_window_size() { print -rn -- $'\e[8;'"$1;$2"t; }
+tui_grow_window() {
+  (( GROW_WINDOW )) && [[ ${MACLEAN_NO_RESIZE:-0} != 1 && -t 1 ]] || return 0
+  [[ -z $TMUX && -z $STY && $TERM != (screen*|tmux*) && $TERM_PROGRAM != vscode ]] || return 0
+  local -a size=(${=$(stty size < "$TTY" 2>/dev/null)})
+  local rows=${size[1]:-0} cols=${size[2]:-0} k
+  (( rows > 0 && cols > 0 && (rows < 30 || cols < 100) )) || return 0
+  WINDOW_OLD_H=$rows WINDOW_OLD_W=$cols
+  tui_window_size $(( rows > 30 ? rows : 30 )) $(( cols > 100 ? cols : 100 ))
+  for k in {1..10}; do
+    sleep 0.03
+    size=(${=$(stty size < "$TTY" 2>/dev/null)})
+    if (( ${size[1]:-0} >= rows && ${size[2]:-0} >= cols && (${size[1]:-0} > rows || ${size[2]:-0} > cols) )); then
+      WINDOW_GREW=1
+      break
+    fi
+  done
+  return 0
+}
+tui_restore() {
+  mouse_clear; UI_MOUSE_DISCARD=0; UI_PENDING=
+  if (( UI_ENTERED )); then
+    UI_ENTERED=0
+    print -n -- $'\e[?1000l\e[?1006l\e[?25h'
+    tput rmcup 2>/dev/null
+    stty "$SAVED_STTY" 2>/dev/null < "$TTY"
+  fi
+  if (( ${WINDOW_GREW:-0} )); then
+    WINDOW_GREW=0
+    [[ ${MACLEAN_NO_RESIZE:-0} == 1 ]] || tui_window_size $WINDOW_OLD_H $WINDOW_OLD_W
+  fi
+  return 0
+}
 
 tui_enter() {
   UI_ENTERED=1
@@ -4572,7 +4625,7 @@ tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and leave like 
   measure_stop; tui_restore; exit $1
 }
 
-tui_loading_poll() {  # only quit and mouse navigation to About survive loading
+tui_loading_poll() {  # loading drops every key except quit
   local ch c1 c2
   while true; do
     # An incomplete packet remains mouse input on the next tick. Do not wait
@@ -4593,7 +4646,6 @@ tui_loading_poll() {  # only quit and mouse navigation to About survive loading
         [[ $c2 == '<' ]] || continue
         mouse_read
         case $KEY in
-          screen:6) SCREEN=6 ;;
           q|Q) tui_load_quit 0 ;;
         esac ;;
     esac
@@ -4623,13 +4675,13 @@ tui_loading_row() {  # state(d|r|w) text [count]
     *) ui_icon step-wait; ic=$REPLY ist=$D tst=$D ;;
   esac
   ln_new
-  ln_put "" "  "; ln_put "$ist" "$ic"; ln_put "" "  "
+  ln_put "$ist" "$ic"; ln_put "" "  "
   if [[ -n $count ]]; then
-    ln_put "$tst" "$text"; ln_to 24
+    ln_put "$tst" "$text"; ln_to 22
     ln_put "" "$count"
-    n=$(( ${#LD_TOTAL} * 2 + 4 )); ln_to $(( 24 + n + 3 ))
+    n=$(( ${#LD_TOTAL} * 2 + 4 )); ln_to $(( 22 + n + 3 ))
     bw=$(( W - LNW - 2 )); (( bw > 20 )) && bw=20
-    if (( W >= 60 && bw >= 6 && LD_TOTAL > 0 )); then
+    if (( ${OUTER_W:-$W} >= 60 && bw >= 6 && LD_TOTAL > 0 )); then
       fill=$(( LD_DONE * bw / LD_TOTAL )); (( fill > bw )) && fill=$bw
       rest=$(( bw - fill ))
       ui_icon fill; track=${(pl:fill::$REPLY:)}
@@ -4645,22 +4697,26 @@ tui_loading_row() {  # state(d|r|w) text [count]
 tui_loading_render() {
   shell_begin || return 0
   UI_RESIZED=0
-  local roots r ps=$LD_STEP s tip
+  local roots r ps=$LD_STEP s tip line plain
+  local area=$(( H - 2 )) block_w=0 indent top k
+  local -a out block
+  local full_w=$W
   local -a rl
-  local -i gaps=1; (( LY_BODY < 12 )) && gaps=0
-  HINTS=(q 'q Quit') HINT_PIN=(q) STATUS_LEFT=' ' STATUS_STYLE=
+  # Bound the block width, then center its actual rendered width.
+  (( W > 72 )) && W=72
+  LNMAX=$W
   (( LD_TICK++ ))
-  (( gaps )) && BODY+=("")
-  body_text "$B" "  $LD_TITLE"
-  (( gaps )) && BODY+=("")
+  body_text "$B" "maclean $VERSION"
+  body_text "" "$LD_TITLE"
+  BODY+=("")
   if (( ps > 1 )); then tui_loading_row d "Found $LD_FOUND things maclean can clean"
   else tui_loading_row r 'Finding what maclean can clean'; fi
   if (( ps > 2 )); then tui_loading_row d 'Measured sizes' "$LD_TOTAL of $LD_TOTAL"
   elif (( ps == 2 )); then tui_loading_row r 'Measuring sizes' "$LD_DONE of $LD_TOTAL"
   else tui_loading_row w 'Measuring sizes'; fi
-  if (( ps == 2 && MEASURE_BIG_I > 0 )); then
+  if (( area >= 9 && ps == 2 && MEASURE_BIG_I > 0 )); then
     hum $MEASURE_BIG_KB
-    body_text "$D" "     Biggest so far: ${T_LABEL[MEASURE_BIG_I]}, $REPLY"
+    body_text "$D" "   Biggest so far: ${T_LABEL[MEASURE_BIG_I]}, $REPLY"
   fi
   for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; rl+=("$REPLY"); done
   roots=${(j:, :)rl}; [[ -n $roots ]] || roots='~/Projects'
@@ -4672,10 +4728,31 @@ tui_loading_render() {
   else tui_loading_row w 'Checking code signing certificates'; fi
   if (( LD_AGE > 0 && ps >= 2 )); then tip="Using sizes measured $(( LD_AGE / 60 + 1 )) min ago. Press r in the app to measure again."
   else tip="Sizes are remembered for $(( CACHE_TTL / 60 )) minutes, so next time this is instant."; fi
-  (( gaps )) && BODY+=("")
-  wrap_text $(( W - 4 )) 0 "$tip"
-  for s in "${WRAP[@]}"; do body_text "$D" "  $s"; done
-  shell_paint
+  if (( area >= 12 )); then
+    BODY+=("")
+    wrap_text $W 0 "$tip"
+    for s in "${WRAP[@]}"; do body_text "$D" "$s"; done
+  fi
+  block=("${BODY[@]}")
+  for line in "${block[@]}"; do
+    plain=${line//$'\e'\[[0-9;]#m/}
+    ui_text "$plain"; (( ${(m)#REPLY} > block_w )) && block_w=${(m)#REPLY}
+  done
+  W=$full_w LNMAX=$full_w
+  indent=$(( (W - block_w) / 2 ))
+  top=$(( (area - ${#block}) / 2 )); (( top < 0 )) && top=0
+  for (( k=0; k<top; k++ )); do out+=(""); done
+  for line in "${block[@]}"; do out+=("${(pl:indent:: :)}$line"); done
+  while (( ${#out} < area )); do out+=(""); done
+  mouse_clear
+  shell_bottom_rule; out+=("$LN")
+  # Credit remains visible, but all loading mouse input except Quit is dropped.
+  mouse_clear; mouse_frame_begin
+  indent=$(( (W - 6) / 2 ))
+  out+=("${(pl:indent:: :)}${B}q${N} Quit")
+  mouse_hit $(( indent + 1 )) $H $(( indent + 6 )) $H q
+  local UI_MOUSE_FRAME=1
+  paint "${out[@]}"
 }
 
 tui_load() {  # title: the loading screen around every measurement; leaves targets, projects and certificates ready
@@ -4771,9 +4848,9 @@ tui_loop() {
     UI_POLL=0
     repaint=1
     if [[ $KEY == tick ]]; then
-      before_w=$W before_h=$H
+      before_w=${OUTER_W:-$W} before_h=${OUTER_H:-$H}
       screen_size
-      if (( W != before_w || H != before_h )); then mouse_clear; KEY=resize
+      if (( ${OUTER_W:-$W} != before_w || ${OUTER_H:-$H} != before_h )); then mouse_clear; KEY=resize
       else repaint=0; fi
     fi
     tui_key
@@ -4788,6 +4865,7 @@ cmd_picker() {
   local ABOUT_CUR=1 ABOUT_OFF=0 ABOUT_FOLLOW=1
   local P_FILTER=all P_SORT=size P_QUERY= OV_CUR=0 CERT_CUR=1 CERT_OFF=0 HIST_OFF=0 SET_CUR=1 CONFIRM_TEXT=
   local PROJECT_SCOPE= P_SCAN_ERROR= P_SCAN_WHY= CERTS_AT=0 DISK_TOTAL=0 DISK_FREE=0 FREE=0 MAXKB=1 LW=0 DEMO_SCHEDULE=0
+  local WINDOW_GREW=0 WINDOW_OLD_H=0 WINDOW_OLD_W=0
   local SAVED_STTY UI_ENTERED=0 UI_RESIZED=0 UI_ASCII=0 UI_PENDING= STATUS_LEFT= STATUS_STYLE=
   local -a P_COLLAPSED
   local load_title='Getting things ready'
@@ -4802,6 +4880,7 @@ cmd_picker() {
   trap 'UI_RESIZED=1' WINCH
   while true; do
     RUN=0 QUIT=0
+    tui_grow_window
     tui_enter || return 1
     {
       tui_load $load_title

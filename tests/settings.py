@@ -45,7 +45,7 @@ class SettingsTests(unittest.TestCase):
         t = self.start()
         self.assertIn('Saved.', t.press(b'\r'))
         t.press(b'j\r')
-        self.assertIn('Saved: age 14 days.', t.press(b'14\r').splitlines()[-1])
+        self.assertIn('Saved: age 14 days.', t.press(b'14\r').splitlines()[-2])
         self.assertIn('age_days = 14', self.file.read_text())
         # Folders to scan is row 7 (including automatic cleanup).
         t.press(b'jjjjj\r')
@@ -78,11 +78,11 @@ class SettingsTests(unittest.TestCase):
     def test_invalid_number_stays_in_editor_and_escape_cancels(self):
         t = self.start()
         t.press(b'j\r')
-        status = t.press(b'0\r').splitlines()[-1]
+        status = t.press(b'0\r').splitlines()[-2]
         self.assertIn('whole number', status)
         self.assertIn('enter Save', status)
         self.assertIn('esc Cancel', status)
-        status = t.press(b'\x7f14\r').splitlines()[-1]
+        status = t.press(b'\x7f14\r').splitlines()[-2]
         self.assertIn('Saved: age 14 days.', status)
         self.assertIn('x Reset', status)
         self.assertNotIn('enter Save', status)
@@ -104,14 +104,14 @@ class SettingsTests(unittest.TestCase):
         for keys in (b'\x1b[C', b'\r21\r'):
             screen = t.press(keys)
             for hint in ('x Reset', 'q Quit'):
-                self.assertIn(hint, screen.splitlines()[-1])
-            self.assertIn('Demo mode: not saved.', screen.splitlines()[-1])
+                self.assertIn(hint, screen.splitlines()[-2])
+            self.assertIn('Demo mode: not saved.', screen.splitlines()[-2])
         self.assertRegex(screen, r'Age for "not used" items\s+21 days')
         screen = t.press(b'x')
         self.assertRegex(screen, r'Age for "not used" items\s+30 days')
-        self.assertIn('Demo mode: not saved.', screen.splitlines()[-1])
+        self.assertIn('Demo mode: not saved.', screen.splitlines()[-2])
         self.assertIn('Demo mode: would open settings.zsh in your text editor.',
-                      t.press(b'e').splitlines()[-1])
+                      t.press(b'e').splitlines()[-2])
         self.assertFalse(self.file.exists())
         self.assertFalse((self.home / 'open-args').exists())
 
@@ -121,7 +121,7 @@ class SettingsTests(unittest.TestCase):
                 t = self.start(demo=True, width=width)
                 t.press(b'1a')
                 t.press(b'5j')
-                status = t.press(b'\r').splitlines()[-1]
+                status = t.press(b'\r').splitlines()[-2]
                 self.assertIn('18 selected', status)
                 self.assertIn('enter Save', status)
                 self.assertIn('esc Cancel', status)

@@ -29,6 +29,7 @@ maclean config edit --terminal      # VISUAL, EDITOR, or nano
 | `scan_depth` | `6` | Maximum project discovery depth; 1–20 |
 | `project_inactive_days` | `60` | Recent evidence blocks dependency cleanup; 0–3650 days |
 | `protected_path` | none | List of folders excluded from dependency cleanup |
+| `grow_window` | `on` | Ask the terminal to enlarge small interactive windows to 100 × 30; never shrink; restore on quit only after observed growth |
 | `mouse` | `on` | Mouse reporting; `on` / `off` |
 | `symbols` | `auto` | Automatic symbols or plain `ascii` |
 
@@ -104,4 +105,5 @@ See [extending.md](extending.md).
 | `ANDROID_HOME` or `ANDROID_SDK_ROOT` | Where the Android SDK is (default `~/Library/Android/sdk`) |
 | `XDG_CONFIG_HOME` | Moves `~/.config` |
 | `XDG_CACHE_HOME` | Moves the size cache (default `~/Library/Caches/maclean`) |
+| `MACLEAN_NO_RESIZE=1` | Never send window resize requests or restoration sequences, regardless of `grow_window`. |
 | `MACLEAN_DEMO=1` | Made-up sizes and leftovers, used to record the README GIF. Nothing is cleaned. |

@@ -14,6 +14,11 @@ CFG=$HOME/.config/maclean
 fail() { print -u2 -- "FAIL: $*"; exit 1; }
 expect() { local want=$1; shift; local got=$("$@"); [[ $got == $want ]] || fail "expected '$want', got '$got'"; }
 reject() { local want=$1; shift; local out code=0; out=$("$@" 2>&1) || code=$?; [[ $code == 1 && $out == *$want* ]] || fail "expected rejection ($want), got $code: $out"; }
+expect on "$BIN" config get grow_window
+expect 'Saved: grow_window = off' "$BIN" config set grow_window off
+expect off "$BIN" config get grow_window
+"$BIN" config reset grow_window >/dev/null
+expect on "$BIN" config get grow_window
 expect 30 "$BIN" config get age_days
 expect 'Saved: age_days = 14' "$BIN" config set age_days 14
 expect 14 "$BIN" config get age_days
@@ -38,7 +43,7 @@ expect 14 "$BIN" config get age_days
 python3 -I - "$TMPD/list.json" <<'PY'
 import json, sys
 x=json.load(open(sys.argv[1])); assert x['schema']==1
-rows={r['name']:r for r in x['settings']}; assert len(rows)==12
+rows={r['name']:r for r in x['settings']}; assert len(rows)==13
 assert rows['age_days']['value']==14 and rows['age_days']['source']=='settings.zsh'
 assert rows['age_days']['default']==30
 PY

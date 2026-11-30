@@ -60,7 +60,9 @@ class MouseTests(unittest.TestCase):
         return self.exchange(terminal, sgr(*self.point(screen, label, last)))
 
     def assert_selected(self, screen, count):
-        match = re.search(r"(\d+) selected", screen.splitlines()[-1])
+        # The bottom margin row is dropped below 16 rows, so the status bar
+        # is the last line there and the second to last everywhere else.
+        match = re.search(r"(\d+) selected", "\n".join(screen.splitlines()[-2:]))
         self.assertEqual(int(match[1]) if match else 0, count, screen)
 
     def assert_untouched(self, terminal):
@@ -107,11 +109,11 @@ class MouseTests(unittest.TestCase):
         self.quit(terminal)
 
     def test_narrow_tabs_and_status_hints_are_clickable(self):
-        terminal = self.terminal(width=50)
+        terminal = self.terminal(width=52)
         screen = self.click(terminal, terminal.frame(), "2 Clean")
         self.assertEqual(current_tab(screen), "Clean up")
         screen = self.click(terminal, screen, "Keys", last=True)
-        self.assertIn("Keys", screen.splitlines()[2])
+        self.assertIn("Keys", screen.splitlines()[3])
         screen = self.click(terminal, screen, "Close", last=True)
         self.assertEqual(current_tab(screen), "Clean up")
         screen = self.click(terminal, screen, "Review", last=True)
@@ -163,11 +165,11 @@ class MouseTests(unittest.TestCase):
         old_target = self.point(screen, "DerivedData (all projects)")
         old_review = self.point(screen, "Review", last=True)
         screen = self.exchange(terminal, b"?")
-        title = screen.splitlines()[2]
+        title = screen.splitlines()[3]
         self.assertIn("Keys", title)
         for point in (old_target, old_review):
             screen = self.exchange(terminal, sgr(*point) + b"\x1b[H")
-            self.assertEqual(screen.splitlines()[2], title)
+            self.assertEqual(screen.splitlines()[3], title)
             self.assertIsNone(terminal.process.poll())
         screen = self.exchange(terminal, b"\x1b")
         self.assert_selected(screen, 0)
@@ -209,7 +211,7 @@ class MouseTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 screen = self.exchange(terminal, payload + b"\x1b[H")
                 self.assertEqual(current_tab(screen), "Clean up")
-                self.assertIn("DRY RUN", screen.splitlines()[0])
+                self.assertIn("DRY RUN", screen.splitlines()[1])
                 self.assert_selected(screen, 1)
                 self.assert_untouched(terminal)
         screen = self.click(terminal, screen, "Review", last=True)
@@ -240,7 +242,7 @@ class MouseTests(unittest.TestCase):
         terminal = self.terminal(["pick"])
         screen = terminal.frame()
         screen = self.click(terminal, screen, "Details", last=True)
-        self.assertIn("DerivedData (all projects)", screen.splitlines()[2])
+        self.assertIn("DerivedData (all projects)", screen.splitlines()[3])
         self.assertIn("Runs", screen)
         screen = self.click(terminal, screen, "Back", last=True)
         self.assertEqual(current_tab(screen), "Clean up")
@@ -249,7 +251,7 @@ class MouseTests(unittest.TestCase):
         screen = self.click(terminal, screen, "web")
         self.assertEqual(current_tab(screen), "Clean up")
         self.assertIn("Added the web profile", screen)
-        self.assertRegex(screen.splitlines()[-1], r"[1-9]\d* selected|Added")
+        self.assertRegex(screen.splitlines()[-2], r"[1-9]\d* selected|Added")
         self.quit(terminal)
 
     def test_delayed_packet_tail_cannot_confirm_cleanup(self):
@@ -265,7 +267,7 @@ class MouseTests(unittest.TestCase):
         self.quit(terminal)
 
     def test_ui_mouse_zero_preserves_keyboard_fallback(self):
-        terminal = self.terminal(mouse=False, width=50)
+        terminal = self.terminal(mouse=False, width=52)
         screen = terminal.frame()
         self.assertNotIn(b"\x1b[?1000h", terminal.output)
         self.assertNotIn(b"\x1b[?1006h", terminal.output)

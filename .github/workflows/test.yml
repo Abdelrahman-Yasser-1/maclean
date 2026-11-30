@@ -26,6 +26,10 @@ jobs:
         run: python3 -IB tests/dashboard.py
       - name: Mouse packet fixtures
         run: zsh tests/mouse-parser.zsh
+      - name: Frame and padding tests
+        run: python3 -IB tests/frame.py
+      - name: Window resize lifecycle
+        run: python3 -IB tests/resize.py
       - name: Loading screen PTY tests
         run: python3 -IB tests/loading.py
       - name: Keyboard navigation PTY tests

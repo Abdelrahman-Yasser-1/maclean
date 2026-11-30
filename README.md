@@ -72,13 +72,19 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 
 The status bar shows the running total of your selection and the keys that matter there. About offers **enter Open**, **c Copy**, **? Keys**, **q Quit**. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
-maclean opens straight into the app and shows a loading screen with progress while it measures; press **q** to quit at any time.
+maclean opens with a centered loading block showing progress while it measures. Tabs, free space and selection totals appear after loading. Startup, refresh (`r`) and measurement after cleanup share this layout; while loading only **q** and **Ctrl-C** quit. The footer keeps the centered author credit. Small windows omit the tip first, then the biggest-item line.
+
+Every screen has two columns of side padding and an empty row above and below. Below 60 columns the side padding becomes one column; below 16 rows the empty rows disappear.
 
 **Enter** (or **x**) opens the review. It groups the selection into *Deletes data*, *Moves to Trash* and *Rebuilds on its own*, lists anything already covered under *Not included*, and accepts **y** only on its last page. A project's `node_modules` is cleaned after that, one project at a time, with a fresh check and a typed **DELETE**. Leftovers and profiles only move to the Trash. After a cleanup maclean measures again and returns to Clean up; press **q** at the prompt to quit instead.
 
 Under the **node_modules** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. node_modules folders that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.
 
-The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII glyphs. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 columns and wider, Clean up and Certificates show a details pane on the right.
+The **Grow small windows** Display setting (`grow_window`, on by default) asks the terminal to enlarge windows smaller than 100 × 30 on interactive start, without shrinking either dimension. maclean waits up to about 300 ms and restores the original size after leaving the alternate screen on quit only if growth was observed. Disable it with `maclean config set grow_window off` or `MACLEAN_NO_RESIZE=1`.
+
+Terminal.app supports this request. iTerm2 supports it unless “Disable session-initiated window resizing” is enabled; xterm, Kitty and WezTerm generally support it. Warp, Ghostty, VS Code, tmux, cmux and Alacritty may ignore it or lack support. Requests are skipped in VS Code and inside tmux/screen. Unsupported terminals continue at the current size, with a notice showing the required and current dimensions below the 40 × 10 minimum.
+
+The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII glyphs. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 inner columns and wider (134 terminal columns with padding), Clean up and Certificates show a details pane on the right.
 
 ### Keys
 

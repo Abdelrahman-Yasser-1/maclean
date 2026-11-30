@@ -40,7 +40,7 @@ def real_terminal(case, width, **kw):
         tool.chmod(0o755)
     env = dict(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="en_US.UTF-8",
                MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
-               MACLEAN_CODESIGN=str(tools / "codesign"))
+               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1")
     return Terminal(case, width, [], fixture=slow_fixture, no_color=True, home=home, env=env, **kw)
 
 
@@ -58,12 +58,12 @@ class LoadingTests(unittest.TestCase):
 
     def test_loading_screen_then_overview(self):
         terminal, screen = self.start()
-        self.assertEqual(current_tab(screen), "Overview")
+        self.assertIsNone(current_tab(screen))
         self.assertRegex(screen, r"Measuring sizes\s+\d+ of \d+")
         self.assertIn("Found", screen)
         self.assertIn("Looking for node_modules", screen)
         self.assertIn("Checking code signing certificates", screen)
-        self.assertIn("q Quit", screen.splitlines()[-1])
+        self.assertIn("q Quit", screen.splitlines()[-2])
         screen = terminal.until(lambda s: "You can free about" in s)
         self.assertEqual(current_tab(screen), "Overview")
         terminal.send(b"q")
@@ -98,7 +98,7 @@ class LoadingTests(unittest.TestCase):
             while dashboard.FRAME_END in terminal.pending:
                 screen = terminal.frame()
         self.assertEqual(current_tab(screen), "Overview")
-        self.assertNotIn("selected", screen.splitlines()[-1])
+        self.assertNotIn("selected", screen.splitlines()[-2])
         self.assertNotRegex(screen, r"(?i)review")
         self.assertFalse((terminal.home / "marker-one").exists())
         self.assertFalse((terminal.home / "marker-two").exists())
