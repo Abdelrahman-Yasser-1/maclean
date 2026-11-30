@@ -57,7 +57,8 @@ class SettingsTests(unittest.TestCase):
         t = self.start()
         self.assertIn('Saved.', t.press(b'\r'))
         t.press(b'j\r')
-        self.assertIn('Saved: age 14 days.', t.press(b'14\r').splitlines()[-2])
+        # Saving an age re-measures first ("Updating age-based sizes..."); wait for the result frame.
+        self.assertIn('Saved: age 14 days.', t.until(lambda s: 'Saved: age' in s.splitlines()[-2], b'14\r').splitlines()[-2])
         self.assertIn('age_days = 14', self.file.read_text())
         # Folders to scan is row 7 (including automatic cleanup).
         t.press(b'jjjjj\r')
@@ -94,7 +95,8 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('whole number', status)
         self.assertIn('enter Save', status)
         self.assertIn('esc Cancel', status)
-        status = t.press(b'\x7f14\r').splitlines()[-2]
+        # Saving an age re-measures first ("Updating age-based sizes..."); wait for the result frame.
+        status = t.until(lambda s: 'Saved: age' in s.splitlines()[-2], b'\x7f14\r').splitlines()[-2]
         self.assertIn('Saved: age 14 days.', status)
         self.assertIn('x Reset', status)
         self.assertNotIn('enter Save', status)
