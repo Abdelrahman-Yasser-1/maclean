@@ -115,7 +115,7 @@ The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain
 
 About links use the default browser, email app or phone app. In demo mode opening a link only reports what would open. About content scrolls in short windows.
 
-The mouse can click tabs, filter chips, rows (which also toggles them), "Worth a look" lines and key hints. Approval is never clickable: `y` and `DELETE` are always typed.
+Fast trackpad and mouse-wheel scrolling preserves every step while batching screen redraws; quitting drains queued mouse input before restoring the terminal. The mouse can click tabs, filter chips, rows (which also toggles them), "Worth a look" lines and key hints. Approval is never clickable: `y` and `DELETE` are always typed.
 
 ## What it cleans
 

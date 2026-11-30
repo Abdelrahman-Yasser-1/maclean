@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep fast trackpad scrolling responsive by batching redraws and using cached terminal dimensions for mouse packets.
+- Drain queued mouse input before restoring terminal echo on exit, including loading-screen quits and interrupts.
+- Separate the author credit from the actions/status row with a blank line on every screen; retain the compact layout below 16 terminal rows.
+
 - Fix the app freezing on "Looking for node_modules": the scan now runs in the background with progress (found, reading, measuring N of M), q and Ctrl-C work during it, node_modules sizes are measured in parallel, and the folder walk no longer starts a process per folder. The expensive per-project checks (open files, Git, recent use, hard links, disks) run when you select a project ("Not checked" until then); they still run again before anything is removed.
 - Center loading without tabs, free space or selection totals; retain the author credit and a centered Quit hint, with reduced detail in short windows.
 - Add shared frame padding and matching mouse offsets on every screen; reduce margins in small windows.

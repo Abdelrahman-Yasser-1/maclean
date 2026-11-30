@@ -19,9 +19,10 @@ T_KB=(1024); T_SEL=(1); MAXKB=1024
 build_rows
 check_credit() {
   local want=$1 box fields left right rule plain
-  rule=${frame[-2]}
+  rule=${frame[-3]}
+  expect "blank row separates credit and status" '[[ -z ${frame[-2]// /} ]]'
   plain=${rule//$'\e'\[[0-9;]#m/}
-  expect 'credit occupies second-to-last row in a full-height frame' '(( ${#frame} == H )) && [[ $plain == *"$want"* && ${frame[-1]} != *"$want"* ]]'
+  expect 'credit occupies third-to-last row in a full-height frame' '(( ${#frame} == H )) && [[ $plain == *"$want"* && ${frame[-1]} != *"$want"* ]]'
   left=${plain%%"$want"*}; right=${plain#*"$want"}
   left=${left// /}; right=${right// /}
   expect 'credit stays centered with at least four rule characters either side' '(( ${#left} >= 4 && ${#right} >= 4 && ${#left} - ${#right} <= 1 && ${#right} - ${#left} <= 1 ))'
@@ -29,9 +30,9 @@ check_credit() {
   local found=0
   for box in "${UI_MOUSE_HITS[@]}"; do
     fields=(${=box})
-    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
+    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 2 + Y0 )); then
       found=1
-      expect 'only credit text is clickable in the footer' '[[ ${plain[fields[1]-X0,fields[3]-X0]} == "$want" ]] && (( fields[4] == H - 1 + Y0 ))'
+      expect 'only credit text is clickable in the footer' '[[ ${plain[fields[1]-X0,fields[3]-X0]} == "$want" ]] && (( fields[4] == H - 2 + Y0 ))'
       UI_RESIZED=0; KEY=
       mouse_read <<< "0;${fields[1]};${fields[2]}M"
       expect 'credit mouse packet produces screen:6 only' '[[ $KEY == screen:6 ]]'
@@ -50,7 +51,7 @@ done
 LD_TITLE='Getting things ready' LD_STEP=2 LD_FOUND=1 LD_TOTAL=1 LD_DONE=0 LD_TICK=0
 MEASURE_BIG_I=0 LD_AGE=0
 tui_loading_render
-expect 'loading keeps credit and only a quit hitbox' '[[ ${frame[-2]} == *"$full"* && ${(F)UI_MOUSE_HITS} == *" q" && ${(F)UI_MOUSE_HITS} != *" screen:6"* ]]'
+expect 'loading keeps credit and only a quit hitbox' '[[ ${frame[-3]} == *"$full"* && ${(F)UI_MOUSE_HITS} == *" q" && ${(F)UI_MOUSE_HITS} != *" screen:6"* ]]'
 # Drive the real overlay renderers, returning through their ordinary close key.
 functions[saved_read_key]=$functions[read_key]
 read_key() { KEY=esc; }
@@ -68,7 +69,7 @@ read_key() {
   local box fields
   for box in "${UI_MOUSE_HITS[@]}"; do
     fields=(${=box})
-    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
+    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 2 + Y0 )); then
       mouse_read <<< "0;${fields[1]};${fields[2]}M"
       return
     fi
@@ -107,11 +108,11 @@ W=32; H=30; mouse_frame_begin; shell_bottom_rule
 expect 'too-narrow rule has neither credit nor its hitbox' '[[ $LN != *"Abdelrahman Yasser"* ]] && (( ${#UI_MOUSE_HITS} == 0 ))'
 # Unicode uses the same dim treatment as the top rule.
 width=100; UI_ASCII=0; unset NO_COLOR; ui_colors; tui_render
-expect 'credit shares the dim rule style' '[[ ${frame[-2]} == " $D"*"$full"*"$N" && ${frame[-2]} == *─* ]]'
+expect 'credit shares the dim rule style' '[[ ${frame[-3]} == " $D"*"$full"*"$N" && ${frame[-3]} == *─* ]]'
 # The visible credit is inert during loading; its packet never becomes a key.
 for box in "${UI_MOUSE_HITS[@]}"; do
   fields=(${=box})
-  if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
+  if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 2 + Y0 )); then
     credit_x=${fields[1]} credit_y=${fields[2]}
   fi
 done

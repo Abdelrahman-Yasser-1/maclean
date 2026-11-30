@@ -44,6 +44,8 @@ jobs:
         run: python3 -IB tests/loading.py
       - name: Keyboard navigation PTY tests
         run: python3 -IB tests/navigation.py
+      - name: Burst scrolling and clean quit regressions
+        run: python3 -IB tests/scroll.py
       - name: Mouse PTY tests
         run: python3 -IB tests/mouse.py
       - name: Project scan scope regressions
