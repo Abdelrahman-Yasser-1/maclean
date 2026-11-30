@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stand-in: maclean tests must never reach the real pod.
+exit 0

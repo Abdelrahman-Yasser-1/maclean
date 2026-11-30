@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Real engine fixtures. No UI, keychain access or cleanup; disposable HOME.
 emulate -R zsh
 setopt pipe_fail

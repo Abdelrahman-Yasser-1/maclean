@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Picker fixtures use the application's functions, with a scripted terminal.
 emulate -R zsh
 root=${0:A:h:h}

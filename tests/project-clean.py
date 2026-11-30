@@ -4,6 +4,7 @@ Only HOME fixtures are eligible for deletion. ps/lsof snapshots are the sole
 test doubles: sandbox process inspection is restricted and host activity is
 nondeterministic. Git, stat, traversal, cleanup, and terminal approval are real.
 """
+import sys as _sys, pathlib as _pl; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import sandbox  # noqa: E402  stand-ins for tools that act on the whole Mac
 import errno
 import fcntl
 import json

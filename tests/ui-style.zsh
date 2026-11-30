@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Rendering contracts: palette neutrality, glyph widths, row states, badges and
 # the hitboxes of the rendered shell (tabs, rows, chips, hints; never y).
 emulate -R zsh

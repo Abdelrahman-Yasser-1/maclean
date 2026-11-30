@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Startup precedence and loading frames, with a disposable HOME and no terminal.
 emulate -R zsh
 setopt pipe_fail

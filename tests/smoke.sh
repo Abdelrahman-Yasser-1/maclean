@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Smoke tests for maclean. They run against a throwaway HOME, so nothing on
 # your Mac is touched.   Usage: zsh tests/smoke.sh
 emulate -R zsh

@@ -10,6 +10,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Tests never reach tools that act on the whole Mac
+        run: zsh tests/sandbox-guard.zsh
       - name: Smoke tests
         run: MACLEAN_TEST_NETWORK=1 zsh tests/smoke.sh
       - name: Configuration CLI fixtures

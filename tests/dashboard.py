@@ -1,4 +1,5 @@
 """Interactive CLI regression tests. Run with python3 tests/dashboard.py."""
+import sys as _sys, pathlib as _pl; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import sandbox  # noqa: E402  stand-ins for tools that act on the whole Mac
 import errno
 import fcntl
 import os

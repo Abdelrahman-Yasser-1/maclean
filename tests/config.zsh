@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Real CLI, isolated home: no UI or cleanup touches the user's files.
 emulate -R zsh
 setopt errexit pipe_fail
