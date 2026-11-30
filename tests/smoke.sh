@@ -111,6 +111,9 @@ check "demo mode shows runtimes"     zsh -c "MACLEAN_DEMO=1 '$BIN' scan --json |
 # ---- update (needs network; set MACLEAN_TEST_NETWORK=1)
 if [[ -n $MACLEAN_TEST_NETWORK ]]; then
   check "update --check reaches GitHub" zsh -c "'$BIN' update --check"
+  # With the GitHub API unavailable (rate limit), git's tag list still answers.
+  mkdir -p "$FAKE/nocurl" && printf '#!/bin/sh\nexit 22\n' > "$FAKE/nocurl/curl" && chmod +x "$FAKE/nocurl/curl"
+  check "update --check works without the GitHub API" zsh -c "PATH='$FAKE/nocurl':\$PATH '$BIN' update --check | grep -qE 'up to date|is available'"
 fi
 
 print "\n$pass passed, $fail failed"

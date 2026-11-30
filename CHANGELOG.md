@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 - 2026-11-30
+
+- Fix stray mouse text (like `[<65;40;12M`) still reaching the shell after quitting on slow or busy Macs and over SSH: leftover input is read all at once, the app waits for 150 ms of quiet, checks once more before it ends, and empties anything left at its time limit.
+- `maclean update` and `update --check` work when the GitHub API is rate-limited (common on shared networks) by falling back to the repository's tag list.
+
 ## 1.2.0 - 2026-11-30
 
 A new interactive app: six screens (Overview, Clean up, Certificates, History, Settings, About), an animated mascot, cleaning inside the app, node_modules cleanup that works on real Macs, code signing health checks, settings you can change without an editor, and many fixes.

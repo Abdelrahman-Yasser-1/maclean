@@ -26,7 +26,7 @@ class AboutTests(unittest.TestCase):
                 t = Terminal(self, width, [], ascii_icons=True, no_color=True)
                 t.settle()
                 screen = t.press(b'6')
-                self.assertIn('maclean 1.2.0', screen)
+                self.assertIn('maclean 1.2.1', screen)
                 self.assertIn('Project', screen)
                 for label in ('Source code', 'Docs', 'Report an issue', 'Changelog'):
                     self.assertIn(label, screen)
@@ -70,9 +70,9 @@ class AboutTests(unittest.TestCase):
         t = Terminal(self, 150, [], ascii_icons=True, no_color=True)
         t.settle()
         screen = t.press(b'6')
-        title = self.focused(screen, 'maclean 1.2.0')
+        title = self.focused(screen, 'maclean 1.2.1')
         self.assertGreaterEqual(len(title) - len(title.lstrip()), 20)
-        content = ('maclean 1.2.0', 'Reclaim ', 'MIT ', 'Project', 'Source code', 'Docs',
+        content = ('maclean 1.2.1', 'Reclaim ', 'MIT ', 'Project', 'Source code', 'Docs',
                    'Report an issue', 'Changelog', 'Author', 'Abdelrahman Yasser',
                    'Email', 'Phone', 'LinkedIn', 'GitHub')
         for line in screen.splitlines():
@@ -113,7 +113,7 @@ class AboutTests(unittest.TestCase):
                 t.settle()
                 screen = t.press(b'6')
                 self.assertEqual(any(c in screen for c in art), shown, screen)
-                for text in ('maclean 1.2.0', 'Source code', 'Report an issue'):
+                for text in ('maclean 1.2.1', 'Source code', 'Report an issue'):
                     self.assertIn(text, screen)
                 t.send(b'q')
                 self.assertEqual(t.wait(), 0)

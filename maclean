@@ -14,7 +14,7 @@ typeset -gi _P_ZSTAT=0 P_LOAD_WORKER=0
 typeset -g P_LOAD_PROGRESS= PROJECT_SCAN_HOOK=
 zmodload -F zsh/stat b:zstat 2>/dev/null && _P_ZSTAT=1
 
-VERSION=1.2.0
+VERSION=1.2.1
 REPO=Abdelrahman-Yasser-1/maclean
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/maclean
 CONFIG_FILE=$CONFIG_DIR/config.zsh
@@ -1428,6 +1428,8 @@ cmd_update() {
   local latest self=${0:A}
   latest=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
   [[ -z $latest ]] && latest=$(curl -fsSL "https://api.github.com/repos/$REPO/tags" 2>/dev/null | sed -n 's/.*"name": *"v\([0-9.]*\)".*/\1/p' | sort -t. -k1,1nr -k2,2nr -k3,3nr | head -1)
+  # The API allows few anonymous requests per hour on shared networks; git's tag list has no such limit.
+  [[ -z $latest ]] && latest=$(git ls-remote --tags --refs "https://github.com/$REPO.git" 2>/dev/null | sed -n 's|.*refs/tags/v\([0-9][0-9.]*\)$|\1|p' | sort -t. -k1,1nr -k2,2nr -k3,3nr | head -1)
   [[ -n $latest ]] || die "could not reach GitHub. Check your connection and try again."
   if ! newer $latest $VERSION; then print "  ${G}maclean $VERSION is up to date.${N}"; return; fi
   print "  maclean ${B}$latest${N} is available ${D}(you have $VERSION)${N}"

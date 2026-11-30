@@ -131,7 +131,7 @@ In the interactive app, screen **3 Certificates** shows the same report with a "
 
 ```json
 {
-  "schema": 1, "version": "1.2.0", "generated": 1795960082, "warn_days": 30,
+  "schema": 1, "version": "1.2.1", "generated": 1795960082, "warn_days": 30,
   "keychain_readable": true, "test_signing": false, "problems": 2, "stale_profiles_kb": 32,
   "identities": [
     {"sha1": "1A2B…", "name": "Apple Development: Jane Appleseed (ABCDE12345)", "kind": "Apple Development",
