@@ -41,6 +41,7 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean leftovers -t` | Asks about each leftover folder and moves the ones you approve to the Trash. |
 | `maclean doctor` | Disk report: biggest folders, Xcode archives, device backups, big downloads, snapshots. |
 | `maclean certs` | Checks signing certificates, their private keys, Apple intermediates and provisioning profiles, with a hint for each problem. `--json` for scripts, `--test-signing` to try each key. See [docs/certificates.md](docs/certificates.md). |
+| `maclean setup` | Choose scan folders, automatic cleanup and mouse preferences again. |
 | `maclean config …` | List, get, set, add/remove, reset, or edit saved settings. See [configuration](docs/configuration.md). |
 | `maclean schedule weekly` | Cleans the `light` profile every Monday at 11:00. See [docs/scheduling.md](docs/scheduling.md). |
 | `maclean node-modules scan --json` | Discover project dependencies under configured roots. |
@@ -78,7 +79,11 @@ maclean opens straight into the app and shows a loading screen with progress whi
 
 Under the **node_modules** filter, **m** searches the entire Mac (read only, Esc stops it) and **v** opens the scan report. node_modules folders that can't be removed show why (`! In use`, `! Can't check`, `! Has changes`, `! Used recently`, `! Protected`…); **i** explains what to do.
 
-The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `UI_ICONS=ascii` in config.zsh for ASCII glyphs. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 columns and wider, Clean up and Certificates show a details pane on the right.
+In **Settings**, open **Folders to scan** or **Protected folders**, then press **a** to browse a nested folder tree. Use **↑/↓** to move, **→/Enter** to expand, **←** to collapse or move to the parent, and **Space** to choose. **.** shows hidden folders, **/** filters loaded names, **t** in the list types a path, and **Esc** goes back. Mouse clicks focus rows, expand folders or toggle checkboxes. Choosing a parent asks before replacing chosen folders inside it; the last scan folder cannot be removed.
+
+On the first interactive start without either configuration file, setup offers common folders to scan for node_modules, optional weekly cleanup with the light profile, and mouse preferences. **Esc** skips and remembers that choice. Run `maclean setup` to reopen it. Demo mode and `maclean pick` bypass automatic setup. Cleanup profile and automatic cleanup rows open pickers; changing a LaunchAgent still requires a typed **y**. Number editors show presets and allowed ranges.
+
+The terminal supplies its own colors. Use `--no-color` or `NO_COLOR=1` for plain text and `--ascii` or the environment variable `UI_ICONS=ascii` to force ASCII glyphs, including when settings were saved. Set `UI_MOUSE=0` to turn off mouse reporting. At 130 columns and wider, Clean up and Certificates show a details pane on the right.
 
 ### Keys
 

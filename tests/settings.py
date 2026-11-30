@@ -1,5 +1,7 @@
 """Saved settings through the real PTY, always using a disposable HOME."""
 from pathlib import Path
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,7 @@ class SettingsTests(unittest.TestCase):
         self.home = Path(temp.name).resolve()
         self.config = self.home / '.config/maclean'
         self.config.mkdir(parents=True)
+        (self.config / 'config.zsh').write_text('# existing installation\n')
         (self.home / 'Projects').mkdir()
         (self.home / 'Work').mkdir()
         tools = self.home / 'bin'
@@ -31,6 +34,14 @@ class SettingsTests(unittest.TestCase):
         self.env = dict(HOME=str(self.home), PATH=f'{tools}:/usr/bin:/bin:/usr/sbin:/sbin',
                         NO_COLOR='1', LC_ALL='en_US.UTF-8', MACLEAN_OPEN=str(opener))
         self.file = self.config / 'settings.zsh'
+
+    def focus_setting(self, t, name):
+        result = subprocess.run([str(Path(__file__).resolve().parents[1] / 'maclean'),
+                                 'config', 'list', '--json'], env=self.env,
+                                capture_output=True, text=True, check=True)
+        names = [row['name'] for row in json.loads(result.stdout)['settings']]
+        names.insert(names.index('schedule_profile'), 'schedule')
+        return t.press(b'5g' + b'j' * names.index(name))
 
     def start(self, demo=False, width=150):
         env = dict(self.env)
@@ -49,7 +60,7 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('age_days = 14', self.file.read_text())
         # Folders to scan is row 7 (including automatic cleanup).
         t.press(b'jjjjj\r')
-        t.press(b'a')
+        t.press(b't')
         self.assertIn('existing directory', t.press(b'~/missing\r'))
         t.press(b'\x7f' * len('~/missing'))
         t.press(b'~/Work\r')

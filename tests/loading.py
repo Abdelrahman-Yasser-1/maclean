@@ -19,6 +19,8 @@ def slow_fixture(home, config):
     # Each terminal owns a unique argv marker, even across concurrent suites.
     duration = f"2.0{uuid.uuid4().int}"
     (config / "sleep-marker").write_text(duration)
+    with (config / "config.zsh").open("a") as existing:
+        existing.write("# existing installation\n")
     (config / "targets.zsh").write_text(
         f"""target "Test" slow-one "Slow test target" "" 'touch "$HOME/marker-one"' "" "" 'sleep {duration}; print 2048'\n"""
         f"""target "Test" slow-two "Second slow target" "" 'touch "$HOME/marker-two"' "" "" 'sleep {duration}; print 4096'\n"""
@@ -46,6 +48,18 @@ def real_terminal(case, width, **kw):
 
 def loading(screen):
     return "Getting things ready" in screen and " of " in screen
+
+
+class LoadingFixtureTests(unittest.TestCase):
+    def test_slow_fixture_preserves_ascii_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            config = home / '.config/maclean'
+            config.mkdir(parents=True)
+            (config / 'config.zsh').write_text('UI_ICONS=ascii\n')
+            slow_fixture(home, config)
+            self.assertIn('UI_ICONS=ascii', (config / 'config.zsh').read_text())
+            self.assertIn('sleep 2', (config / 'targets.zsh').read_text())
 
 
 class LoadingTests(unittest.TestCase):

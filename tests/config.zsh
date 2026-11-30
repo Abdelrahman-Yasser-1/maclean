@@ -14,6 +14,11 @@ CFG=$HOME/.config/maclean
 fail() { print -u2 -- "FAIL: $*"; exit 1; }
 expect() { local want=$1; shift; local got=$("$@"); [[ $got == $want ]] || fail "expected '$want', got '$got'"; }
 reject() { local want=$1; shift; local out code=0; out=$("$@" 2>&1) || code=$?; [[ $code == 1 && $out == *$want* ]] || fail "expected rejection ($want), got $code: $out"; }
+expect off "$BIN" config get setup_done
+"$BIN" config set setup_done on >/dev/null
+expect on "$BIN" config get setup_done
+[[ $("$BIN" config list) != *setup_done* ]] || fail 'setup marker is visible'
+[[ $("$BIN" config list --json) != *setup_done* ]] || fail 'setup marker is visible in JSON'
 expect 30 "$BIN" config get age_days
 expect 'Saved: age_days = 14' "$BIN" config set age_days 14
 expect 14 "$BIN" config get age_days
@@ -222,7 +227,7 @@ expect invalid '[[ $SET_EDIT == age_days && $MSG == *"whole number"* ]]'
 KEY=esc; tui_key
 SET_CUR=7 KEY=enter; tui_key
 expect list '[[ $SET_LIST == scan_root ]]'
-KEY=a; tui_key
+KEY=t; tui_key
 folder=$HOME/Work
 for KEY in ${(s::)folder}; do tui_key; done
 KEY=enter; tui_key
