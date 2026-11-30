@@ -5989,7 +5989,7 @@ read_key() {
       $'\x7f'|$'\b') KEY=backspace ;;
       $'\t') KEY=tab ;;
       $'\x04') KEY=eof ;;
-      $'\x03') exit 130 ;;
+      $'\x03') kill -s INT $$; KEY= ;;  # a raw Ctrl-C goes through the INT trap (restore, stop workers, mascot)
       ' ') KEY=space ;;
       $'\n'|$'\r') KEY=enter ;;
       *) KEY=$k ;;
