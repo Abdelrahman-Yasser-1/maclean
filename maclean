@@ -5407,7 +5407,7 @@ tui_run() {  # after the review's y: the Cleaning screen, the normal screen only
     TUI_ANSWER=
     (( ${#inter} )) && { run_targets $inter; term_fail=$CLEAN_FAILURES; }
     if (( proj )); then
-      tui_project_cleanup $proj || (( term_fail++ ))
+      tui_project_cleanup $proj || { (( term_fail++ )); CLEAN_FAILURES=$term_fail; mascot_state error; }
     else
       CLEAN_FAILURES=$term_fail; mascot_result
       print -r -- ''
