@@ -40,7 +40,7 @@ class AboutTests(unittest.TestCase):
                 # The first link is focused: cursor, bold value and its action.
                 first = self.focused(screen, 'Source code')
                 self.assertTrue(first.strip().startswith('>'), first)
-                if width >= 60:
+                if width >= 100:  # narrower rows drop the hint rather than wrap the value
                     self.assertIn('enter Open', first)
                 self.assertIn('c Copy', screen)
                 self.assertIn('q Quit', screen)
