@@ -6213,9 +6213,10 @@ tui_drain_input() {
   local quiet=$EPOCHREALTIME started=$EPOCHREALTIME n=0
   typeset -g _DRAIN_BULK=0
   zmodload -F zsh/system b:sysread 2>/dev/null && _DRAIN_BULK=1
-  while (( EPOCHREALTIME - started < 0.5 )); do
-    if tui_drain_one 0.01; then quiet=$EPOCHREALTIME; continue; fi
-    if (( EPOCHREALTIME - quiet >= 0.05 )); then
+  # 150 ms of quiet covers packets still in flight on slow machines and SSH links.
+  while (( EPOCHREALTIME - started < 0.75 )); do
+    if tui_drain_one 0.02; then quiet=$EPOCHREALTIME; continue; fi
+    if (( EPOCHREALTIME - quiet >= 0.15 )); then
       tui_drain_one 0 && { quiet=$EPOCHREALTIME; continue; }
       return 0
     fi
