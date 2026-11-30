@@ -140,7 +140,10 @@ class ScrollTests(unittest.TestCase):
                 self.assertNotIn(b'\x1b', after)
                 self.assertNotIn(b'[<65;', after)
                 self.assertNotIn(b'^[', after)
-                self.assertIn(after.strip(), (b'', b'Nothing changed.'))
+                # The only text allowed is the summary line, with the mascot's exit mark.
+                text = after.strip()
+                self.assertTrue(text == b'' or text.endswith((b'Nothing changed.', b'Stopped.')), text)
+                self.assertNotRegex(text, rb'\[<|\d+;\d+[Mm]')
 
 
 if __name__ == '__main__':
