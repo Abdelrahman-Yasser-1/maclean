@@ -89,7 +89,8 @@ is sufficient. Inactivity is an observation, never proof that a project is unuse
 One NUL-delimited `lsof` cwd snapshot is bracketed by `ps -axo pid=,uid=,stat=` snapshots per scan. An observed
 cwd in a project or dependency subtree blocks it. Only the current user's live processes must be visible: a normal user
 cannot read the working directory of root or other users' processes (user projects live in the user's home), and zombies
-(state `Z`) have no working directory, so both are ignored. A surviving process of the user without a visible cwd record,
+(state `Z`) have no working directory, so neither needs to be visible. Any cwd `lsof` does report, for any user, still counts: a
+project with a visible process inside it is active. A surviving process of the user without a visible cwd record,
 and any failed or malformed snapshot, is unknown and blocks cleanup. `lsof` may exit non-zero when it cannot read some
 processes; its output is used if it parses, and a failure with no usable output is unknown. When maclean runs as root
 every process must be visible. Process visibility is limited by operating-system

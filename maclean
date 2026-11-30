@@ -3972,6 +3972,7 @@ about_render() {
   done
   HINTS=(enter 'enter Open' c 'c Copy' '?' '? Keys' q 'q Quit')
   STATUS_LEFT=
+  mascot_corner idle  # only when it covers no content
   shell_paint
 }
 

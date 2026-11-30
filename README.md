@@ -75,7 +75,7 @@ Use `maclean --no-mascot` to hide it for one run, or `maclean config set mascot 
 | **4 History** | What maclean cleaned and how much it freed. |
 | **5 Settings** | Change all common settings in place: cleaning, schedule, project folders, signing warnings and display. Changes save immediately. **Enter** edits, **←/→** steps presets, **x** resets, and **e** opens the saved file in your Mac text editor. |
 
-| **6 About** | A centered card: **maclean 1.1.0**, tagline, and a dim facts row (license · install method · config folder), then **Project** (source code, docs, report an issue, changelog) and **Author** sections with an icon and label per row. **↑/↓** focuses a row, which shows its action at the right; **Enter** or a click opens it, **c** copies its value. Unknown contact details stay hidden. |
+| **6 About** | A centered card: **maclean 1.1.0**, tagline, and a dim facts row (license · install method · config folder), then **Project** (source code, docs, report an issue, changelog) and **Author** sections with an icon and label per row. **↑/↓** focuses a row, which shows its action at the right; **Enter** or a click opens it, **c** copies its value. Unknown contact details stay hidden. The compact mascot shows at the top right only when the window is wide enough to leave content untouched. |
 
 The status bar shows the running total of your selection and the keys that matter there. About offers **enter Open**, **c Copy**, **? Keys**, **q Quit**. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 

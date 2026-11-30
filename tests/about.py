@@ -79,6 +79,19 @@ class AboutTests(unittest.TestCase):
             if 'Thoughtfully' not in line and any(label in line for label in content):
                 self.assertLessEqual(len(line.strip()), 76, line)
 
+    def test_mascot_only_fills_free_corner(self):
+        art = '\u2580\u2584\u2588'
+        for width, shown in ((150, True), (100, False), (60, False)):
+            with self.subTest(width=width):
+                t = Terminal(self, width, [], no_color=True)
+                t.settle()
+                screen = t.press(b'6')
+                self.assertEqual(any(c in screen for c in art), shown, screen)
+                for text in ('maclean 1.1.0', 'Source code', 'Report an issue'):
+                    self.assertIn(text, screen)
+                t.send(b'q')
+                self.assertEqual(t.wait(), 0)
+
     def test_labels_are_dim_and_values_bold_in_color_mode(self):
         t = Terminal(self, 100, [], ascii_icons=True)
         t.settle()
