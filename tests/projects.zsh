@@ -47,7 +47,7 @@ mkdir "$fixture/root/one/node_modules"
 projects_validate 1 && fail 'replacement directory accepted'
 # A controlled process boundary is necessary: sandboxed ps is denied here.
 # Discovery, metadata, timestamps, stat, Git, JSON and filesystem remain real.
-ps() { print '101'; }
+ps() { print "101 $UID S"; }  # pid uid stat, as ps -axo pid=,uid=,stat=
 lsof() { print -rn -- $'p101\0\nfcwd\0n'"${process_cwd:-/}"$'\0\n'; }
 PPATH_OPT="$fixture/root/one" AGE_OPT= PROJECT_SCAN_MAX_DEPTH=6
 find "$fixture/root/one" -exec touch -t 202001010000 {} +

@@ -33,7 +33,11 @@ maclean node-modules scan --path "$HOME/Projects/my-app" --older-than 90
 
 In scan mode, `--path` selects a scan root, including nested projects. `--root` also overrides the configured scan roots. In clean mode, `--path` selects an exact project under the configured roots or an explicitly supplied `--root`. Paths must be absolute; roots with symlink components are
 rejected. Project and dependency symlinks are never cleanup candidates. A missing
-or inaccessible root produces an explicit error rather than an empty success.
+or inaccessible root produces an explicit error rather than an empty success: when the default `~/Projects` (or any
+configured folder) does not exist, `maclean node-modules scan` exits 1 and names the folder and how to choose another
+(`maclean config` or Settings). In the app the same case is an empty state ("No scan folder yet. Choose where to look
+for node_modules in Settings (5)."), not an error. First-run setup preselects only common folders that exist and hold
+Node projects (Projects, Developer, Code, src, dev, work, Documents/GitHub, ...); otherwise it opens the folder browser.
 
 Configure these values in maclean's existing config file:
 
@@ -82,9 +86,14 @@ repository, including untracked files, without printing file names or contents.
 A project outside Git is labeled `none` and may be eligible when other evidence
 is sufficient. Inactivity is an observation, never proof that a project is unused.
 
-One NUL-delimited `lsof` cwd snapshot is bracketed by `ps` snapshots per scan. An observed
-cwd in a project or dependency subtree blocks it. Failed or malformed snapshots and surviving PIDs without visible cwd records
-are unknown and block cleanup. Process visibility is limited by operating-system
+One NUL-delimited `lsof` cwd snapshot is bracketed by `ps -axo pid=,uid=,stat=` snapshots per scan. An observed
+cwd in a project or dependency subtree blocks it. Only the current user's live processes must be visible: a normal user
+cannot read the working directory of root or other users' processes (user projects live in the user's home), and zombies
+(state `Z`) have no working directory, so neither needs to be visible. Any cwd `lsof` does report, for any user, still counts: a
+project with a visible process inside it is active. A surviving process of the user without a visible cwd record,
+and any failed or malformed snapshot, is unknown and blocks cleanup. `lsof` may exit non-zero when it cannot read some
+processes; its output is used if it parses, and a failure with no usable output is unknown. When maclean runs as root
+every process must be visible. Process visibility is limited by operating-system
 permissions; cwd-only inspection cannot detect every open dependency file or a
 process starting after the snapshot. The cleanup executor revalidates
 immediately before acting and checks filesystem identity again before removal.

@@ -42,7 +42,7 @@ def real_terminal(case, width, slow_du, projects, height=32):
     (tools / "openssl").write_text("#!/bin/sh\nexit 0\n")
     (tools / "codesign").write_text("#!/bin/sh\nexit 0\n")
     # Known-idle process snapshot (same fixture as project-clean.py): no program uses the projects.
-    (tools / "ps").write_text("#!/bin/sh\nprintf '%s\\n' 1\n")
+    (tools / "ps").write_text("#!/bin/sh\nprintf '%s %s S\\n' 1 \"$(id -u)\"\n")
     (tools / "lsof").write_text("#!/bin/sh\nprintf '%s\\000\\n%s\\000%s\\000\\n' p1 fcwd n/\n")
     marker = f"nmscan-{uuid.uuid4().hex}"
     case.marker = marker
@@ -143,6 +143,76 @@ class NodeModulesScanTests(unittest.TestCase):
         terminal.send(b" ")
         self.wait_for(terminal, "1 selected")
         self.wait_for(terminal, "Reinstall later")
+
+
+def missing_folder_terminal(case, width=100):
+    """A throwaway HOME with no ~/Projects folder and no custom scan roots."""
+    temporary = tempfile.TemporaryDirectory()
+    case.addCleanup(temporary.cleanup)
+    home = Path(temporary.name).resolve()
+    tools = home / "fake-bin"
+    tools.mkdir()
+    (tools / "security").write_text(
+        '#!/bin/sh\n[ "$1" = find-identity ] && echo "     0 valid identities found"\nexit 0\n')
+    (tools / "openssl").write_text("#!/bin/sh\nexit 0\n")
+    (tools / "codesign").write_text("#!/bin/sh\nexit 0\n")
+    (tools / "ps").write_text("#!/bin/sh\nprintf '%s %s S\\n' 1 \"$(id -u)\"\n")
+    (tools / "lsof").write_text("#!/bin/sh\nprintf '%s\\000\\n%s\\000%s\\000\\n' p1 fcwd n/\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    config = home / ".config" / "maclean"
+    config.mkdir(parents=True)
+    (config / "settings.zsh").write_text("setup_done = on\n")
+    env = dict(HOME=str(home), PATH=f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="en_US.UTF-8",
+               MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
+               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1", MACLEAN_NO_MASCOT="1")
+    return Terminal(case, width, [], no_color=True, home=home, env=env, height=32)
+
+
+class MissingScanFolderTests(unittest.TestCase):
+    """A missing default folder is a normal empty state, never an error."""
+
+    assert_restored = dashboard.DashboardTests.assert_restored
+
+    def open_node_modules(self, terminal):
+        screen = terminal.press(b"2")
+        for _ in range(6):
+            if "[node_modules" in screen:
+                break
+            screen = terminal.press(b"f")
+        self.assertIn("[node_modules", screen)
+        return screen
+
+    def test_app_reports_a_missing_folder_and_offers_the_picker(self):
+        terminal = missing_folder_terminal(self)
+        screen = terminal.settle()
+        self.assertEqual(current_tab(screen), "Overview")
+        self.assertIn("No ~/Projects folder", screen)
+        self.assertNotIn("Couldn't read", screen)
+        self.assertNotIn("Couldn't scan", screen)
+        screen = self.open_node_modules(terminal)
+        self.assertIn("No scan folder yet", screen)
+        self.assertIn("Settings", screen)
+        settings = terminal.press(b"5")
+        self.assertIn("Folders to scan", settings)
+        terminal.send(b"q")
+        self.assert_restored(terminal, {0})
+
+    def test_cli_names_the_folder_and_how_to_change_it(self):
+        with tempfile.TemporaryDirectory() as home:
+            config = Path(home) / ".config" / "maclean"
+            config.mkdir(parents=True)
+            result = subprocess.run(
+                [str(dashboard.ROOT / "maclean"), "node-modules", "scan"],
+                env=dict(HOME=home, PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+                         NO_COLOR="1", LC_ALL="en_US.UTF-8"),
+                capture_output=True, text=True, timeout=30)
+            message = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 1, message)
+            self.assertIn("~/Projects", message)
+            self.assertRegex(message, r"(doesn't|does not) exist")
+            self.assertIn("maclean config", message)
+            self.assertIn("Settings", message)
 
 
 if __name__ == "__main__":
