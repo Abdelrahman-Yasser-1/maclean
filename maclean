@@ -1788,7 +1788,7 @@ sel_all_safe() {  # a: select every safe cache (parents only); toggles off when 
 # can be removed); it never selects anything by itself.
 project_check_ui() {  # index
   local i=$1 tmp worker=0 cancelled=0 code=1 name=${P_NAME[$1]}
-  local UI_POLL=1 UI_POLL_TIMEOUT=0.1
+  local UI_POLL=1 UI_POLL_TIMEOUT=0.1 UI_LAST_PAINT=0
   tmp=$(mktemp -d -t maclean-check) && chmod 700 "$tmp" || { say "$Y" "Couldn't check $name."; return 1; }
   {
     {
@@ -1803,7 +1803,7 @@ project_check_ui() {  # index
     } 2> /dev/null
     while [[ ! -f $tmp/done ]]; do
       say "$C" "Checking $name... esc Cancel"
-      tui_render
+      if ui_repaint_ready; then tui_render; UI_LAST_PAINT=$EPOCHREALTIME; fi
       read_key
       case $KEY in esc|q|Q|eof) cancelled=1; break ;; esac
       kill -0 $worker 2>/dev/null || { sleep 0.05; break; }
