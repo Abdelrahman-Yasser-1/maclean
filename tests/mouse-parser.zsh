@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # A delayed mouse packet must never become a keyboard confirmation.
 emulate -R zsh
 setopt extended_glob

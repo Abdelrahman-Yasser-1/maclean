@@ -1,4 +1,5 @@
 """Folder selection through the real UI, with an isolated HOME."""
+import sys as _sys, pathlib as _pl; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import sandbox  # noqa: E402  stand-ins for tools that act on the whole Mac
 from pathlib import Path
 import re
 import sys

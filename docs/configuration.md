@@ -31,6 +31,9 @@ maclean config edit --terminal      # VISUAL, EDITOR, or nano
 | `protected_path` | none | List of folders excluded from dependency cleanup |
 | `grow_window` | `on` | Ask the terminal to enlarge small interactive windows to 100 × 30; never shrink; restore on quit only after observed growth |
 | `mouse` | `on` | Mouse reporting; `on` / `off` |
+| `mascot` | `on` | Terminal companion; `on` / `off` |
+| `animation` | `full` | `full` animates; `reduced` / `off` keep static state expressions |
+| `theme` | `auto` | Mascot palette: `auto`, `dark`, `light`; auto uses COLORFGBG 7/15 as light |
 | `symbols` | `auto` | Automatic symbols or plain `ascii` |
 
 Folders must exist when added. Folder values retain trailing spaces so unusual names round-trip without losing protection. A saved folder may remain configured while a volume is disconnected; discovery reports inaccessible locations. Missing folders can still be removed from the saved list. Schedule on/off retains its typed **y** confirmation. Default-profile schedules read the saved profile each time they run; schedules created with `-p NAME` keep that explicit profile. Demo mode changes only the screen and never saves settings.
@@ -118,3 +121,11 @@ See [extending.md](extending.md).
 | `XDG_CACHE_HOME` | Moves the size cache (default `~/Library/Caches/maclean`) |
 | `MACLEAN_NO_RESIZE=1` | Never send window resize requests or restoration sequences, regardless of `grow_window`. |
 | `MACLEAN_DEMO=1` | Made-up sizes and leftovers, used to record the README GIF. Nothing is cleaned. |
+
+## Mascot controls
+
+`--no-mascot` and `MACLEAN_NO_MASCOT=1` override saved settings for one run. `--no-animation` and `MACLEAN_NO_ANIMATION=1` keep expressions static. Set `mascot = off` or `animation = reduced` in settings.zsh, or use the Display rows in Settings. `theme = light` selects the light ink palette without changing your terminal background.
+
+The companion is automatically hidden for noninteractive commands, non-TTY output, any set `CI` variable, `--json`, and `TERM=dumb`. CLI reports and scheduled cleanup stay unchanged. `NO_COLOR` (even empty) and `--no-color` use monochrome half-blocks. `symbols = ascii`, `UI_ICONS=ascii`, and `--ascii` use the approved ASCII fallback. Colors otherwise follow COLORTERM and terminfo: truecolor, 256, or ANSI 16 colors.
+
+Compact corner art is hidden if the first five body rows need its space. Review reserves five rows for its waiting expression when height allows. Typed prompts suspend the mascot; the review y gate and exact typed DELETE approval are unchanged.

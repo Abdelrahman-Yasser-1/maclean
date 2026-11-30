@@ -6,6 +6,11 @@
 - Fix: a failed cleanup whose only output line was a single line showed one character as its reason.
 
 - Fix the app freezing on "Looking for node_modules": the scan now runs in the background with progress (found, reading, measuring N of M), q and Ctrl-C work during it, node_modules sizes are measured in parallel, and the folder walk no longer starts a process per folder. The expensive per-project checks (open files, Git, recent use, hard links, disks) run when you select a project ("Not checked" until then); they still run again before anything is removed.
+- Add the approved mint mascot: twelve expressions, four sizes, half-block and ASCII rendering, and dark/light palettes.
+- Follow real loading, review, cleanup and signing-health states with foreground-only animation and static scrollback marks.
+- Add Display settings for mascot, animation and theme, plus run-specific flags and environment overrides. Preserve monochrome and noninteractive output.
+- Add complete frame fixtures, engine/input/performance checks and PTY animation/terminal restoration coverage to CI.
+
 - Center loading without tabs, free space or selection totals; retain the author credit and a centered Quit hint, with reduced detail in short windows.
 - Add shared frame padding and matching mouse offsets on every screen; reduce margins in small windows.
 - Add the default-on Display setting `grow_window` to request at least 100 × 30 on interactive start and restore an observed change on exit. Skip unsupported multiplexed/VS Code contexts; `MACLEAN_NO_RESIZE=1` disables window operations.

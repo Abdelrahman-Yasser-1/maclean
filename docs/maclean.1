@@ -263,3 +263,23 @@ maclean refuses to run as root. It only touches folders in your home directory.
 .BR npm (1)
 .PP
 https://github.com/Abdelrahman-Yasser-1/maclean
+
+.SH TERMINAL MASCOT
+The interactive app shows a mint companion during loading, review and cleanup.
+Overview and Certificates show compact expressions when space allows.
+.TP
+.B \-\-no-mascot
+Hide the mascot for this invocation. MACLEAN_NO_MASCOT=1 has the same effect.
+.TP
+.B \-\-no-animation
+Keep static expressions. MACLEAN_NO_ANIMATION=1 has the same effect.
+.PP
+Saved Display settings: mascot = on/off (default on), animation =
+full/reduced/off (default full), theme = auto/dark/light (default auto).
+Reduced and off change expressions only on state changes. Auto theme uses
+COLORFGBG; 7 and 15 select light ink. NO_COLOR uses monochrome half-blocks;
+\-\-ascii and UI_ICONS=ascii select plain characters.
+.PP
+No mascot is emitted for noninteractive commands, redirected output, CI,
+\-\-json or TERM=dumb. Animation uses the foreground input and loading
+loops; it creates no background process and adds no startup delay.

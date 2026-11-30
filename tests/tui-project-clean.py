@@ -4,6 +4,7 @@ ps/lsof use the known-idle fixture from project-clean.py. No real project is
 scanned or deleted. The harness invokes the helper with cmd_picker's dynamic
 terminal locals, leaving dispatch and rendering to their separate owners.
 """
+import sys as _sys, pathlib as _pl; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import sandbox  # noqa: E402  stand-ins for tools that act on the whole Mac
 import importlib.util
 import os
 from pathlib import Path

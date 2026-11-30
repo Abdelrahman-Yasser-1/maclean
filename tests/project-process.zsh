@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Process visibility must cover surviving processes before reporting clear.
 emulate -R zsh
 setopt extended_glob null_glob

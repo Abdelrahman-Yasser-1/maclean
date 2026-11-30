@@ -1,4 +1,5 @@
 #!/bin/zsh
+source "${0:A:h}/sandbox.zsh"  # stand-ins for tools that act on the whole Mac
 # Real browser/picker state and persistence, without needing a terminal ioctl.
 emulate -R zsh
 setopt pipe_fail
