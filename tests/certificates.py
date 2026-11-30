@@ -153,7 +153,7 @@ class CertificateScreenTests(unittest.TestCase):
         screen = terminal.press(b"g")
         for _ in range(12):
             line = next((l for l in screen.splitlines() if label in l), "")
-            if line.startswith(">"):
+            if line.lstrip().startswith(">"):
                 return screen
             screen = terminal.press(b"j")
         self.fail(f"Could not focus {label}:\n{screen}")
@@ -179,7 +179,7 @@ class CertificateScreenTests(unittest.TestCase):
         self.focus(terminal, "Live Notes")
         screen = terminal.press(b" ")
         self.assertIn("still works", screen)
-        self.assertNotRegex(screen.splitlines()[-1], r"\d+ selected")
+        self.assertNotRegex(screen.splitlines()[-2], r"\d+ selected")
         terminal.send(b"q")
         self.assertEqual(terminal.wait(), 0)
         self.assert_read_only()
@@ -190,7 +190,7 @@ class CertificateScreenTests(unittest.TestCase):
         terminal.press(b"3")
         self.focus(terminal, "Old Notes")
         screen = terminal.press(b" ")
-        self.assertRegex(screen.splitlines()[-1], r"1 selected")
+        self.assertRegex(screen.splitlines()[-2], r"1 selected")
         # The same selection shows in Clean up > Profiles.
         screen = terminal.press(b"2")
         for _ in range(5):
@@ -271,7 +271,7 @@ class CertificateScreenTests(unittest.TestCase):
         self.assertRegex(screen, r"\[-\] Live Notes.*No key here")
         self.focus(terminal, "Live Notes")
         screen = terminal.press(b" ")
-        self.assertNotRegex(screen.splitlines()[-1], r"\d+ selected")
+        self.assertNotRegex(screen.splitlines()[-2], r"\d+ selected")
         terminal.send(b"q")
         self.assertEqual(terminal.wait(), 0)
         self.assertTrue(self.live.exists())
@@ -339,8 +339,8 @@ class WhatToDoBoxTests(unittest.TestCase):
     """Demo mode: the What to do box under the list shows the whole hint."""
     FULL = "Create a new one in Xcode \u2192 Settings \u2192 Accounts \u2192 Manage Certificates; you can then remove this one in Keychain Access."
 
-    def focus_expired(self, width):
-        terminal = Terminal(self, width, [], no_color=True)
+    def focus_expired(self, width, height=32):
+        terminal = Terminal(self, width, [], no_color=True, height=height)
         terminal.settle()
         screen = terminal.press(b"3")
         for _ in range(14):
@@ -380,7 +380,9 @@ class WhatToDoBoxTests(unittest.TestCase):
                     self.assertLessEqual(len(screen.splitlines()), 32)
 
     def test_long_hint_ends_with_pointer_to_details_when_it_cannot_fit(self):
-        terminal, screen = self.focus_expired(80)
+        # The box needs 80 inner columns, so the outer window is 4 wider than before.
+        terminal, screen = self.focus_expired(84)
+        self.assertIn("What to do", screen)
         box = re.sub(r"\s+", " ", self.box(screen))
         self.assertTrue(box.endswith("Keychain Access.") or box.endswith("(i for details)"), box)
         self.assertNotRegex(box, r"in Keychain$")

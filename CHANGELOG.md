@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Center loading without tabs, free space or selection totals; retain the author credit and a centered Quit hint, with reduced detail in short windows.
+- Add shared frame padding and matching mouse offsets on every screen; reduce margins in small windows.
+- Add the default-on Display setting `grow_window` to request at least 100 × 30 on interactive start and restore an observed change on exit. Skip unsupported multiplexed/VS Code contexts; `MACLEAN_NO_RESIZE=1` disables window operations.
+
 - Name Node dependency cleanup `node_modules` throughout the UI. `maclean node-modules` is the documented command; `maclean projects` remains compatible, including JSON fields and typed DELETE approval.
 - Add a sixth About tab (6, Tab/Shift-Tab and mouse) and `maclean about [--json]`: version, project links, license, installation path and author. Open or copy links; unknown contacts stay hidden, and demo mode never opens links. Content wraps and scrolls in small terminals.
 - Browse nested scan and protected folders with keyboard or mouse, hidden-folder toggling, loaded-name filtering, coverage checks and immediate saved choices; typed paths remain available.

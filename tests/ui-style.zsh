@@ -44,7 +44,7 @@ PROF_PATH=(/p/a.mobileprovision /p/b.mobileprovision) PROF_NAME=('Old App' 'Live
 PROF_KB=(16 20) PROF_EXPIRES=(1 4102444800) PROF_HINT=('Expired.' '') PROF_APPID=(T.com.a T.com.b) PROF_UUID=(A B) PROF_MINE=(1 1)
 CERT_SHA1=(AA) CERT_NAME=('Apple Development: Jane (T1)') CERT_STATUS=(expired) CERT_EXPIRES=(1) CERT_TEAM=(T1) CERT_HINT=('Make a new one.') CERT_KIND=('Apple Development') CERT_KEY=(1)
 DISK_FREE=1048576 DISK_TOTAL=4194304 SCREEN=2 CUR=1 OFF=0 P_FILTER=all MAXKB=5000
-screen_size() { W=${width:-100}; H=${height:-30}; }
+screen_size() { W=${width:-100}; H=${height:-30}; frame_area; }
 paint() { frame=("$@"); }
 UI_MOUSE=1 UI_ASCII=1
 B=$'\e[1m'; C=$'\e[36m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; D=$'\e[2m'; N=$'\e[0m'; RV=$'\e[7m'
@@ -87,7 +87,7 @@ expect 'working profiles are never selectable' '! sel_toggle r:2'
 expect 'mouse never approves deletion' '[[ ${(F)UI_MOUSE_HITS} != *" DELETE"* && ${(F)UI_MOUSE_HITS} != *" y"* && ${(F)UI_MOUSE_HITS} != *" Y"* ]]'
 UI_MOUSE_HITS=(); mouse_hit 1 1 5 1 y; mouse_hit 1 1 5 1 Y
 expect 'y can never become a hitbox' '(( ${#UI_MOUSE_HITS} == 0 ))'
-P_FILTER=projects; width=50; clean_render
+P_FILTER=projects; width=52; clean_render
 expect 'narrow node_modules filter keeps Search entire Mac visible and clickable' '[[ ${(F)frame} == *"Search entire Mac"* && ${(F)UI_MOUSE_HITS} == *" m"* ]]'
 P_FILTER=all
 for width in 150 100 80 60 45; do
@@ -99,7 +99,7 @@ for width in 150 100 80 60 45; do
 done
 # Every tab has a complete, distinct hitbox, including the sixth tab.
 DRY=0
-for (( width=50; width<=150; width++ )); do
+for (( width=52; width<=150; width++ )); do
   for SCREEN in 1 2 3 4 5 6; do
     shell_begin; shell_header
     for tab in 1 2 3 4 5 6; do
@@ -113,14 +113,14 @@ for (( width=50; width<=150; width++ )); do
     done
   done
 done
-width=50; SCREEN=2; tui_render
+width=52; SCREEN=2; tui_render
 for label in '1 Overview' '2 Clean' '3 Certs' '4 Hist' '5 Set' '6 About'; do
   expect "compact header keeps complete $label" '[[ ${frame[1]} == *"$label"* ]]'
 done
 # Full names take priority over decorative spacing and optional badges.
 for DRY in 0 1; do
-  for width in 65 74 75 80; do
-    (( DRY && width < 75 )) && continue
+  for width in 69 78 79 84; do
+    (( DRY && width < 79 )) && continue
     for SCREEN in 1 2 3 4 5 6; do
       tui_render
       for label in "${SCREENS[@]}"; do
@@ -145,7 +145,7 @@ for width in 150 100 80 64 60 50 45 40; do
 done
 # DRY RUN is a safety signal and wins over optional header content.
 DRY=1; DEMO=1
-for width in 150 100 80 60 50; do
+for width in 150 100 80 60 52; do
   for SCREEN in 1 2 3 4 5 6; do
     tui_render
     expect "DRY RUN remains visible at $width on screen $SCREEN" '[[ ${frame[1]} == *"DRY RUN"* ]]'
@@ -189,7 +189,7 @@ done
 SCREEN=2; tui_render
 expect 'NO_COLOR current tab uses brackets' '[[ ${frame[1]} == *"[Clean up]"* ]]'
 # Header: DEMO goes before free space, and separators are real dots.
-width=90; height=30; DEMO=1; SCREEN=2; tui_render
+width=94; height=30; DEMO=1; SCREEN=2; tui_render
 expect 'header keeps free space, drops DEMO first' '[[ ${frame[1]} == *"1.0 GB free"* && ${frame[1]} != *DEMO* ]]'
 width=150; tui_render
 expect 'wide header shows both, joined by a real separator' '[[ ${frame[1]} == *"1.0 GB free | DEMO"* && ${(F)frame} != *'"'"'$dot'"'"'* ]]'
@@ -201,7 +201,7 @@ sel_clear; T_KB[2]=-1; T_SEL[2]=1; T_SEL[4]=1; width=100; SCREEN=2; tui_render
 expect 'status bar shows the whole total' '[[ ${frame[-1]} == *"2 selected | about 5 MB + 1 not measured"* ]]'
 T_KB[2]=2000; T_SEL=(0 0 0 0)
 # Settings: saved wording and a gap between value and note.
-PROJECT_SCAN_ROOTS=("$HOME/Projects/a-long-folder-name"); width=100; SCREEN=5; tui_render
+PROJECT_SCAN_ROOTS=("$HOME/Projects/a-long-folder-name"); width=104; SCREEN=5; tui_render
 expect 'settings say changes are saved' '[[ ${(F)frame} == *"Changes are saved in"* ]]'
 line_with 'Folders to scan'
 expect 'settings value never runs into its note' '[[ $REPLY == *"name  Where maclean looks for node_modules"* ]]'

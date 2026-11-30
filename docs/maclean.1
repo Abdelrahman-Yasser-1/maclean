@@ -30,6 +30,14 @@ The review accepts a typed y only on its last page. Leftovers and profiles only 
 After a cleanup maclean returns to Clean up; press q at the prompt to quit.
 Click tabs, filter chips, rows and key hints; approval is never clickable.
 Set UI_MOUSE=0 in config.zsh to disable mouse reporting.
+Loading is centered without tabs or selection totals; q and Ctrl-C quit.
+All screens have side margins and empty top/bottom rows, reduced in small windows.
+The Display setting grow_window (default on) requests at least 100 columns and 30 rows
+on interactive start, never shrinking a dimension. Disable with
+.BR "maclean config set grow_window off" .
+Only observed growth is restored on quit, after leaving the alternate screen.
+Requests are skipped in tmux/screen, VS Code and with non-terminal output.
+Unsupported terminals keep their current size; below 40 by 10 a notice gives the required and current size.
 .SH COMMANDS
 .TP
 .B (none)
@@ -239,6 +247,10 @@ Extra cleanup targets. See docs/extending.md.
 .TP
 .I ~/.config/maclean/history.log
 Log of everything maclean cleaned.
+.SH ENVIRONMENT
+.TP
+.B MACLEAN_NO_RESIZE=1
+Never emit window resize requests or restoration sequences, regardless of grow_window.
 .SH EXIT STATUS
 0 on success, 1 on an error such as an unknown target, 2 on an unknown option.
 .B maclean certs

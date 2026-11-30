@@ -33,12 +33,12 @@ class CreditTests(unittest.TestCase):
         lines = screen.splitlines()
         self.assertEqual(len(lines), 32)
         self.assertNotIn(credit, lines[-1])
-        left, text, right = lines[-2].partition(credit)
+        left, text, right = lines[-3].partition(credit)
         self.assertEqual(text, credit)
         self.assertGreaterEqual(len(left.strip()), 4)
         self.assertGreaterEqual(len(right.strip()), 4)
         self.assertLessEqual(abs(len(left.strip()) - len(right.strip())), 1)
-        return len(left) + 1, len(lines) - 1
+        return len(left) + 1, len(lines) - 2
 
     def click_credit(self, terminal, screen, credit=FULL):
         x, y = self.assert_credit(screen, credit)
@@ -64,9 +64,9 @@ class CreditTests(unittest.TestCase):
         self.assertEqual(terminal.wait(), 0)
 
     def test_width_fallbacks(self):
-        for width, credit in ((70, FULL), (55, FULL),
+        for width, credit in ((70, FULL), (57, FULL),
                               (53, 'Crafted by Abdelrahman Yasser'),
-                              (41, 'Crafted by Abdelrahman Yasser'),
+                              (43, 'Crafted by Abdelrahman Yasser'),
                               (40, 'by Abdelrahman Yasser')):
             with self.subTest(width=width):
                 terminal = Terminal(self, width, [], no_color=True, ascii_icons=True)
@@ -79,13 +79,14 @@ class CreditTests(unittest.TestCase):
         terminal = Terminal(self, 32, [], no_color=True)
         self.assertNotIn('Abdelrahman Yasser', terminal.settle())
 
-    def test_loading_credit_navigates_after_loading(self):
+    def test_loading_credit_click_is_dropped(self):
         terminal = real_terminal(self, 100)
         screen = terminal.until(loading)
         x, y = self.assert_credit(screen)
-        screen = terminal.until(lambda s: 'maclean 1.1.0' in s,
+        screen = terminal.until(lambda s: 'You can free about' in s,
                                 f'\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m'.encode())
         self.assert_credit(screen)
+        self.assertNotIn('Source code', screen)
         terminal.send(b'q')
         self.assertEqual(terminal.wait(), 0)
 

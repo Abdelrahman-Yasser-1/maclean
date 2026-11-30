@@ -25,7 +25,7 @@ class Terminal:
     """Run maclean on a controlling terminal and consume one full paint at a time."""
 
     def __init__(self, case, width, args, ascii_icons=False, no_color=False, fixture=None,
-                 home=None, env=None):
+                 home=None, env=None, height=32):
         if home is None:
             temporary = tempfile.TemporaryDirectory()
             case.addCleanup(temporary.cleanup)
@@ -38,16 +38,17 @@ class Terminal:
             fixture(home, config)
         base = env
         env = dict(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
-                   TERM="xterm-256color", MACLEAN_DEMO="1", LC_ALL="en_US.UTF-8")
+                   TERM="xterm-256color", MACLEAN_DEMO="1", MACLEAN_NO_RESIZE="1", LC_ALL="en_US.UTF-8")
         if base is not None:
             # A real (non-demo) run in a throwaway HOME: the caller owns the environment.
-            env = dict(base, TERM="xterm-256color")
+            env = dict(base)
+            env.setdefault("TERM", "xterm-256color")
         if no_color:
             env["NO_COLOR"] = "1"
         self.master, self.slave = os.openpty()
         case.addCleanup(os.close, self.master)
         case.addCleanup(os.close, self.slave)
-        self.resize(width)
+        self.resize(width, height)
         # A hard-coded "stty echo" would look correct on a default PTY.
         original = termios.tcgetattr(self.slave)
         original[3] &= ~termios.ECHO
@@ -87,8 +88,8 @@ class Terminal:
             pass
         return self.process.returncode
 
-    def resize(self, width):
-        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", 32, width, 0, 0))
+    def resize(self, width, height=32):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
 
     def read(self, timeout):
         if not select.select([self.master], [], [], timeout)[0]:
@@ -149,7 +150,7 @@ class Terminal:
 
 def current_tab(screen):
     """Return the full screen name from any NO_COLOR header band."""
-    first = screen.splitlines()[0]
+    first = next((line for line in screen.splitlines() if line.strip()), "")
     match = re.search(r"\[(?:(\d)(?: [A-Za-z ]+)?|([A-Za-z ]+))\]", first)
     if match:
         return SCREENS[int(match[1]) - 1] if match[1] else match[2]
@@ -232,7 +233,7 @@ class DashboardTests(unittest.TestCase):
         screen = terminal.settle()
         self.assertEqual(current_tab(screen), "Overview")
         for title in SCREENS:
-            self.assertIn(title, screen.splitlines()[0])
+            self.assertIn(title, screen.splitlines()[1])
         self.assertRegex(screen, r"You can free about [\d.]+ [GMK]B safely")
         self.assertIn("Worth a look", screen)
         terminal.send(b"q")
@@ -292,18 +293,19 @@ class DashboardTests(unittest.TestCase):
             frame = terminal.settle()
             with self.subTest(width=width):
                 self.assertLessEqual(max(map(len, frame.splitlines())), width)
-                first = frame.splitlines()[0]
+                first = frame.splitlines()[1]
                 if width < 40:
                     self.assertIn("Make the window bigger", frame)
                     continue
                 self.assertEqual(current_tab(frame), "Overview")
-                if width >= 65:
+                inner = width - (4 if width >= 60 else 2)
+                if inner >= 65:
                     self.assertIn("maclean", first)
                     self.assertTrue(all(t in first for t in SCREENS), first)
-                elif width >= 60:
+                elif inner >= 60:
                     self.assertTrue(all(f"{i} {t}" in first for i, t in enumerate(SHORT, 1)), first)
                     self.assertNotIn("maclean", first)
-                elif width >= 50:
+                elif inner >= 50:
                     self.assertTrue(all(t in first for t in ("1 Overview", "2 Clean", "3 Certs",
                                                             "4 Hist", "5 Set", "6 About")), first)
                 else:
@@ -315,7 +317,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(bars[0], bars[-1])
         for (wide_width, wider), (width, narrower) in zip(bars[:-2], bars[1:-1]):
             with self.subTest(wider_width=wide_width, narrower_width=width):
-                if width >= 100:
+                if wide_width == 60:
+                    # The side margin drops from 2 to 1 at 59 columns, so the
+                    # inner area (and the bar) can grow by that one column.
+                    self.assertLessEqual(abs(wider - narrower), 2)
+                elif width >= 100:
                     self.assertGreaterEqual(wider, narrower)
                 else:
                     self.assertGreater(wider, narrower)
@@ -328,19 +334,20 @@ class DashboardTests(unittest.TestCase):
             terminal.settle()
             for key, name in enumerate(SCREENS, 1):
                 screen = terminal.press(str(key).encode())
-                first = screen.splitlines()[0]
+                first = next((line for line in screen.splitlines() if line.strip()), "")
                 with self.subTest(width=width, screen=name):
                     self.assertLessEqual(len(first), width)
                     self.assertIn("DRY RUN", first)
                     self.assertEqual(current_tab(screen), name)
-                    if width >= 75:
+                    inner = width - (4 if width >= 60 else 2)
+                    if inner >= 75:
                         self.assertTrue(all(t in first for t in SCREENS), first)
-                    elif width >= 70:
+                    elif inner >= 70:
                         self.assertTrue(all(t in first for t in SHORT), first)
-                    elif width >= 60:
+                    elif inner >= 60:
                         self.assertIn("4 Hist", first.replace("[", "").replace("]", ""))
                         self.assertIn("5 Set", first.replace("[", "").replace("]", ""))
-                    elif width >= 50:
+                    elif inner >= 50:
                         self.assertIn(f"[{key}]", first)
                     else:
                         self.assertIn(f"< {name} >", first)
@@ -360,7 +367,7 @@ class DashboardTests(unittest.TestCase):
                     lines = screen.splitlines()
                     self.assertLessEqual(max(map(len, lines)), width)
                     self.assertLessEqual(len(lines), 32)
-                    self.assertIn("Quit", lines[-1])
+                    self.assertIn("Quit", lines[-2])
 
     def test_ascii_and_no_color(self):
         terminal = Terminal(self, 120, [], ascii_icons=True, no_color=True)
@@ -419,11 +426,11 @@ class DashboardTests(unittest.TestCase):
     def test_free_space_is_the_same_on_every_screen(self):
         terminal = Terminal(self, 120, [], no_color=True)
         screen = terminal.settle()
-        header = re.search(r"([\d.]+ [GMK]B) free", screen.splitlines()[0])[1]
+        header = re.search(r"([\d.]+ [GMK]B) free", screen.splitlines()[1])[1]
         disk = re.search(r"([\d.]+ [GMK]B) free of", screen)[1]
         self.assertEqual(header, disk)
         for key in b"2345":
-            first = terminal.press(bytes([key])).splitlines()[0]
+            first = terminal.press(bytes([key])).splitlines()[1]
             self.assertIn(f"{header} free", first)
 
     def test_pick_opens_clean_up(self):

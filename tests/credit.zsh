@@ -9,7 +9,7 @@ export HOME=$fixture XDG_CONFIG_HOME=$fixture/config NO_COLOR=1
 source <(sed '/^# ---* main --/,$d' "$root/maclean")
 fail=0; checks=0
 expect() { (( checks++ )); if ! eval "$2"; then print -u2 -- "FAIL: $1"; (( fail++ )); fi; }
-screen_size() { W=${width:-100}; H=30; }
+screen_size() { W=${width:-100}; H=30; frame_area; }
 paint() { frame=("$@"); }
 width=100 UI_MOUSE=1 UI_ASCII=1 DEMO=0 DRY=1 SCREEN=1
 full='Thoughtfully crafted by Abdelrahman Yasser'
@@ -29,9 +29,9 @@ check_credit() {
   local found=0
   for box in "${UI_MOUSE_HITS[@]}"; do
     fields=(${=box})
-    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 )); then
+    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
       found=1
-      expect 'only credit text is clickable in the footer' '[[ ${plain[fields[1],fields[3]]} == "$want" ]] && (( fields[4] == H - 1 ))'
+      expect 'only credit text is clickable in the footer' '[[ ${plain[fields[1]-X0,fields[3]-X0]} == "$want" ]] && (( fields[4] == H - 1 + Y0 ))'
       UI_RESIZED=0; KEY=
       mouse_read <<< "0;${fields[1]};${fields[2]}M"
       expect 'credit mouse packet produces screen:6 only' '[[ $KEY == screen:6 ]]'
@@ -50,7 +50,7 @@ done
 LD_TITLE='Getting things ready' LD_STEP=2 LD_FOUND=1 LD_TOTAL=1 LD_DONE=0 LD_TICK=0
 MEASURE_BIG_I=0 LD_AGE=0
 tui_loading_render
-check_credit "$full"
+expect 'loading keeps credit and only a quit hitbox' '[[ ${frame[-2]} == *"$full"* && ${(F)UI_MOUSE_HITS} == *" q" && ${(F)UI_MOUSE_HITS} != *" screen:6"* ]]'
 # Drive the real overlay renderers, returning through their ordinary close key.
 functions[saved_read_key]=$functions[read_key]
 read_key() { KEY=esc; }
@@ -68,7 +68,7 @@ read_key() {
   local box fields
   for box in "${UI_MOUSE_HITS[@]}"; do
     fields=(${=box})
-    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 )); then
+    if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
       mouse_read <<< "0;${fields[1]};${fields[2]}M"
       return
     fi
@@ -96,7 +96,7 @@ SCREEN=5; SET_EDIT=cache_ttl SET_INPUT=123; KEY=screen:6; tui_key
 expect 'credit navigation escapes the settings editor without saving' '(( SCREEN == 6 )) && [[ $SET_INPUT == 123 ]]'
 SET_EDIT= SET_INPUT=
 functions[read_key]=$functions[saved_read_key]
-for pair in '100|Thoughtfully crafted by Abdelrahman Yasser' '70|Thoughtfully crafted by Abdelrahman Yasser' '55|Thoughtfully crafted by Abdelrahman Yasser' '53|Crafted by Abdelrahman Yasser' '41|Crafted by Abdelrahman Yasser' '40|by Abdelrahman Yasser'; do
+for pair in '100|Thoughtfully crafted by Abdelrahman Yasser' '70|Thoughtfully crafted by Abdelrahman Yasser' '57|Thoughtfully crafted by Abdelrahman Yasser' '53|Crafted by Abdelrahman Yasser' '43|Crafted by Abdelrahman Yasser' '40|by Abdelrahman Yasser'; do
   width=${pair%%|*}; want=${pair#*|}
   tui_render; check_credit "$want"
 done
@@ -108,14 +108,17 @@ expect 'too-narrow rule has neither credit nor its hitbox' '[[ $LN != *"Abdelrah
 # Unicode uses the same dim treatment as the top rule.
 width=100; UI_ASCII=0; unset NO_COLOR; ui_colors; tui_render
 expect 'credit shares the dim rule style' '[[ ${frame[-2]} == " $D"*"$full"*"$N" && ${frame[-2]} == *─* ]]'
-# Loading consumes a click as navigation and never leaks its packet as a key.
-UI_ASCII=1; NO_COLOR=1; ui_colors; SCREEN=1; tui_loading_render
+# The visible credit is inert during loading; its packet never becomes a key.
 for box in "${UI_MOUSE_HITS[@]}"; do
   fields=(${=box})
-  if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 )); then
-    tui_loading_poll <<< $'\e[<'"0;${fields[1]};${fields[2]}M"
-    expect 'loading credit requests About after loading' '(( SCREEN == 6 && ! ${RUN:-0} ))'
+  if [[ ${fields[5]} == screen:6 ]] && (( fields[2] == H - 1 + Y0 )); then
+    credit_x=${fields[1]} credit_y=${fields[2]}
   fi
 done
+UI_ASCII=1; NO_COLOR=1; ui_colors; SCREEN=1; tui_loading_render
+expect 'loading does not register credit navigation' '[[ ${(F)UI_MOUSE_HITS} != *" screen:6"* ]]'
+tui_loading_poll <<< $'\e[<'"0;$credit_x;${credit_y}M"
+expect 'loading credit click is dropped' '(( SCREEN == 1 && ! ${RUN:-0} ))'
+
 print "$((checks-fail)) credit checks passed; $fail failed"
 (( fail == 0 ))
