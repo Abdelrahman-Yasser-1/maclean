@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: every node_modules row said "Can't check" on a real Mac. Only the current user's live processes must now be visible to `lsof`; other users' processes (unreadable without admin rights) and zombies (no working directory) are ignored. A surviving process of yours without a readable folder, or one working inside a project, still blocks removal, and `lsof` exiting non-zero with usable output is accepted.
+- A missing default `~/Projects` folder is a normal empty state in the app (Settings offers the folder picker), and `maclean node-modules scan` names the missing folder and how to set another one. Covered by tests.
+- Redesign About as a centered card (name and version, tagline, license / install / config facts, then Project and Author sections with icons, a dim label column, and the focused row's action at the right). Project links now include Docs, Report an issue and Changelog.
+
 - Fix the app freezing on "Looking for node_modules": the scan now runs in the background with progress (found, reading, measuring N of M), q and Ctrl-C work during it, node_modules sizes are measured in parallel, and the folder walk no longer starts a process per folder. The expensive per-project checks (open files, Git, recent use, hard links, disks) run when you select a project ("Not checked" until then); they still run again before anything is removed.
 - Center loading without tabs, free space or selection totals; retain the author credit and a centered Quit hint, with reduced detail in short windows.
 - Add shared frame padding and matching mouse offsets on every screen; reduce margins in small windows.

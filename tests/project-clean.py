@@ -122,9 +122,10 @@ class ProjectCleanTests(unittest.TestCase):
         path.chmod(0o755)
 
     def process_snapshot(self, pid=1, cwd="/"):
-        # ps -axo pid= returns only IDs. lsof -Fpn0 also emits the fd field
-        # fcwd on macOS, with NUL field separators and newlines per record.
-        self.snapshot("ps", f"printf '%s\\n' {pid}\n")
+        # ps -axo pid=,uid=,stat= describes the caller's live processes.
+        # lsof -Fpn0 also emits the fd field fcwd on macOS, with NUL field
+        # separators and newlines per record.
+        self.snapshot("ps", f"printf '%s %s S\\n' {pid} \"$(id -u)\"\n")
         self.snapshot("lsof", "printf '%s\\000\\n%s\\000%s\\000\\n' "
                       + shlex.join([f"p{pid}", "fcwd", "n" + str(cwd)]) + "\n")
 

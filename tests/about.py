@@ -1,4 +1,4 @@
-"""About navigation and external actions in disposable homes/terminals."""
+"""About navigation, layout and external actions in disposable homes/terminals."""
 import importlib.util
 from pathlib import Path
 import sys
@@ -12,8 +12,14 @@ spec = importlib.util.spec_from_file_location('cleanup', Path(__file__).with_nam
 cleanup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cleanup)
 
+LINKS = ('Source code', 'Docs', 'Report an issue', 'Changelog',
+         'Email', 'Phone', 'LinkedIn', 'GitHub')
+
 
 class AboutTests(unittest.TestCase):
+    def focused(self, screen, label):
+        return next(line for line in screen.splitlines() if label in line)
+
     def test_demo_widths_plain_ascii_and_cycle(self):
         for width in (150, 100, 80, 60, 45):
             with self.subTest(width=width):
@@ -21,28 +27,66 @@ class AboutTests(unittest.TestCase):
                 t.settle()
                 screen = t.press(b'6')
                 self.assertIn('maclean 1.1.0', screen)
-                self.assertIn('Source code', screen)
+                self.assertIn('Project', screen)
+                for label in ('Source code', 'Docs', 'Report an issue', 'Changelog'):
+                    self.assertIn(label, screen)
+                self.assertIn('MIT', screen)
                 self.assertNotIn('TODO', screen)
-                if width >= 60:  # narrower windows scroll the contacts below the fold
-                    self.assertIn('Email', screen)
                 self.assertNotIn('Portfolio', screen)
+                if width >= 60:  # narrow windows scroll the contacts below the fold
+                    self.assertIn('Author', screen)
+                    self.assertIn('Abdelrahman Yasser', screen)
+                    self.assertIn('Email', screen)
+                # The first link is focused: cursor, bold value and its action.
+                first = self.focused(screen, 'Source code')
+                self.assertTrue(first.strip().startswith('>'), first)
+                if width >= 60:
+                    self.assertIn('enter Open', first)
+                self.assertIn('c Copy', screen)
+                self.assertIn('q Quit', screen)
                 # Narrow screens scroll/wrap contacts; inspect each focused row.
-                for key, value in ((b'\x1b[B' * 3, 'abdelrahman.yasser.365@gmail.com'),
-                                   (b'\x1b[B', '+201019347297'),
-                                   (b'\x1b[B', 'linkedin.com/in/abdelrahman-yasser-346491197')):
+                for key, label, value in ((b'\x1b[B' * 4, 'Email', 'abdelrahman.yasser.365@gmail.com'),
+                                          (b'\x1b[B', 'Phone', '+201019347297'),
+                                          (b'\x1b[B', 'LinkedIn', 'linkedin.com/in/abdelrahman-yasser-346491197'),
+                                          (b'\x1b[B', 'GitHub', 'github.com/Abdelrahman-Yasser-1')):
                     contact = t.press(key)
-                    self.assertIn(value, ''.join(line.strip(' >') for line in contact.splitlines()))
+                    flat = ''.join(contact.split()).replace('enterOpen', '')
+                    self.assertIn(value, flat)
+                    self.assertTrue(self.focused(contact, label).strip().startswith('>'), contact)
                 t.press(b'g')
                 self.assertTrue(screen.isascii())
                 self.assertNotIn(b'\x1b[36m', t.raw)
                 self.assertTrue(all(len(line) <= width for line in screen.splitlines()))
-                self.assertIn('Demo mode: would open' if width >= 60 else 'Demo mode: would', t.press(b'\r'))
+                self.assertIn('Demo mode: would open' if width >= 60 else 'Demo mode: would',
+                              t.press(b'\r'))
                 self.assertIn('Overview', t.press(b'\t').splitlines()[1])
                 self.assertIn('About', t.press(b'\x1b[Z').splitlines()[1])
                 self.assertIn('Settings' if width >= 69 else 'Set', t.press(b'\x1b[Z').splitlines()[1])
                 self.assertIn('About', t.press(b'\t').splitlines()[1])
                 t.send(b'q')
                 self.assertEqual(t.wait(), 0)
+
+    def test_block_is_centered_and_capped_on_wide_terminals(self):
+        t = Terminal(self, 150, [], ascii_icons=True, no_color=True)
+        t.settle()
+        screen = t.press(b'6')
+        title = self.focused(screen, 'maclean 1.1.0')
+        self.assertGreaterEqual(len(title) - len(title.lstrip()), 20)
+        content = ('maclean 1.1.0', 'Reclaim ', 'MIT ', 'Project', 'Source code', 'Docs',
+                   'Report an issue', 'Changelog', 'Author', 'Abdelrahman Yasser',
+                   'Email', 'Phone', 'LinkedIn', 'GitHub')
+        for line in screen.splitlines():
+            if 'Thoughtfully' not in line and any(label in line for label in content):
+                self.assertLessEqual(len(line.strip()), 76, line)
+
+    def test_labels_are_dim_and_values_bold_in_color_mode(self):
+        t = Terminal(self, 100, [], ascii_icons=True)
+        t.settle()
+        t.press(b'6')
+        self.assertIn(b'\x1b[2m', t.raw)
+        self.assertIn(b'\x1b[1m', t.raw)
+        t.send(b'q')
+        self.assertEqual(t.wait(), 0)
 
 
 class AboutActions(unittest.TestCase):
@@ -68,14 +112,14 @@ class AboutActions(unittest.TestCase):
         self.assertIn('Source code', screen)
         self.assertIn('Opened github.com/', t.press(b'\r'))
         self.assertEqual(opened.read_text(), 'https://github.com/Abdelrahman-Yasser-1/maclean\n')
-        for _ in range(6):
+        for _ in range(7):
             screen = t.press(b'\x1b[B')
-        self.assertRegex(screen, r'[>›]\s+GitHub')
+        self.assertRegex(screen, r'[>›]\s+.*GitHub')
         self.assertIn('Copied.', t.press(b'c'))
         self.assertEqual(copied.read_text(), 'github.com/Abdelrahman-Yasser-1')
         t.press(b'\r')
         self.assertEqual(opened.read_text().splitlines()[-1], 'https://github.com/Abdelrahman-Yasser-1')
-        for key, value, url in ((b'g' + b'\x1b[B' * 3, 'abdelrahman.yasser.365@gmail.com',
+        for key, value, url in ((b'g' + b'\x1b[B' * 4, 'abdelrahman.yasser.365@gmail.com',
                                  'mailto:abdelrahman.yasser.365@gmail.com'),
                                 (b'\x1b[B', '+201019347297', 'tel:+201019347297'),
                                 (b'\x1b[B', 'linkedin.com/in/abdelrahman-yasser-346491197',

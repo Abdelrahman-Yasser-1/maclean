@@ -75,6 +75,31 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn('schedule_profile =', text)
         self.assertFalse((self.home / 'Library/LaunchAgents').exists())
 
+    def test_existing_common_folder_with_node_project_is_suggested(self):
+        (self.config / 'config.zsh').unlink()
+        (self.home / 'Projects').rmdir()
+        (self.home / 'Work').rmdir()
+        (self.home / 'Code/app').mkdir(parents=True)
+        (self.home / 'Code/app/package.json').write_text('{}')
+        t, screen = self.launch()
+        self.assertIn('Where are your node_modules folders?', screen)
+        self.assertIn('chosen', screen)
+        text = self.file.read_text()
+        self.assertIn('scan_root = ~/Code', text)
+        self.assertNotIn('scan_root = ~/Projects', text)
+        t.send(b'\x1bq')
+        self.assertEqual(t.wait(), 0)
+
+    def test_missing_common_folders_still_open_the_folder_browser(self):
+        (self.config / 'config.zsh').unlink()
+        (self.home / 'Projects').rmdir()
+        (self.home / 'Work').rmdir()
+        t, screen = self.launch()
+        self.assertIn('Where are your node_modules folders?', screen)
+        self.assertIn('space Choose', screen)
+        t.send(b'\x1bq')
+        self.assertEqual(t.wait(), 0)
+
     def test_each_setup_step_owns_keys_and_escape_skips(self):
         titles = ('Where are your node_modules folders?',
                   'Clean up automatically?', 'Mouse in maclean?')

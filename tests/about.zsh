@@ -36,6 +36,9 @@ assert x['schema'] == 1 and x['version'] == '1.1.0'
 assert x['author'] == 'Abdelrahman Yasser'
 entries = {e['label']: e for e in x['entries']}
 assert entries['Source code']['url'] == 'https://github.com/Abdelrahman-Yasser-1/maclean'
+assert entries['Docs']['url'] == 'https://github.com/Abdelrahman-Yasser-1/maclean/tree/main/docs'
+assert entries['Report an issue']['url'] == 'https://github.com/Abdelrahman-Yasser-1/maclean/issues'
+assert entries['Changelog']['url'] == 'https://github.com/Abdelrahman-Yasser-1/maclean/releases'
 assert entries['GitHub']['url'] == 'https://github.com/Abdelrahman-Yasser-1'
 assert entries['License']['text'] == 'MIT'
 assert entries['Email']['text'] == 'abdelrahman.yasser.365@gmail.com'
@@ -47,13 +50,22 @@ assert 'Portfolio' not in entries and 'TODO' not in str(x)
 PY
 json_code=$?
 expect 'About JSON schema and values' '(( json_code == 0 ))'
-mkdir -p "$fixture/Projects/app/node_modules"
+mkdir -p "$fixture/Projects/app/node_modules" "$fixture/bin"
+cat > "$fixture/bin/ps" <<'SH'
+#!/bin/sh
+printf '%s %s S\n' 1 "$(id -u)"
+SH
+cat > "$fixture/bin/lsof" <<'SH'
+#!/bin/sh
+printf 'p1\000\nfcwd\000n/\000\n'
+SH
+chmod +x "$fixture/bin/ps" "$fixture/bin/lsof"
 print '{"name":"about-fixture"}' > "$fixture/Projects/app/package.json"
 print '{}' > "$fixture/Projects/app/package-lock.json"
 for flags in '' '--json'; do
-  "$root/maclean" projects scan --root "$fixture/Projects" ${=flags} > "$fixture/legacy" 2> "$fixture/legacy.err"
+  PATH=$fixture/bin:$PATH "$root/maclean" projects scan --root "$fixture/Projects" ${=flags} > "$fixture/legacy" 2> "$fixture/legacy.err"
   legacy=$?
-  "$root/maclean" node-modules scan --root "$fixture/Projects" ${=flags} > "$fixture/alias" 2> "$fixture/alias.err"
+  PATH=$fixture/bin:$PATH "$root/maclean" node-modules scan --root "$fixture/Projects" ${=flags} > "$fixture/alias" 2> "$fixture/alias.err"
   alias_code=$?
   expect "alias matches projects scan $flags" '(( legacy == 0 && alias_code == 0 )) && cmp -s "$fixture/legacy" "$fixture/alias" && cmp -s "$fixture/legacy.err" "$fixture/alias.err"'
 done
@@ -72,7 +84,7 @@ MACLEAN_OPEN=$fixture/open MACLEAN_PBCOPY=$fixture/pbcopy DEMO=0
 about_entries; ABOUT_CUR=1
 about_open
 expect 'Source code dispatches exact URL' '[[ $(<"$fixture/opened") == https://github.com/Abdelrahman-Yasser-1/maclean && $MSG == "Opened github.com/Abdelrahman-Yasser-1/maclean in your browser." ]]'
-for i in 1 2 3 4 5 6; do KEY=down; about_key; done
+for i in 1 2 3 4 5 6 7; do KEY=down; about_key; done
 expect 'link navigation skips License and Installed at' '[[ ${ABOUT_LABEL[ABOUT_CUR]} == GitHub ]]'
 KEY=c; about_key
 expect 'copy dispatches focused display value' '[[ $(<"$fixture/copied") == github.com/Abdelrahman-Yasser-1 && $MSG == Copied. ]]'
@@ -82,24 +94,24 @@ DEMO=1; rm "$fixture/opened"; about_open
 expect 'demo never launches open' '[[ ! -e $fixture/opened && $MSG == "Demo mode: would open https://github.com/Abdelrahman-Yasser-1" ]]'
 DEMO=0
 # The real contact rows use the shared action wrapper and clipboard.
-ABOUT_CUR=6; about_open
+ABOUT_CUR=7; about_open
 expect 'email dispatch and status' '[[ $(tail -n 1 "$fixture/opened") == mailto:abdelrahman.yasser.365@gmail.com && $MSG == "Opened a new email to abdelrahman.yasser.365@gmail.com" ]]'
 KEY=c; about_key
 expect 'copy email' '[[ $(<"$fixture/copied") == abdelrahman.yasser.365@gmail.com ]]'
-ABOUT_CUR=7; about_open
+ABOUT_CUR=8; about_open
 expect 'phone dispatch and status' '[[ $(tail -n 1 "$fixture/opened") == tel:+201019347297 && $MSG == "Calling +201019347297 with FaceTime (or the default phone app)." ]]'
 KEY=c; about_key
 expect 'copy phone' '[[ $(<"$fixture/copied") == +201019347297 ]]'
-ABOUT_CUR=8; about_open
+ABOUT_CUR=9; about_open
 expect 'LinkedIn dispatch' '[[ $(tail -n 1 "$fixture/opened") == https://www.linkedin.com/in/abdelrahman-yasser-346491197/ ]]'
 MACLEAN_OPEN=/usr/bin/false; about_open
 expect 'failed opening reports failure' '[[ $MSG == "Couldn"*"open"* ]]'
 commands[maclean]=/opt/homebrew/bin/maclean
 about_entries
-expect 'Homebrew installation label' '[[ ${ABOUT_TEXT[5]} == "/opt/homebrew/bin/maclean (Homebrew)" ]]'
+expect 'Homebrew installation label' '[[ ${ABOUT_TEXT[6]} == "/opt/homebrew/bin/maclean (Homebrew)" ]]'
 commands[maclean]=/tmp/maclean
 about_entries
-expect 'standalone installation label' '[[ ${ABOUT_TEXT[5]} == /tmp/maclean ]]'
+expect 'standalone installation label' '[[ ${ABOUT_TEXT[6]} == /tmp/maclean ]]'
 SCREEN=5; KEY=tab; tui_key
 expect 'tab includes About' '(( SCREEN == 6 ))'
 KEY=tab; tui_key

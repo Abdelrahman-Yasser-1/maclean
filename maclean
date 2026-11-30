@@ -34,7 +34,7 @@ PY=/usr/bin/python3
 DEMO=${MACLEAN_DEMO:-0}
 
 # All About content lives here. Unknown contacts stay hidden until filled in.
-typeset -ga ABOUT_LABEL ABOUT_TEXT ABOUT_URL ABOUT_GROUP ABOUT_CREDIT
+typeset -ga ABOUT_LABEL ABOUT_TEXT ABOUT_URL ABOUT_GROUP ABOUT_CREDIT ABOUT_LINES
 about_entries() {
   local label value url group installed=${commands[maclean]:-${MACLEAN_SELF:-$0}} prefix=${HOMEBREW_PREFIX:-}
   ABOUT_LABEL=() ABOUT_TEXT=() ABOUT_URL=() ABOUT_GROUP=() ABOUT_CREDIT=()
@@ -51,8 +51,9 @@ about_entries() {
     ABOUT_GROUP+=("$group") ABOUT_LABEL+=("$label") ABOUT_TEXT+=("$value") ABOUT_URL+=("$url")
   done <<'TABLE'
 Project|Source code|github.com/Abdelrahman-Yasser-1/maclean|https://github.com/Abdelrahman-Yasser-1/maclean
-Project|Report a problem|github.com/Abdelrahman-Yasser-1/maclean/issues|https://github.com/Abdelrahman-Yasser-1/maclean/issues
-Project|Releases|github.com/Abdelrahman-Yasser-1/maclean/releases|https://github.com/Abdelrahman-Yasser-1/maclean/releases
+Project|Docs|github.com/Abdelrahman-Yasser-1/maclean/tree/main/docs|https://github.com/Abdelrahman-Yasser-1/maclean/tree/main/docs
+Project|Report an issue|github.com/Abdelrahman-Yasser-1/maclean/issues|https://github.com/Abdelrahman-Yasser-1/maclean/issues
+Project|Changelog|github.com/Abdelrahman-Yasser-1/maclean/releases|https://github.com/Abdelrahman-Yasser-1/maclean/releases
 Project|License|MIT|
 Project|Installed at|@installed|
 Author|Email|abdelrahman.yasser.365@gmail.com|
@@ -1433,6 +1434,8 @@ ui_icon() {
     step-wait) u='·' a='.' ;;
     error) u='✗' a='x' ;;
     link) u='→' a='->' ;;
+    mail) u='@' a='@' ;;
+    phone) u='☎' a='T' ;;
     fill) u='█' a='#' ;;
     track) u='░' a='.' ;;
     rule) u='─' a='-' ;;
@@ -3783,29 +3786,107 @@ about_open() {
   esac
 }
 
+about_row_icon() {  # label url -> REPLY; one-cell glyphs with ASCII fallbacks
+  case $1 in
+    Email) ui_icon mail ;;
+    Phone) ui_icon phone ;;
+    *) [[ -n $2 ]] && ui_icon link || ui_icon dot ;;
+  esac
+}
+
+# Wrap one value for the first line (which may reserve room for the action)
+# and all following lines. Every character is kept.
+about_value_lines() {
+  local rest=$1 first=$2 next=$3 cut pos width
+  ABOUT_LINES=()
+  (( first < 4 )) && first=4
+  (( next < 4 )) && next=4
+  width=$first
+  while (( ${(m)#rest} > width )); do
+    cut=${rest[1,width+1]}
+    pos=${cut[(I) ]}
+    if (( pos > 1 )); then
+      ABOUT_LINES+=("${rest[1,pos-1]}")
+      rest=${rest[pos+1,-1]}
+    else
+      ABOUT_LINES+=("${rest[1,width]}")
+      rest=${rest[width+1,-1]}
+    fi
+    width=$next
+  done
+  [[ -n $rest ]] && ABOUT_LINES+=("$rest")
+}
+
 about_render() {
   shell_begin || return 0
   about_entries
-  local i j group= marker style line first last n=${ABOUT_CUR:-1}
-  local -a rows owners
-  rows=("" "maclean $VERSION") owners=(0 0)
-  wrap_text $(( W - 4 )) 0 "$ABOUT_DESCRIPTION"
-  for line in "${WRAP[@]}"; do rows+=("$line"); owners+=(0); done
+  local i j group current='' n=${ABOUT_CUR:-1} text dot license installed install cfg
+  local left bw vcol iw=3 lw=16 pad firstw nextw action reduced focused
+  local -a rows owners kinds labels values actions
+  ui_icon dot; dot=$REPLY
   for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
-    if [[ ${ABOUT_GROUP[i]} != $group ]]; then
-      group=${ABOUT_GROUP[i]}
-      rows+=(""); owners+=(0)
-      if [[ $group == Author ]]; then rows+=("Made by $ABOUT_AUTHOR"); else rows+=("$group"); fi
-      owners+=(0)
-    fi
-    printf -v line '%-18s %s' "${ABOUT_LABEL[i]}" "${ABOUT_TEXT[i]}"
-    if [[ -n ${ABOUT_URL[i]} && ${ABOUT_LABEL[i]} == 'Source code' ]]; then line+='  opens in your browser'; fi
-    wrap_text $(( W - 6 )) 20 "$line"
-    for line in "${WRAP[@]}"; do rows+=("$line"); owners+=("$i"); done
+    case ${ABOUT_LABEL[i]} in
+      License) license=${ABOUT_TEXT[i]} ;;
+      'Installed at') installed=${ABOUT_TEXT[i]} ;;
+    esac
   done
-  # Keep the focused link visible after navigation or resizing; scrolling can
-  # also reveal the non-selectable license and installation rows.
-  first=${owners[(i)$n]}; last=${owners[(I)$n]}
+  install='install script'
+  [[ $installed == *'(Homebrew)'* ]] && install=Homebrew
+  ui_home "$CONFIG_DIR"; cfg=$REPLY
+  # A readable card on wide terminals, still centred on narrow ones.
+  bw=$(( W < 80 ? W - 4 : 76 ))
+  (( bw > W - 4 )) && bw=$(( W - 4 ))
+  (( bw < 20 )) && bw=W
+  left=$(( (W - bw) / 2 ))
+  (( left < 0 )) && left=0
+  pad=${(l:left:: :)}
+  vcol=$(( 2 + iw + 1 + lw + 1 ))
+  (( vcol > bw - 12 )) && vcol=$(( bw - 12 ))
+  (( vcol < 6 )) && vcol=6
+  if (( n < 1 || n > ${#ABOUT_LABEL} )) || [[ -z ${ABOUT_URL[n]:-} ]]; then
+    for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+      [[ -n ${ABOUT_URL[i]} ]] && { n=$i; break; }
+    done
+  fi
+  ABOUT_CUR=$n
+  rows+=("maclean $VERSION"); owners+=(0); kinds+=(name); labels+=(''); values+=("maclean $VERSION"); actions+=('')
+  wrap_text $bw 0 "$ABOUT_DESCRIPTION"
+  for text in "${WRAP[@]}"; do
+    rows+=("$text"); owners+=(0); kinds+=(tagline); labels+=(''); values+=("$text"); actions+=('')
+  done
+  wrap_text $bw 0 "$license $dot $install $dot $cfg"
+  for text in "${WRAP[@]}"; do
+    rows+=("$text"); owners+=(0); kinds+=(facts); labels+=(''); values+=("$text"); actions+=('')
+  done
+  for (( i=1; i<=${#ABOUT_LABEL}; i++ )); do
+    case ${ABOUT_LABEL[i]} in License|'Installed at') continue ;; esac
+    group=${ABOUT_GROUP[i]}
+    if [[ $group != $current ]]; then
+      current=$group
+      rows+=(""); owners+=(0); kinds+=(blank); labels+=(''); values+=(''); actions+=('')
+      rows+=("$group"); owners+=(0); kinds+=(section); labels+=(''); values+=("$group"); actions+=('')
+      if [[ $group == Author ]]; then
+        rows+=("$ABOUT_AUTHOR"); owners+=(0); kinds+=(author)
+        labels+=(''); values+=("$ABOUT_AUTHOR"); actions+=('')
+      fi
+    fi
+    ui_text "${ABOUT_TEXT[i]}"; text=$REPLY
+    firstw=$(( bw - vcol )) nextw=$(( bw - vcol )) action=''
+    if (( i == n )) && [[ -n ${ABOUT_URL[i]} ]]; then
+      action='enter Open'
+      reduced=$(( firstw - ${#action} - 2 ))
+      if (( reduced >= 10 )); then firstw=$reduced; else action=''; fi
+    fi
+    about_value_lines "$text" $firstw $nextw
+    rows+=("${ABOUT_LINES[1]}"); owners+=("$i"); kinds+=(row)
+    labels+=("${ABOUT_LABEL[i]}"); values+=("${ABOUT_LINES[1]}"); actions+=("$action")
+    for (( j=2; j<=${#ABOUT_LINES}; j++ )); do
+      rows+=("${ABOUT_LINES[j]}"); owners+=("$i"); kinds+=(cont)
+      labels+=(''); values+=("${ABOUT_LINES[j]}"); actions+=('')
+    done
+  done
+  # Keep the focused link visible after navigation or resizing.
+  local first=${owners[(i)$n]} last=${owners[(I)$n]}
   : ${ABOUT_OFF:=0}
   if [[ ${ABOUT_FOLLOW:-1} == 1 ]]; then
     (( first <= ABOUT_OFF )) && ABOUT_OFF=$(( first - 1 ))
@@ -3814,12 +3895,35 @@ about_render() {
   (( ABOUT_OFF > ${#rows} - LY_BODY )) && ABOUT_OFF=$(( ${#rows} - LY_BODY ))
   (( ABOUT_OFF < 0 )) && ABOUT_OFF=0
   for (( j=ABOUT_OFF+1; j<=${#rows} && ${#BODY}<LY_BODY; j++ )); do
-    i=${owners[j]}; marker=' '; style=
-    if (( i > 0 )) && [[ -n ${ABOUT_URL[i]} ]]; then
-      (( i == n )) && { ui_icon cursor; marker=$REPLY; style=$B; }
-      body_hit "about:$i"
-    fi
-    body_text "$style" "  $marker ${rows[j]}"
+    i=${owners[j]}
+    case ${kinds[j]} in
+      blank) body_text '' '' ;;
+      name) body_text "$B" "$pad${values[j]}" ;;
+      tagline) body_text '' "$pad${values[j]}" ;;
+      facts) body_text "$D" "$pad${values[j]}" ;;
+      section) body_text "$B" "$pad${values[j]}" ;;
+      author) body_text "$B" "$pad  ${values[j]}" ;;
+      row)
+        focused=0; (( i > 0 && i == n )) && focused=1
+        [[ -n ${ABOUT_URL[i]:-} ]] && body_hit "about:$i"
+        ln_new; LNMAX=$W
+        ln_put '' "$pad"
+        if (( focused )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put '' '  '; fi
+        about_row_icon "${labels[j]}" "${ABOUT_URL[i]:-}"
+        ln_put "$D" "$REPLY"
+        ln_to $(( left + 2 + iw ))
+        ln_put "$D" "${labels[j]}" $(( left + vcol ))
+        ln_to $(( left + vcol ))
+        if (( focused )); then ln_put "$B" "${values[j]}"; else ln_put '' "${values[j]}"; fi
+        [[ -n ${actions[j]} ]] && ln_right "$D" "${actions[j]}" $(( left + bw ))
+        body_line ;;
+      cont)
+        ln_new; LNMAX=$W
+        ln_put '' "$pad"
+        ln_to $(( left + vcol ))
+        if (( i > 0 && i == n )); then ln_put "$B" "${values[j]}"; else ln_put '' "${values[j]}"; fi
+        body_line ;;
+    esac
   done
   HINTS=(enter 'enter Open' c 'c Copy' '?' '? Keys' q 'q Quit')
   STATUS_LEFT=
@@ -4537,7 +4641,9 @@ setup_start() {
   local folder_path
   local -a candidates original
   original=("${PROJECT_SCAN_ROOTS[@]}")
-  for folder_path in Projects Developer Code code src work Work Documents/GitHub repos; do
+  # Only common folders that exist and hold Node projects are preselected; the
+  # folder browser lets the user add any other location.
+  for folder_path in Projects Developer Code code src dev work Work Documents/GitHub repos; do
     [[ -d $HOME/$folder_path ]] && setup_has_modules "$HOME/$folder_path" 3 && candidates+=("$HOME/$folder_path")
   done
   SETUP_STEP=folders SCREEN=5 SET_LIST=scan_root
@@ -6167,37 +6273,75 @@ _projects_physical() {
 
 _projects_identity() { REPLY=$(stat -f '%d:%i' "$1" 2>/dev/null) && [[ $REPLY == <->:<-> ]]; }
 
+# PIDs this snapshot must be able to inspect. A normal user can only read the
+# working directory of their own processes, so other users' processes (which
+# live outside the user's home) are ignored; zombies (state Z) have no working
+# directory at all. Root keeps the original strict requirement: every process
+# from the snapshot must be visible.
+typeset -ga _P_PS_PIDS
+_projects_process_pids() {
+  local listing line pid uid stat
+  local -a fields
+  _P_PS_PIDS=()
+  listing=$(ps -axo pid=,uid=,stat= 2>&1) || return 1
+  [[ -n $listing ]] || return 1
+  for line in "${(@f)listing}"; do
+    fields=(${=line})
+    (( ${#fields} == 0 )) && continue
+    (( ${#fields} == 3 )) || return 1
+    pid=$fields[1] uid=$fields[2] stat=$fields[3]
+    [[ $pid == <-> && $uid == <-> && $stat == [A-Za-z]* ]] || return 1
+    if (( EUID == 0 )); then
+      _P_PS_PIDS+=("$pid")
+    elif (( uid == UID )) && [[ $stat != Z* ]]; then
+      _P_PS_PIDS+=("$pid")
+    fi
+  done
+  return 0
+}
+
 # One system process snapshot per scan (and a fresh one before validation).
-# lsof's NUL fields preserve whitespace/newlines; diagnostics make it unknown.
+# lsof's NUL fields preserve whitespace/newlines; unusable fields make it
+# unknown. lsof can exit non-zero when it cannot inspect some processes, so its
+# usable stdout is accepted even then.
 _projects_process_snapshot() {
-  local listing processes survivors field pid='' cwd='' unknown=0 live
-  local -A observed
+  local listing field pid='' cwd='' unknown=0 live skip
+  local -A observed relevant remaining
   _P_CWDS=() _P_PROCESS_STATE=unknown
-  processes=$(ps -axo pid= 2>&1) || return
-  [[ -n $processes && $processes != *[^[:space:]0-9]* ]] || return
-  listing=$(lsof -nP -a -d cwd -Fpn0 2>&1) || return
+  _projects_process_pids || return
+  local -a first=("${_P_PS_PIDS[@]}")
+  (( $#first )) || return
+  for live in "${first[@]}"; do relevant[$live]=1; done
+  listing=$(lsof -nP -a -d cwd -Fpn0 2>/dev/null)
   [[ -n $listing ]] || return
   for field in "${(@0)listing}"; do
     field=${field#$'\n'}
     [[ -n $field ]] || continue
     case $field in
-      p<->) pid=${field#p} ;;
+      p<->)
+        pid=${field#p}
+        # Ignore records for other users' processes and zombies.
+        skip=0
+        [[ -n ${relevant[$pid]:-} ]] || skip=1 ;;
       fcwd) ;;
-      n/*) [[ -n $pid ]] || { unknown=1; continue; }
-           cwd=${field#n}
-           [[ $cwd != *' (deleted)' && $cwd != *' (revoked)' ]] || unknown=1
-           _P_CWDS+=("$cwd"); observed[$pid]=1 ;;
-      *) unknown=1 ;;
+      n/*)
+        (( skip )) && continue
+        [[ -n $pid ]] || { unknown=1; continue; }
+        cwd=${field#n}
+        [[ $cwd != *' (deleted)' && $cwd != *' (revoked)' ]] || { unknown=1; continue; }
+        _P_CWDS+=("$cwd"); observed[$pid]=1 ;;
+      *)
+        (( skip )) && continue
+        unknown=1 ;;
     esac
   done
   # Processes that exited during lsof do not leave a visibility gap. Every
   # surviving PID from the first snapshot must have a readable cwd.
-  survivors=$(ps -axo pid= 2>&1) || return
-  [[ -n $survivors && $survivors != *[^[:space:]0-9]* ]] || return
-  local -A remaining
-  for live in ${=survivors}; do remaining[$live]=1; done
-  for live in ${=processes}; do
-    [[ -n ${remaining[$live]} && -z ${observed[$live]} ]] && unknown=1
+  _projects_process_pids || return
+  local -a second=("${_P_PS_PIDS[@]}")
+  for live in "${second[@]}"; do remaining[$live]=1; done
+  for live in "${first[@]}"; do
+    [[ -n ${remaining[$live]:-} && -z ${observed[$live]:-} ]] && unknown=1
   done
   (( $#_P_CWDS && ! unknown )) && _P_PROCESS_STATE=clear
 }
@@ -6776,7 +6920,14 @@ projects_scan() {
   # Validate every root before producing any record.
   for root in "${_P_ROOTS[@]}"; do
     [[ $root == /* ]] || { _projects_warning 'scan roots must be absolute'; return 1; }
+    local shown_root=$root
     root=${root:a}
+    if [[ ! -e $root && ! -L $root ]]; then
+      P_SCAN_STATUS=missing
+      ui_home "$shown_root"
+      _projects_warning "scan folder $REPLY doesn't exist. Set another one with 'maclean config' or in Settings."
+      return 1
+    fi
     if ! _projects_physical "$root" || [[ ! -d $root || ! -r $root || ! -x $root ]]; then
       _projects_warning "invalid, inaccessible or symlink scan root: ${(q)root}"; return 1
     fi

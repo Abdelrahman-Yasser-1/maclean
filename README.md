@@ -49,7 +49,7 @@ To update, run `maclean update`, which uses Homebrew if that's how you installed
 | `maclean node-modules clean --path ~/Projects/app --dry-run` | Validate dependency cleanup for one selected project. |
 | `maclean profiles` | Lists profiles. |
 | `maclean list` | Lists every target ID without measuring anything. |
-| `maclean about [--json]` | Prints version, source, issues, releases, license, installation path and author links. |
+| `maclean about [--json]` | Prints version, source, docs, issues, changelog, license, installation path and author links. |
 | `maclean history` | Shows what `maclean` cleaned before. |
 | `maclean update` | Updates to the latest release. `--check` only tells you if there is one. |
 
@@ -69,7 +69,7 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 | **4 History** | What maclean cleaned and how much it freed. |
 | **5 Settings** | Change all common settings in place: cleaning, schedule, project folders, signing warnings and display. Changes save immediately. **Enter** edits, **←/→** steps presets, **x** resets, and **e** opens the saved file in your Mac text editor. |
 
-| **6 About** | Version, source code, issues, releases, MIT license, installation path and author links. **↑/↓** focuses links; **Enter** or a row click opens the link, **c** copies its value. Unknown contact details stay hidden. |
+| **6 About** | A centered card: **maclean 1.1.0**, tagline, and a dim facts row (license · install method · config folder), then **Project** (source code, docs, report an issue, changelog) and **Author** sections with an icon and label per row. **↑/↓** focuses a row, which shows its action at the right; **Enter** or a click opens it, **c** copies its value. Unknown contact details stay hidden. |
 
 The status bar shows the running total of your selection and the keys that matter there. About offers **enter Open**, **c Copy**, **? Keys**, **q Quit**. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
