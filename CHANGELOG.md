@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Clean up without leaving the app and without measuring everything again. After the review's `y` the app stays on its screen and shows a Cleaning screen: one row per item (waiting, running, done with the space freed, failed with the reason), `3 of 7`, and the last lines of the running command's output. `q` or Ctrl-C stop after the current item (a second Ctrl-C stops now); the terminal is restored on every exit. A results screen shows the total freed and every item (`Enter` back, `q` quit). Only the cleaned items (and the ones whose size overlaps them) are measured again, removed `node_modules` rows and moved profiles are dropped, and free space is refreshed; `r` still measures everything. Items that may ask for a password (`sudo`) and the typed `DELETE` step for `node_modules` still run on the normal screen. History entries are unchanged.
+- Fix: a failed cleanup whose only output line was a single line showed one character as its reason.
+
 - Fix the app freezing on "Looking for node_modules": the scan now runs in the background with progress (found, reading, measuring N of M), q and Ctrl-C work during it, node_modules sizes are measured in parallel, and the folder walk no longer starts a process per folder. The expensive per-project checks (open files, Git, recent use, hard links, disks) run when you select a project ("Not checked" until then); they still run again before anything is removed.
 - Center loading without tabs, free space or selection totals; retain the author credit and a centered Quit hint, with reduced detail in short windows.
 - Add shared frame padding and matching mouse offsets on every screen; reduce margins in small windows.

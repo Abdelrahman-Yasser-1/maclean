@@ -23,8 +23,8 @@ class PickerTests(unittest.TestCase):
         self.assertIn(text.encode(), terminal.output)
 
     def finish(self, terminal):
-        # After a run, maclean waits on the normal screen; q quits.
-        self.wait_for(terminal, "Press Enter to return")
+        # After a run, maclean shows the results inside the app; q quits.
+        self.wait_for(terminal, "Back to maclean")
         terminal.send(b"q\n")
         self.assertEqual(terminal.wait(), 0)
 
@@ -75,7 +75,7 @@ class PickerTests(unittest.TestCase):
         terminal.press(b" ")
         terminal.press(b"\r")
         terminal.send(b"y")
-        self.wait_for(terminal, "Press Enter to return")
+        self.wait_for(terminal, "Back to maclean")
         terminal.send(b"\n")
         screen = terminal.until(lambda s: current_tab(s) == "Clean up")
         self.assertEqual(selected(screen), 0)
@@ -90,7 +90,7 @@ class PickerTests(unittest.TestCase):
         terminal.press(b" ")
         terminal.press(b"\r")
         terminal.send(b"y")
-        self.wait_for(terminal, "Press Enter to return")
+        self.wait_for(terminal, "Back to maclean")
         self.assertIn(b"Moved 1 item (928 MB) to the Trash", terminal.output)
         self.assertNotIn(b"Freed about", terminal.output)
         terminal.send(b"q\n")

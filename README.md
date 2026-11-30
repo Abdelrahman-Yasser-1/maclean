@@ -73,7 +73,9 @@ Add `-n` to any clean for a dry run, `-y` to skip the confirmation, or `-f` to m
 
 The status bar shows the running total of your selection and the keys that matter there. About offers **enter Open**, **c Copy**, **? Keys**, **q Quit**. A selected parent includes its children (for example DerivedData, all projects includes DerivedData not used in 30 days), so the child shows **Included above** and is never counted twice.
 
-maclean opens with a centered loading block showing progress while it measures. Tabs, free space and selection totals appear after loading. Startup, refresh (`r`) and measurement after cleanup share this layout; while loading only **q** and **Ctrl-C** quit. The footer keeps the centered author credit. Small windows omit the tip first, then the biggest-item line.
+maclean opens with a centered loading block showing progress while it measures. Tabs, free space and selection totals appear after loading. Startup and refresh (`r`) share this layout; while loading only **q** and **Ctrl-C** quit.
+
+Cleaning stays inside the app. After you approve the review with `y`, a **Cleaning** screen lists every item with its state (waiting, running, done with the space freed, or failed with the reason), a `3 of 7` counter and the last lines of the running command's output. **q** stops after the current item; **Ctrl-C** does the same and closes the app, and a second Ctrl-C stops right away. When it finishes you see the total freed and each result (`Enter` goes back, `q` quits), and only what was cleaned is measured again, so the rest of the list keeps its sizes and the app does not reload. Items that may ask for your password (a command with `sudo`) and the typed `DELETE` step for `node_modules` still run on the normal terminal screen, then the app comes back. `r` still measures everything again. The footer keeps the centered author credit. Small windows omit the tip first, then the biggest-item line.
 
 Every screen has two columns of side padding and an empty row above and below. Below 60 columns the side padding becomes one column; below 16 rows the empty rows disappear.
 
