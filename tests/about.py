@@ -77,7 +77,8 @@ class AboutTests(unittest.TestCase):
                    'Email', 'Phone', 'LinkedIn', 'GitHub')
         for line in screen.splitlines():
             if 'Thoughtfully' not in line and any(label in line for label in content):
-                self.assertLessEqual(len(line.strip()), 76, line)
+                # The compact mascot lives in the free corner, right of the card.
+                self.assertLessEqual(len(line[:120].strip()), 76, line)
 
     def test_mascot_only_fills_free_corner(self):
         art = '\u2580\u2584\u2588'
