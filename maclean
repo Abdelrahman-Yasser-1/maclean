@@ -6199,15 +6199,29 @@ ui_repaint_ready() {
 
 # Mouse reporting is off before this quiet window begins. Bound the drain even
 # if a terminal keeps sending; keep echo disabled until the window has elapsed.
+# sysread takes everything already queued in one call, so a burst of hundreds of
+# wheel packets drains quickly even on a slow machine. The quiet window is wall
+# time, and a busy machine can pause this process past it, so the loop only ends
+# after one more instant read finds nothing, and anything still queued at the cap
+# is taken without waiting.
+tui_drain_one() {  # seconds to wait: success when something was read
+  local ch buf
+  if (( _DRAIN_BULK )); then sysread -i 0 -s 8192 -t $1 buf 2>/dev/null
+  else read -ru 0 -k 1 -t $1 ch 2>/dev/null; fi
+}
 tui_drain_input() {
-  local ch quiet=$EPOCHREALTIME started=$EPOCHREALTIME
-  while (( EPOCHREALTIME - started < 0.25 )); do
-    if read -ru 0 -k 1 -t 0.01 ch 2>/dev/null; then
-      quiet=$EPOCHREALTIME
-    elif (( EPOCHREALTIME - quiet >= 0.05 )); then
-      break
+  local quiet=$EPOCHREALTIME started=$EPOCHREALTIME n=0
+  typeset -g _DRAIN_BULK=0
+  zmodload -F zsh/system b:sysread 2>/dev/null && _DRAIN_BULK=1
+  while (( EPOCHREALTIME - started < 0.5 )); do
+    if tui_drain_one 0.01; then quiet=$EPOCHREALTIME; continue; fi
+    if (( EPOCHREALTIME - quiet >= 0.05 )); then
+      tui_drain_one 0 && { quiet=$EPOCHREALTIME; continue; }
+      return 0
     fi
   done
+  while (( n++ < 4096 )) && tui_drain_one 0; do :; done
+  return 0
 }
 
 tui_restore() {
