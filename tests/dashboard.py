@@ -27,7 +27,7 @@ class Terminal:
     """Run maclean on a controlling terminal and consume one full paint at a time."""
 
     def __init__(self, case, width, args, ascii_icons=False, no_color=False, fixture=None,
-                 home=None, env=None, height=32):
+                 home=None, env=None, height=32, record_residue=False):
         if home is None:
             temporary = tempfile.TemporaryDirectory()
             case.addCleanup(temporary.cleanup)
@@ -69,6 +69,13 @@ class Terminal:
         # Capture the restored mode before macOS revokes the slave on shell exit.
         wrapper = ('trap : INT; stty -g > before; "$@"; code=$?; '
                    'stty -g > after; exit "$code"')
+        if record_residue:
+            import shlex
+            drain = 'while read -ru 0 -k 1 -t 0.3 ch; do print -rn -- "$ch"; done'
+            wrapper = ('trap : INT; stty -g > before; "$@"; code=$?; '
+                       'stty -g > after; stty -echo -icanon min 1 time 0; '
+                       '/bin/zsh -c ' + shlex.quote(drain) +
+                       ' > residue; exit "$code"')
         self.process = subprocess.Popen(
             ["/bin/sh", "-c", wrapper, "pty-test", str(ROOT / "maclean"), *args],
             cwd=home, env=env, stdin=self.slave, stdout=self.slave,
@@ -120,7 +127,20 @@ class Terminal:
         return CSI.sub(b"", self.raw).decode().replace("\r", "")
 
     def send(self, keys):
-        os.write(self.master, keys)
+        # Large bursts must not deadlock: while the tty input queue is full the app
+        # may itself be blocked writing frames, so keep draining its output.
+        view = memoryview(keys)
+        os.set_blocking(self.master, False)
+        while view:
+            readable, writable, _ = select.select([self.master], [self.master], [], 1)
+            if readable:
+                self.read(0)
+            if writable:
+                try:
+                    view = view[os.write(self.master, view[:512]):]
+                except BlockingIOError:
+                    pass
+        os.set_blocking(self.master, True)
 
     def settle(self, quiet=0.25, screen=None):
         """Consume every complete paint until the program goes quiet."""

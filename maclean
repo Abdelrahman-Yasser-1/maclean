@@ -1582,7 +1582,8 @@ ui_layout() {
   LY_BADGE=16; (( W < 80 )) && LY_BADGE=13; (( W < 50 )) && LY_BADGE=0
   LY_PANE=0; (( W >= 130 )) && LY_PANE=38
   LY_INFO=0; (( W >= 80 && H >= 20 && ! LY_PANE )) && LY_INFO=2
-  LY_BODY=$(( H - 4 ))
+  LY_FOOT_GAP=0; (( ${OUTER_H:-$H} >= 16 )) && LY_FOOT_GAP=1
+  LY_BODY=$(( H - 4 - LY_FOOT_GAP ))
   LY_SMALL=0; (( ${OUTER_W:-$W} < 40 || ${OUTER_H:-$H} < 10 )) && LY_SMALL=1
   return 0
 }
@@ -1787,7 +1788,7 @@ sel_all_safe() {  # a: select every safe cache (parents only); toggles off when 
 # can be removed); it never selects anything by itself.
 project_check_ui() {  # index
   local i=$1 tmp worker=0 cancelled=0 code=1 name=${P_NAME[$1]}
-  local UI_POLL=1 UI_POLL_TIMEOUT=0.1
+  local UI_POLL=1 UI_POLL_TIMEOUT=0.1 UI_LAST_PAINT=0
   tmp=$(mktemp -d -t maclean-check) && chmod 700 "$tmp" || { say "$Y" "Couldn't check $name."; return 1; }
   {
     {
@@ -1802,7 +1803,7 @@ project_check_ui() {  # index
     } 2> /dev/null
     while [[ ! -f $tmp/done ]]; do
       say "$C" "Checking $name... esc Cancel"
-      tui_render
+      if ui_repaint_ready; then tui_render; UI_LAST_PAINT=$EPOCHREALTIME; fi
       read_key
       case $KEY in esc|q|Q|eof) cancelled=1; break ;; esac
       kill -0 $worker 2>/dev/null || { sleep 0.05; break; }
@@ -2043,7 +2044,7 @@ shell_bottom_rule() {  # LN: centered credit, with a hitbox on its text only
     left=$(( (n - ${(m)#credit} - 2) / 2 ))
     right=$(( n - ${(m)#credit} - 2 - left ))
     LN=" ${D}${(pl:left::$glyph:)} $credit ${(pl:right::$glyph:)}${N}"
-    mouse_hit $(( left + 3 )) $(( H - 1 )) $(( left + 2 + ${(m)#credit} )) $(( H - 1 )) screen:6
+    mouse_hit $(( left + 3 )) $(( H - 1 - ${LY_FOOT_GAP:-0} )) $(( left + 2 + ${(m)#credit} )) $(( H - 1 - ${LY_FOOT_GAP:-0} )) screen:6
   else
     LN=" ${D}${(pl:n::$glyph:)}${N}"
   fi
@@ -2056,6 +2057,7 @@ shell_paint() {  # the frame's hitboxes survive this paint (paint clears them ot
   out+=("$rule")
   for (( k=1; k<=LY_BODY; k++ )); do out+=("${BODY[k]}"); done
   shell_bottom_rule; out+=("$LN")
+  (( LY_FOOT_GAP )) && out+=("")
   shell_status; out+=("$LN")
   MSG= MSG_STYLE= MSG_EXPRESSION=
   paint "${out[@]}"
@@ -2697,9 +2699,9 @@ picker_collapse() {
 }
 
 picker_search() {
-  local original=$P_QUERY SEARCHING=1
+  local original=$P_QUERY SEARCHING=1 UI_LAST_PAINT=0
   while true; do
-    clean_render
+    if ui_repaint_ready; then clean_render; UI_LAST_PAINT=$EPOCHREALTIME; fi
     read_key
     case $KEY in
       screen:6) PAGES_KEY=$KEY; return ;;
@@ -2711,6 +2713,7 @@ picker_search() {
       ?) [[ $KEY == [[:print:]] ]] && P_QUERY+=$KEY ;;
     esac
     CUR=1; OFF=0
+    clean_view
   done
 }
 
@@ -2792,64 +2795,67 @@ page_line() {  # "tag<TAB>text" width -> LN
 # is on screen. Any resize reflows and restarts at the first page.
 picker_pages() {  # mode title source... (or one "@function args" that fills PAGE_SRC)
   local mode=$1 title=$2; shift 2
-  local offset=0 prev_w=-1 prev_h=-1 body last pages page before_w before_h n kind=$PAGES_KIND
-  local UI_MOUSE_FRAME=1
+  local offset=0 prev_w=-1 prev_h=-1 body last pages page n kind=$PAGES_KIND
+  local UI_MOUSE_FRAME=1 UI_LAST_PAINT=0 painted_last=0
   local -a lines
   PAGES_KEY=
   while true; do
-    shell_begin || {
-      read_key
-      case $KEY in resize|'') continue ;; q|Q|eof) QUIT=1; return 1 ;; *) return 1 ;; esac
-    }
-    if (( prev_w != W || prev_h != H )); then
-      offset=0 prev_w=$W prev_h=$H
-      if [[ ${1:-} == @* ]]; then ${=${1#@}}; else PAGE_SRC=("$@"); fi
-      page_wrap $(( W - 2 ))
-      lines=("${PAGE_LINES[@]}")
+    if ui_repaint_ready; then
+      shell_begin || {
+        read_key
+        case $KEY in resize|'') continue ;; q|Q|eof) QUIT=1; return 1 ;; *) return 1 ;; esac
+      }
+      if (( prev_w != W || prev_h != H )); then
+        offset=0 prev_w=$W prev_h=$H
+        if [[ ${1:-} == @* ]]; then ${=${1#@}}; else PAGE_SRC=("$@"); fi
+        page_wrap $(( W - 2 ))
+        lines=("${PAGE_LINES[@]}")
+      fi
+      body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
+      last=$(( offset + body ))
+      pages=$(( (${#lines} + body - 1) / body )); (( pages < 1 )) && pages=1
+      page=$(( offset / body + 1 ))
+      BODY=()
+      ln_new; ln_put "$B" "  $title"
+      if (( pages > 1 )); then ln_right "$D" "Page $page of $pages" $(( W - 1 ))
+      elif [[ -n $kind ]]; then ln_right "$D" "$kind" $(( W - 1 )); fi
+      body_line; BODY+=("")
+      for (( n=offset+1; n<=last && n<=${#lines}; n++ )); do page_line "${lines[n]}" $W; body_line; done
+      HINT_PIN=(esc '?')
+      case $mode in
+        review)
+          if (( last >= ${#lines} )); then
+            HINT_PIN=(y esc)
+            local go=$REVIEW_GO
+            if (( ${(m)#go} + 13 > W - 2 )); then
+              go='y Clean up'
+              (( DRY )) && go='y Preview'
+              [[ $REVIEW_GO == 'y Continue'* ]] && go='y Continue'
+            fi
+            HINTS=(y "$go")
+            (( pages > 1 )) && HINTS+=(pgup 'pgup Previous page')
+            HINTS+=(esc 'esc Cancel' '?' '? Keys')
+          else
+            n=$(( pages - page ))
+            STATUS_LEFT="Read every page to continue. $n more page$( (( n > 1 )) && print -n s)." STATUS_STYLE=
+            (( W < 70 )) && STATUS_LEFT="Read every page. $n more."
+            HINTS=(pgdn 'pgdn Next page' esc 'esc Back to list' '?' '? Keys')
+          fi ;;
+        help) HINT_PIN=(esc q); HINTS=(); (( pages > 1 )) && HINTS+=(pgdn 'pgdn More'); HINTS+=(esc 'esc Close' q 'q Quit') ;;
+        *)
+          HINTS=()
+          (( ${PAGES_SELECT:-0} )) && HINTS+=(space 'space Select')
+          (( pages > 1 )) && HINTS+=(pgdn 'pgdn More')
+          HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
+      esac
+      [[ $mode == review ]] && mascot_corner waiting
+      shell_paint
+      painted_last=$last
+      UI_LAST_PAINT=$EPOCHREALTIME
     fi
-    body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
     last=$(( offset + body ))
-    pages=$(( (${#lines} + body - 1) / body )); (( pages < 1 )) && pages=1
-    page=$(( offset / body + 1 ))
-    BODY=()
-    ln_new; ln_put "$B" "  $title"
-    if (( pages > 1 )); then ln_right "$D" "Page $page of $pages" $(( W - 1 ))
-    elif [[ -n $kind ]]; then ln_right "$D" "$kind" $(( W - 1 )); fi
-    body_line; BODY+=("")
-    for (( n=offset+1; n<=last && n<=${#lines}; n++ )); do page_line "${lines[n]}" $W; body_line; done
-    HINT_PIN=(esc '?')
-    case $mode in
-      review)
-        if (( last >= ${#lines} )); then
-          HINT_PIN=(y esc)
-          local go=$REVIEW_GO
-          if (( ${(m)#go} + 13 > W - 2 )); then
-            go='y Clean up'
-            (( DRY )) && go='y Preview'
-            [[ $REVIEW_GO == 'y Continue'* ]] && go='y Continue'
-          fi
-          HINTS=(y "$go")
-          (( pages > 1 )) && HINTS+=(pgup 'pgup Previous page')
-          HINTS+=(esc 'esc Cancel' '?' '? Keys')
-        else
-          n=$(( pages - page ))
-          STATUS_LEFT="Read every page to continue. $n more page$( (( n > 1 )) && print -n s)." STATUS_STYLE=
-          (( W < 70 )) && STATUS_LEFT="Read every page. $n more."
-          HINTS=(pgdn 'pgdn Next page' esc 'esc Back to list' '?' '? Keys')
-        fi ;;
-      help) HINT_PIN=(esc q); HINTS=(); (( pages > 1 )) && HINTS+=(pgdn 'pgdn More'); HINTS+=(esc 'esc Close' q 'q Quit') ;;
-      *)
-        HINTS=()
-        (( ${PAGES_SELECT:-0} )) && HINTS+=(space 'space Select')
-        (( pages > 1 )) && HINTS+=(pgdn 'pgdn More')
-        HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
-    esac
-    [[ $mode == review ]] && mascot_corner waiting
-    shell_paint
-    before_w=${OUTER_W:-$W}; before_h=${OUTER_H:-$H}
     read_key
-    screen_size
-    (( ${OUTER_W:-$W} == before_w && ${OUTER_H:-$H} == before_h )) || continue
+    [[ $KEY == resize ]] && { prev_w=-1; continue; }
     case $KEY in
       down|j|pgdn|mousewheeldown) (( last < ${#lines} )) && offset=$last ;;
       space) if [[ $mode != review ]] && (( ${PAGES_SELECT:-0} )); then PAGES_KEY=space; return 1; fi
@@ -2860,7 +2866,7 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
       ''|resize|tick) ;;
       y|Y)
         if [[ $mode == review ]]; then
-          (( last >= ${#lines} )) && return 0
+          (( painted_last >= ${#lines} )) && return 0
           say warning "Read every page first: press pgdn."
         fi ;;
       '?') [[ $mode == help ]] || help_overlay; (( QUIT )) && return 1 ;;
@@ -3085,28 +3091,31 @@ help_src() {
 tui_profile() {
   local -a names=("${(@ko)PROFILES}")
   local n i k pos=1 offset body count kb sel=0 id tail dot
-  local UI_MOUSE_FRAME=1
+  local UI_MOUSE_FRAME=1 UI_LAST_PAINT=0
   ui_icon dot; dot=$REPLY
   while true; do
-    shell_begin || { read_key; [[ $KEY == (resize|'') ]] && continue; return; }
-    body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
-    offset=$(( (pos - 1) / body * body ))
-    body_text "$B" "  Select a profile"; BODY+=("")
-    for (( i=offset+1; i<=$#names && i<=offset+body; i++ )); do
-      n=${names[i]}
-      profile_items $n; count=$PI_N kb=$PI_KB
-      body_hit "profile:$i"
-      ln_new
-      if (( i == pos )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
-      ln_put "$( (( i == pos )) && print -n $B)" "${(r:10:)n}"
-      hum $kb
-      tail="$count item$( (( count != 1 )) && print -n s) $dot $REPLY"
-      (( W >= 70 )) && ln_put "$D" " ${PROFILE_DESC[$n]}" $(( W - ${#tail} - 3 ))
-      ln_right "" "$tail" $(( W - 1 ))
-      body_line
-    done
-    HINT_PIN=(enter esc); HINTS=(enter 'enter Add to selection' esc 'esc Cancel' '?' '? Keys')
-    shell_paint
+    if ui_repaint_ready; then
+      shell_begin || { read_key; [[ $KEY == (resize|'') ]] && continue; return; }
+      body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
+      offset=$(( (pos - 1) / body * body ))
+      body_text "$B" "  Select a profile"; BODY+=("")
+      for (( i=offset+1; i<=$#names && i<=offset+body; i++ )); do
+        n=${names[i]}
+        profile_items $n; count=$PI_N kb=$PI_KB
+        body_hit "profile:$i"
+        ln_new
+        if (( i == pos )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put "" "  "; fi
+        ln_put "$( (( i == pos )) && print -n $B)" "${(r:10:)n}"
+        hum $kb
+        tail="$count item$( (( count != 1 )) && print -n s) $dot $REPLY"
+        (( W >= 70 )) && ln_put "$D" " ${PROFILE_DESC[$n]}" $(( W - ${#tail} - 3 ))
+        ln_right "" "$tail" $(( W - 1 ))
+        body_line
+      done
+      HINT_PIN=(enter esc); HINTS=(enter 'enter Add to selection' esc 'esc Cancel' '?' '? Keys')
+      shell_paint
+      UI_LAST_PAINT=$EPOCHREALTIME
+    fi
     read_key
     case $KEY in
       screen:6) PAGES_KEY=$KEY; return ;;
@@ -4433,6 +4442,7 @@ folder_browser_key() {
       space) FB_QUERY+=' ' FB_CUR=1 ;;
       *) [[ ${#KEY} == 1 && $KEY != [[:cntrl:]] ]] && { FB_QUERY+=$KEY; FB_CUR=1; } ;;
     esac
+    folder_browser_rows
     return 0
   fi
   case $KEY in
@@ -4465,6 +4475,7 @@ folder_browser_key() {
     esc) if [[ -n $SETUP_STEP ]]; then setup_finish; else folder_browser_close; fi ;;
     q|Q|eof) QUIT=1 ;;
   esac
+  folder_browser_rows
   return 0
 }
 
@@ -5397,11 +5408,13 @@ mouse_read() {
   [[ $packet =~ $pattern ]] || return 0
   local button=$((10#${match[1]})) x=$((10#${match[2]})) y=$((10#${match[3]}))
   (( button <= 255 && x >= 1 && x <= 32767 && y >= 1 && y <= 32767 )) || return 0
+  # Wheel packets arrive dozens per second: never fork for them. A click is rare
+  # and acts on a hitbox, so confirm the window still matches the painted frame.
   local before_w=${OUTER_W:-$W} before_h=${OUTER_H:-$H}
-  screen_size
+  (( button == 0 )) && screen_size
   if (( UI_RESIZED || before_w != ${OUTER_W:-$W} || before_h != ${OUTER_H:-$H} || UI_MOUSE_W != ${OUTER_W:-$W} || UI_MOUSE_H != ${OUTER_H:-$H} )); then
     mouse_clear
-    (( UI_RESIZED || before_w != ${OUTER_W:-$W} || before_h != ${OUTER_H:-$H} )) && KEY=resize
+    KEY=resize
     UI_RESIZED=0
     return 0
   fi
@@ -5552,12 +5565,39 @@ tui_grow_window() {
   done
   return 0
 }
+# Keep the next byte intact while amortizing renders over queued input. Each
+# loop owns its timestamp, so entering an overlay always paints its first frame.
+ui_repaint_ready() {
+  if [[ -z ${UI_PENDING:-} ]]; then
+    read -ru 0 -k 1 -t 0 UI_PENDING 2>/dev/null || UI_PENDING=
+  fi
+  if [[ -n $UI_PENDING ]] && (( ! UI_RESIZED && EPOCHREALTIME - ${UI_LAST_PAINT:-0} < 0.06 )); then
+    return 1
+  fi
+  UI_LAST_PAINT=$EPOCHREALTIME
+  return 0
+}
+
+# Mouse reporting is off before this quiet window begins. Bound the drain even
+# if a terminal keeps sending; keep echo disabled until the window has elapsed.
+tui_drain_input() {
+  local ch quiet=$EPOCHREALTIME started=$EPOCHREALTIME
+  while (( EPOCHREALTIME - started < 0.25 )); do
+    if read -ru 0 -k 1 -t 0.01 ch 2>/dev/null; then
+      quiet=$EPOCHREALTIME
+    elif (( EPOCHREALTIME - quiet >= 0.05 )); then
+      break
+    fi
+  done
+}
+
 tui_restore() {
   mascot_off
   mouse_clear; UI_MOUSE_DISCARD=0; UI_PENDING=
   if (( UI_ENTERED )); then
     UI_ENTERED=0
     print -n -- $'\e[?1000l\e[?1006l\e[?25h'
+    tui_drain_input
     tput rmcup 2>/dev/null
     stty "$SAVED_STTY" 2>/dev/null < "$TTY"
   fi
@@ -5617,7 +5657,7 @@ tui_loading_poll() {  # loading drops every key except quit
     fi
     read -ru 0 -k 1 -t 0 ch 2>/dev/null || break
     case $ch in
-      q|Q) tui_load_quit 0 ;;
+      q|Q|$'\x04') tui_load_quit 0 ;;
       $'\x03') tui_load_quit 130 ;;
       $'\e')
         read -ru 0 -k 1 -t 0.03 c1 2>/dev/null || continue
@@ -5626,7 +5666,7 @@ tui_loading_poll() {  # loading drops every key except quit
         [[ $c2 == '<' ]] || continue
         mouse_read
         case $KEY in
-          q|Q) tui_load_quit 0 ;;
+          q|Q|$'\x04') tui_load_quit 0 ;;
         esac ;;
     esac
   done
@@ -5678,7 +5718,7 @@ tui_loading_render() {
   shell_begin || return 0
   UI_RESIZED=0
   local roots r ps=$LD_STEP s tip line plain
-  local area=$(( H - 2 )) block_w=0 indent top k mascot_h=0 mascot_w=0
+  local area=$(( H - 2 - LY_FOOT_GAP )) block_w=0 indent top k mascot_h=0 mascot_w=0
   local -a out block
   local full_w=$W
   local -a rl
@@ -5750,6 +5790,7 @@ tui_loading_render() {
   while (( ${#out} < area )); do out+=(""); done
   mouse_clear
   shell_bottom_rule; out+=("$LN")
+  (( LY_FOOT_GAP )) && out+=("")
   # Credit remains visible, but all loading mouse input except Quit is dropped.
   mouse_clear; mouse_frame_begin
   indent=$(( (W - 6) / 2 ))
@@ -5843,14 +5884,15 @@ tui_key() {  # one key on the current screen
     backtab) tui_go $(( (SCREEN + ${#SCREENS} - 2) % ${#SCREENS} + 1 )) ;;
   esac
   PAGES_KEY=
+  (( SCREEN == 2 && ! QUIT && ! RUN )) && [[ $KEY != (mousewheelup|mousewheeldown|up|down|j|k|tick|resize) ]] && clean_view
   return 0
 }
 
 tui_loop() {
-  local repaint=1 UI_POLL=0 before_w before_h
+  local repaint=1 UI_POLL=0 before_w before_h UI_LAST_PAINT=0
   while true; do
     settings_reload_if_changed
-    (( repaint || SET_RELOADED )) && tui_render
+    if (( repaint || SET_RELOADED )) && ui_repaint_ready; then tui_render; UI_LAST_PAINT=$EPOCHREALTIME; fi
     UI_POLL=1
     read_key
     UI_POLL=0

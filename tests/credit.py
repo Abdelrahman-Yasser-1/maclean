@@ -33,12 +33,13 @@ class CreditTests(unittest.TestCase):
         lines = screen.splitlines()
         self.assertEqual(len(lines), 32)
         self.assertNotIn(credit, lines[-1])
-        left, text, right = lines[-3].partition(credit)
+        self.assertFalse(lines[-3].strip())
+        left, text, right = lines[-4].partition(credit)
         self.assertEqual(text, credit)
         self.assertGreaterEqual(len(left.strip()), 4)
         self.assertGreaterEqual(len(right.strip()), 4)
         self.assertLessEqual(abs(len(left.strip()) - len(right.strip())), 1)
-        return len(left) + 1, len(lines) - 2
+        return len(left) + 1, len(lines) - 3
 
     def click_credit(self, terminal, screen, credit=FULL):
         x, y = self.assert_credit(screen, credit)

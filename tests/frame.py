@@ -75,6 +75,18 @@ class FrameFixtures(unittest.TestCase):
                     if height == 12:
                         self.assertNotIn('Sizes are remembered', text)
 
+    def test_footer_gap_on_all_screens_with_compact_short_fallback(self):
+        for height in (12, 15, 16, 24):
+            for scene in ('1', '2', '3', '4', '5', '6'):
+                for loading_screen in (False, True):
+                    lines = self.render(100, height, loading_screen, scene=scene)
+                    margin = int(height >= 16)
+                    credit = height - margin - (3 if height >= 16 else 2)
+                    self.assertIn('Yasser', lines[credit])
+                    if height >= 16:
+                        self.assertFalse(lines[credit + 1].strip())
+                    self.assertIn('Quit', lines[height - margin - 1])
+
     def test_color_does_not_change_loading_alignment(self):
         self.assertEqual(self.render(100, 24, True, no_color=False),
                          self.render(100, 24, True))
@@ -135,7 +147,7 @@ class FrameFixtures(unittest.TestCase):
             if action in labels:
                 self.assertIn(labels[action], span)
                 seen.add(action)
-            if action == 'screen:6' and y1 == 22:
+            if action == 'screen:6' and y1 == 21:
                 self.assertEqual(span, 'Thoughtfully crafted by Abdelrahman Yasser')
                 seen.add('credit')
         self.assertEqual(seen, {'screen:2', 'row:1', '?', 'q', 'credit'})
