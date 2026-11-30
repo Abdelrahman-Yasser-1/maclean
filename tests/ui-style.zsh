@@ -49,6 +49,60 @@ paint() { frame=("$@"); }
 UI_MOUSE=1 UI_ASCII=1
 B=$'\e[1m'; C=$'\e[36m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; D=$'\e[2m'; N=$'\e[0m'; RV=$'\e[7m'
 line_with() { local l; for l in "${frame[@]}"; do [[ $l == *$1* ]] && { REPLY=$l; return 0; }; done; REPLY=; return 1; }
+# Decoration must preserve content, wrapping, pagination and hitboxes. Capture
+# the content passed to paint, before it adds the mascot's own cells.
+mascot_content_contract() {
+  local saved_paint=$functions[paint] saved_read=$functions[read_key]
+  local saved_enabled=$functions[mascot_enabled]
+  local width height=30 SCREEN MASCOT=0 NO_MASCOT_OPT=0 MACLEAN_NO_MASCOT=0
+  local PAGES_KIND= REVIEW_GO='y Clean up' QUIT=0 CERT_CUR=1 CERT_OFF=0
+  local -a T_SEL=(1 0 1 1) P_SELECTED=(1) PROF_SEL=(1)
+  local -a captured baseline baseline_hits captured_hits
+  local renderer setting
+  # This suite captures frames without a terminal; exercise both settings
+  # while keeping mascot placement and rendering real.
+  mascot_enabled() { (( MASCOT )); }
+  paint() {
+    frame=("$@")
+    captured+=("${(F)frame}")
+    captured_hits+=("${(F)UI_MOUSE_HITS}")
+  }
+  read_key() {
+    KEY=esc
+    (( last < ${#lines} )) && KEY=pgdn
+    return 0
+  }
+  for width in 80 100 110 130 150; do
+    for renderer in overview certificates review; do
+      for setting in 0 1; do
+        MASCOT=$setting captured=() captured_hits=()
+        case $renderer in
+          overview) SCREEN=1 height=30; overview_render ;;
+          certificates) SCREEN=3 height=30 CERT_OFF=0; cert_render ;;
+          review) SCREEN=2 height=20; picker_pages review 'Review cleanup' @review_src ;;
+        esac
+        if (( ! setting )); then
+          baseline=("${captured[@]}") baseline_hits=("${captured_hits[@]}")
+        else
+          expect "$renderer preserves all content at $width with mascot on" '[[ ${(F)captured} == ${(F)baseline} ]]'
+          expect "$renderer preserves hitboxes at $width with mascot on" '[[ ${(F)captured_hits} == ${(F)baseline_hits} ]]'
+          if [[ $renderer == review ]]; then
+            expect "review comparison covers multiple pages at $width" '(( ${#captured} > 1 ))'
+          elif [[ $renderer == overview && $width == 150 ]]; then
+            expect 'mascot still fits beside wide Overview content' '(( M_VISIBLE ))'
+          elif [[ $renderer == certificates && $width == 110 ]]; then
+            expect 'certificate headings keep Team at 110 columns' 'line_with Name && [[ $REPLY == *Name*Team*Expires*Status* ]]'
+            expect 'mascot yields to certificate list at 110 columns' '(( ! M_VISIBLE ))'
+          fi
+        fi
+      done
+    done
+  done
+  functions[paint]=$saved_paint
+  functions[read_key]=$saved_read
+  functions[mascot_enabled]=$saved_enabled
+}
+mascot_content_contract
 clean_render
 expect 'tab row shows the current tab in reverse video' '[[ ${frame[1]} == *$RV*"Clean up"* ]]'
 expect 'tabs are mouse targets' '[[ ${(F)UI_MOUSE_HITS} == *" screen:1"* && ${(F)UI_MOUSE_HITS} == *" screen:5"* && ${(F)UI_MOUSE_HITS} == *" screen:6"* ]]'

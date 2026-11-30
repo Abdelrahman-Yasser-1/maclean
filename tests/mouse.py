@@ -15,7 +15,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dashboard
-from dashboard import FRAME_END, Terminal, current_tab
+from dashboard import Terminal, current_tab
 
 
 def sgr(x, y, button=0, final="M"):
@@ -40,14 +40,9 @@ class MouseTests(unittest.TestCase):
 
     def exchange(self, terminal, data):
         terminal.send(data)
-        screen = terminal.frame()
         # A resize or modal transition can paint more than once. Consume all
         # completed paints before deriving coordinates for the next action.
-        while True:
-            if FRAME_END in terminal.pending:
-                screen = terminal.frame()
-            elif not terminal.read(0.2):
-                return screen
+        return terminal.settle(quiet=0.2)
 
     def point(self, screen, label, last=False):
         matches = [(line.index(label) + 1, row)

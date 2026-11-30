@@ -12,6 +12,7 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -43,6 +44,8 @@ class Terminal:
             # A real (non-demo) run in a throwaway HOME: the caller owns the environment.
             env = dict(base)
             env.setdefault("TERM", "xterm-256color")
+        # Content tests need quiet screens; motion tests explicitly opt in.
+        env.setdefault("MACLEAN_NO_ANIMATION", "1")
         if no_color:
             env["NO_COLOR"] = "1"
         self.master, self.slave = os.openpty()
@@ -85,7 +88,8 @@ class Terminal:
                 raise AssertionError(f"maclean still running. Last output: {self.output[-300:]!r}")
             self.read(0.05)
         while self.read(0):
-            pass
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Output did not go quiet after exit: {self.output[-300:]!r}")
         return self.process.returncode
 
     def resize(self, width, height=32):
@@ -117,17 +121,21 @@ class Terminal:
     def send(self, keys):
         os.write(self.master, keys)
 
-    def settle(self, quiet=0.25):
+    def settle(self, quiet=0.25, screen=None):
         """Consume every complete paint until the program goes quiet."""
-        screen = self.frame()
         deadline = time.monotonic() + TIMEOUT * 4
+        if screen is None:
+            screen = self.frame()
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError(f"Screen did not go quiet. Last output: {self.output[-600:]!r}")
             if FRAME_END in self.pending:
                 screen = self.frame()
-            elif not self.read(quiet):
+            elif not self.read(min(quiet, remaining)):
                 # The loading screen pauses between steps; the app is not up yet.
                 loading = "Getting things ready" in screen or "Measuring again" in screen
-                if loading and time.monotonic() < deadline:
+                if loading:
                     continue
                 return screen
 
@@ -161,6 +169,31 @@ def current_tab(screen):
 def gb(text):
     value, unit = text.split()
     return float(value) * {"GB": 1048576, "MB": 1024, "KB": 1}[unit]
+
+
+class TerminalHarnessTests(unittest.TestCase):
+    def test_settle_times_out_on_continuous_output(self):
+        for data in (b"tick", b"Overview" + FRAME_END):
+            with self.subTest(data=data):
+                terminal = Terminal.__new__(Terminal)
+                terminal.pending = b"Overview" + FRAME_END
+                terminal.output = b""
+                ticks = iter(i / 10 for i in range(100))
+                reads = 0
+
+                def read(timeout):
+                    nonlocal reads
+                    reads += 1
+                    terminal.pending += data
+                    terminal.output += data
+                    # Stop the pre-fix helper too, so this regression cannot hang.
+                    return reads < 20
+
+                terminal.read = read
+                with patch.object(time, "monotonic", side_effect=lambda: next(ticks)), \
+                     patch(__name__ + ".TIMEOUT", 0.1):
+                    with self.assertRaisesRegex(AssertionError, "did not go quiet"):
+                        terminal.settle()
 
 
 class CurrentTabTests(unittest.TestCase):

@@ -27,7 +27,7 @@ def slow_fixture(home, config):
     )
 
 
-def real_terminal(case, width, **kw):
+def real_terminal(case, width, runtime_env=None, **kw):
     """A real (not demo) run in a throwaway HOME; demo data loads instantly and skips the screen."""
     temporary = tempfile.TemporaryDirectory()
     case.addCleanup(temporary.cleanup)
@@ -42,7 +42,10 @@ def real_terminal(case, width, **kw):
         tool.chmod(0o755)
     env = dict(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="en_US.UTF-8",
                MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
-               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1")
+               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1",
+               MACLEAN_NO_ANIMATION="1")
+    if runtime_env:
+        env.update(runtime_env)
     return Terminal(case, width, [], fixture=slow_fixture, no_color=True, home=home, env=env, **kw)
 
 
@@ -108,9 +111,8 @@ class LoadingTests(unittest.TestCase):
         terminal, _ = self.start()
         terminal.send(b"a\ry")
         screen = terminal.until(lambda s: "You can free about" in s)
-        while terminal.read(0.5):  # any later paint would show a dropped key acting
-            while dashboard.FRAME_END in terminal.pending:
-                screen = terminal.frame()
+        # Any later paint would show a dropped key acting. Bound the quiet wait.
+        screen = terminal.settle(quiet=0.5, screen=screen)
         self.assertEqual(current_tab(screen), "Overview")
         self.assertNotIn("selected", screen.splitlines()[-2])
         self.assertNotRegex(screen, r"(?i)review")

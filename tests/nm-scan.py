@@ -63,7 +63,8 @@ def real_terminal(case, width, slow_du, projects, height=32):
     (config / "settings.zsh").write_text("setup_done = on\n")
     env = dict(HOME=str(home), PATH=f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="en_US.UTF-8",
                MACLEAN_SECURITY=str(tools / "security"), MACLEAN_OPENSSL=str(tools / "openssl"),
-               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1", MACLEAN_NO_MASCOT="1")
+               MACLEAN_CODESIGN=str(tools / "codesign"), MACLEAN_NO_RESIZE="1", MACLEAN_NO_MASCOT="1",
+               MACLEAN_NO_ANIMATION="1")
     return Terminal(case, width, [], no_color=True, home=home, env=env, height=height)
 
 

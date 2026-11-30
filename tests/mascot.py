@@ -302,15 +302,15 @@ class MascotTests(unittest.TestCase):
             fixture(home, config)
             with (config / 'settings.zsh').open('a') as f:
                 f.write(settings)
-        if runtime_env:
-            env = dict(HOME='', PATH='/usr/bin:/bin:/usr/sbin:/sbin', TERM='xterm-256color',
-                       MACLEAN_DEMO='1', MACLEAN_NO_RESIZE='1', LC_ALL='en_US.UTF-8')
-            env.update(runtime_env)
-            temporary = tempfile.TemporaryDirectory()
-            self.addCleanup(temporary.cleanup)
-            home = Path(temporary.name)
-            env['HOME'] = str(home)
-            kw.update(home=home, env=env)
+        env = dict(HOME='', PATH='/usr/bin:/bin:/usr/sbin:/sbin', TERM='xterm-256color',
+                   MACLEAN_DEMO='1', MACLEAN_NO_RESIZE='1', LC_ALL='en_US.UTF-8',
+                   MACLEAN_NO_ANIMATION='0')
+        env.update(runtime_env or {})
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name)
+        env['HOME'] = str(home)
+        kw.update(home=home, env=env)
         term = Terminal(self, 150, list(args), fixture=configure, no_color=True, **kw)
         term.until(lambda s: current_tab(s) == 'Overview')
         return term
@@ -323,7 +323,7 @@ class MascotTests(unittest.TestCase):
         return term.output[start:]
 
     def test_loading_art_changes_with_real_measurement_steps(self):
-        term = loading.real_terminal(self, 100)
+        term = loading.real_terminal(self, 100, runtime_env={'MACLEAN_NO_ANIMATION': '0'})
         first = term.frame()
         measured = term.until(loading.loading)
         def art(screen):

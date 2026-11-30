@@ -1543,18 +1543,12 @@ ln_right() {  # style text right edge: put text so it ends at the right edge
 
 wrap_text() {  # width hang text -> WRAP: word-wrapped lines, later lines indented by hang
   local w=$1 hang=$2 rest=${3//[[:cntrl:]]/ } cut pos lead pad
-  local full_w=$1 corner_period=${4:-0} flow_offset=${5:-0}
   WRAP=()
   (( w < 8 )) && w=8
   (( hang > w - 16 )) && hang=2
   pad=${(l:hang:: :)}
   lead=${rest%%[^ ]*}
   while true; do
-    # Review pages reserve only the three text rows beside the corner mascot.
-    if (( corner_period )); then
-      w=$full_w
-      (( (flow_offset + ${#WRAP}) % corner_period < 3 )) && (( w -= 18 ))
-    fi
     (( ${(m)#rest} > w )) || break
     cut=${rest[1,w+1]}
     pos=${cut[(I) ]}
@@ -2190,7 +2184,7 @@ overview_render() {
     (( used = DISK_TOTAL - DISK_FREE, pct = used * 100 / DISK_TOTAL ))
     hum $DISK_FREE; text="$REPLY free of "; hum $DISK_TOTAL; text+=$REPLY
     if (( W >= 80 )); then body_text "" "  Disk   $text"; else body_text "" "  $text"; fi
-    bw=$(( W - 18 )); mascot_enabled && (( W >= 90 && LY_BODY >= 5 )) && bw=$(( W - 36 ))
+    bw=$(( W - 18 ))
     (( bw > 80 )) && bw=80; (( bw < 8 )) && bw=8
     fill=$(( pct * bw / 100 )); rest=$(( bw - fill ))
     bar_style=$G; (( pct >= 80 )) && bar_style=$Y; (( pct >= 90 )) && bar_style=$R
@@ -2775,7 +2769,7 @@ page_wrap() {  # width: PAGE_SRC -> PAGE_LINES ("tag<TAB>text"), word-wrapped
     else tag=${entry%%$'\t'*}; entry=${entry#*$'\t'}; hang=${entry%%$'\t'*}; text=${entry#*$'\t'}; fi
     if [[ -z $text ]]; then PAGE_LINES+=(""); continue; fi
     if [[ $tag == m ]]; then PAGE_LINES+=("m	$text"); continue; fi
-    wrap_text $w $hang "$text" ${2:-0} ${#PAGE_LINES}
+    wrap_text $w $hang "$text"
     for line in "${WRAP[@]}"; do PAGE_LINES+=("$tag	$line"); done
   done
 }
@@ -2799,7 +2793,7 @@ page_line() {  # "tag<TAB>text" width -> LN
 picker_pages() {  # mode title source... (or one "@function args" that fills PAGE_SRC)
   local mode=$1 title=$2; shift 2
   local offset=0 prev_w=-1 prev_h=-1 body last pages page before_w before_h n kind=$PAGES_KIND
-  local UI_MOUSE_FRAME=1 review_corner=0
+  local UI_MOUSE_FRAME=1
   local -a lines
   PAGES_KEY=
   while true; do
@@ -2810,9 +2804,7 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
     if (( prev_w != W || prev_h != H )); then
       offset=0 prev_w=$W prev_h=$H
       if [[ ${1:-} == @* ]]; then ${=${1#@}}; else PAGE_SRC=("$@"); fi
-      review_corner=0
-      [[ $mode == review ]] && mascot_enabled && (( W >= 90 && LY_BODY >= 5 )) && review_corner=1
-      page_wrap $(( W - 2 )) $(( review_corner ? LY_BODY - 2 : 0 ))
+      page_wrap $(( W - 2 ))
       lines=("${PAGE_LINES[@]}")
     fi
     body=$(( LY_BODY - 2 )); (( body < 1 )) && body=1
@@ -2821,8 +2813,8 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
     page=$(( offset / body + 1 ))
     BODY=()
     ln_new; ln_put "$B" "  $title"
-    if (( pages > 1 )); then ln_right "$D" "Page $page of $pages" $(( W - 1 - (review_corner ? 18 : 0) ))
-    elif [[ -n $kind ]]; then ln_right "$D" "$kind" $(( W - 1 - (review_corner ? 18 : 0) )); fi
+    if (( pages > 1 )); then ln_right "$D" "Page $page of $pages" $(( W - 1 ))
+    elif [[ -n $kind ]]; then ln_right "$D" "$kind" $(( W - 1 )); fi
     body_line; BODY+=("")
     for (( n=offset+1; n<=last && n<=${#lines}; n++ )); do page_line "${lines[n]}" $W; body_line; done
     HINT_PIN=(esc '?')
@@ -2852,7 +2844,7 @@ picker_pages() {  # mode title source... (or one "@function args" that fills PAG
         (( pages > 1 )) && HINTS+=(pgdn 'pgdn More')
         HINTS+=(esc 'esc Back' '?' '? Keys' q 'q Quit') ;;
     esac
-    (( review_corner )) && mascot_corner waiting
+    [[ $mode == review ]] && mascot_corner waiting
     shell_paint
     before_w=${OUTER_W:-$W}; before_h=${OUTER_H:-$H}
     read_key
@@ -3587,11 +3579,9 @@ cert_todo() {  # focus key -> WRAP: the What to do text, at most 5 lines; a long
 
 cert_render() {
   shell_begin || return 0
-  local listh n r row k cur focus stale=0 i dot text boxh=0 full_lw corner=0
+  local listh n r row k cur focus stale=0 i dot text boxh=0
   ui_icon dot; dot=$REPLY
   LW=$W; (( LY_PANE )) && LW=$(( W - LY_PANE - 2 ))
-  mascot_enabled && (( W >= 90 && LY_BODY >= 5 && ! LY_PANE )) && corner=1
-  full_lw=$LW
   cert_view
   if (( LW >= 60 && ${#CR_LEGEND} )); then  # wrap each legend line to the list width
     local lrow lw
@@ -3623,8 +3613,6 @@ cert_render() {
     PAGE_LINES=("t	$DP_TITLE" "d	$DP_KIND" "" "${PAGE_LINES[@]}")
   fi
   for (( n=CERT_OFF+1; n<=CERT_OFF+listh && n<=${#CR_ROWS}; n++ )); do
-    LW=$full_lw
-    (( corner && n - CERT_OFF <= 5 )) && LW=$(( full_lw - 18 ))
     row=${CR_ROWS[n]}
     k=${CR_STOPS[(Ie)$n]}; cur=0; (( n == r )) && cur=1
     (( k )) && body_hit "crow:$k" 1 $LW
@@ -3664,7 +3652,6 @@ cert_render() {
     ln_to $LW
     body_line
   done
-  LW=$full_lw
   while (( ${#BODY} < listh )); do BODY+=("${(l:LW:: :)}"); done
   if (( LY_PANE )); then
     local divider pad=${(l:LW:: :)}

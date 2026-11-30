@@ -82,7 +82,8 @@ class ProcessTerminal:
         if self.process.poll() is None:
             raise AssertionError(f"Process did not exit: {self.text}")
         while self.read(0):
-            pass
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Output did not go quiet after exit: {self.text}")
         return self.process.returncode
 
     def close(self):
@@ -106,6 +107,7 @@ class ProjectCleanTests(unittest.TestCase):
         self.env = {
             "HOME": str(self.home), "PATH": f"{self.tools}:/usr/bin:/bin:/usr/sbin:/sbin",
             "TERM": "xterm-256color", "NO_COLOR": "1", "LC_ALL": "en_US.UTF-8",
+            "MACLEAN_NO_ANIMATION": "1",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
             "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
