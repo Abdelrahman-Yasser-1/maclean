@@ -4,6 +4,22 @@ maclean discovers Node.js metadata and measures or removes only its `node_module
 
 The default scan covers `~/Projects` through six directory levels. Projects stored elsewhere or deeper need an explicit root or a configuration change. The node_modules filter and CLI report the scanned folders and depth. Each root stays on its own filesystem, and directory symlinks are skipped.
 
+## In the app: quick discovery, checks when you select
+
+When the app starts (and on `r`), the node_modules scan runs in the background so the screen never freezes: the
+loading screen shows how many projects were found, read and measured, and `q` / Ctrl-C stop it at any time. At this
+stage maclean only reads each project's `package.json` and lockfile, applies the cheap structural checks (protected
+folders, shared workspaces, symlinks, app bundles, shared stores) and measures `node_modules` sizes, a few at a time.
+
+The expensive checks — programs with files open in the project, Git state and tracked dependencies, recent activity,
+hard-linked files and folders on another disk — run when you **select** a project (Space or a click). Until then the
+row says **Not checked**; selecting shows `Checking <name>… esc Cancel` and then either selects it or explains why it
+can't be removed. These checks run once more, in full, right before the typed `DELETE` step and again after it, so
+deferring them never lets anything be removed without a fresh check. The CLI (`maclean node-modules scan`) still runs
+every check up front.
+
+## Command line
+
 `maclean node-modules` and `maclean node-modules scan` discover Node projects under
 `PROJECT_SCAN_ROOTS` (default `($HOME/Projects)`). Scanning reads metadata and
 filesystem/process/Git evidence. Git inspection disables fsmonitor hooks. It never installs packages, executes project

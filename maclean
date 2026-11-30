@@ -9,6 +9,10 @@
 emulate -R zsh
 setopt null_glob extended_glob pipe_fail
 zmodload zsh/datetime 2>/dev/null
+# zstat (builtin) avoids one stat process per folder in the node_modules walk.
+typeset -gi _P_ZSTAT=0 P_LOAD_WORKER=0
+typeset -g P_LOAD_PROGRESS= PROJECT_SCAN_HOOK=
+zmodload -F zsh/stat b:zstat 2>/dev/null && _P_ZSTAT=1
 
 VERSION=1.1.0
 REPO=Abdelrahman-Yasser-1/maclean
@@ -1738,6 +1742,10 @@ sel_toggle() {  # key -> toggles, or explains in the status bar why it can't
     p:*)
       if (( ${P_SELECTED[i]:-0} )); then P_SELECTED[i]=0; return 0; fi
       project_block $i
+      if [[ $REPLY == unchecked ]]; then
+        project_check_ui $i || return 1
+        project_block $i
+      fi
       if [[ -n $REPLY && $REPLY != whole_mac ]]; then
         block_copy $REPLY
         say warning "${P_NAME[i]} can't be removed: $BLOCK_SAY. Press i for details."
@@ -1780,6 +1788,42 @@ sel_all_safe() {  # a: select every safe cache (parents only); toggles off when 
   if (( all )); then say "" "Safe caches unselected."; else sel_stats; hum $SEL_KB; say "$G" "Selected every safe cache: about $REPLY."; fi
 }
 
+# Run one project's full checks in the background; the screen stays live and
+# esc cancels. Success means the checks finished (the row now says whether it
+# can be removed); it never selects anything by itself.
+project_check_ui() {  # index
+  local i=$1 tmp worker=0 cancelled=0 code=1 name=${P_NAME[$1]}
+  local UI_POLL=1 UI_POLL_TIMEOUT=0.1
+  tmp=$(mktemp -d -t maclean-check) && chmod 700 "$tmp" || { say "$Y" "Couldn't check $name."; return 1; }
+  {
+    {
+    (
+      unsetopt monitor
+      trap '' TTIN TTOU
+      local c=1
+      projects_check "$i" && projects_scan_export "$tmp/result" && c=0
+      print -r -- $c > "$tmp/done"
+    ) < /dev/null > /dev/null 2> /dev/null &
+    worker=$!
+    } 2> /dev/null
+    while [[ ! -f $tmp/done ]]; do
+      say "$C" "Checking $name... esc Cancel"
+      tui_render
+      read_key
+      case $KEY in esc|q|Q|eof) cancelled=1; break ;; esac
+      kill -0 $worker 2>/dev/null || { sleep 0.05; break; }
+    done
+    if (( cancelled )); then say "" "Check cancelled. $name was not selected."; return 1; fi
+    [[ -f $tmp/done ]] && code=$(<"$tmp/done")
+    if [[ $code == 0 ]] && projects_scan_import "$tmp/result"; then MSG=; return 0; fi
+    say "$Y" "Couldn't check $name. Press r to scan again."
+    return 1
+  } always {
+    tui_projects_stop_worker $worker
+    rm -rf -- "$tmp"
+  }
+}
+
 # Projects: P_REASON stays the CLI's free text; the UI maps it to a short code.
 project_block() {  # project index -> REPLY code, empty when it can be removed
   local i=$1 r=${P_REASON[$1]}
@@ -1787,6 +1831,7 @@ project_block() {  # project index -> REPLY code, empty when it can be removed
   if [[ ${P_SCAN_MODE:-configured} == all ]]; then REPLY=whole_mac; return 0; fi
   (( ${P_ELIGIBLE[i]:-0} )) && return 0
   case $r in
+    'not checked yet') REPLY=unchecked ;;
     *'process cwd active'*) REPLY=in_use ;;
     *'process cwd'*) REPLY=cant_check ;;
     *'scan incomplete'*) REPLY=incomplete ;;
@@ -1837,6 +1882,9 @@ block_copy() {  # code -> BLOCK_BADGE, BLOCK_SHORT, BLOCK_WHY, BLOCK_DO, BLOCK_S
       BLOCK_SAY="maclean can't tell how to reinstall it" ;;
     missing) BLOCK_BADGE='No node_modules' BLOCK_SHORT='Nothing'
       BLOCK_WHY='There is no node_modules folder to remove.' BLOCK_SAY='there is nothing to remove' ;;
+    unchecked) BLOCK_BADGE='Not checked' BLOCK_SHORT='Not checked'
+      BLOCK_WHY='maclean checks a project (open files, Git, recent use, links and disks) when you select it.'
+      BLOCK_DO='Press space to check it and select it.' BLOCK_SAY='it has not been checked yet' ;;
     whole_mac) BLOCK_BADGE='Review needed' BLOCK_SHORT='Review'
       BLOCK_WHY='Found by Search entire Mac. maclean checks it again when you review.' BLOCK_SAY='it needs a review' ;;
     *) BLOCK_BADGE= BLOCK_SHORT= BLOCK_WHY= BLOCK_SAY= ;;
@@ -2308,7 +2356,8 @@ clean_badge() {  # key -> BADGE, BADGE_SHORT, BADGE_STYLE, ROW_STYLE, ROW_OK (se
       if [[ -z $REPLY ]]; then BADGE='Reinstall later' BADGE_SHORT=Reinstall
       else
         block_copy $REPLY; BADGE=$BLOCK_BADGE BADGE_SHORT=$BLOCK_SHORT
-        if [[ $REPLY != whole_mac ]]; then ROW_OK=0 BADGE_STYLE=$Y ROW_STYLE=$Y; fi
+        if [[ $REPLY == unchecked ]]; then BADGE_STYLE=$D
+        elif [[ $REPLY != whole_mac ]]; then ROW_OK=0 BADGE_STYLE=$Y ROW_STYLE=$Y; fi
       fi ;;
   esac
 }
@@ -2875,15 +2924,23 @@ details_pairs() {  # key -> DP ("label<TAB>value", value lines split by newline)
       project_block $i
       if [[ -z $REPLY ]]; then DP_SELECT=1; DP+=("Status	Ready to remove")
       elif [[ $REPLY == whole_mac ]]; then DP_SELECT=1; block_copy $REPLY; DP+=("Status	Review needed" "Why	$BLOCK_WHY")
+      elif [[ $REPLY == unchecked ]]; then DP_SELECT=1; block_copy $REPLY; DP+=("Status	Not checked yet" "Why	$BLOCK_WHY" "What to do	$BLOCK_DO")
       else block_copy $REPLY; DP+=("Status	! Can't remove right now" "Why	$BLOCK_WHY"); [[ -n $BLOCK_DO ]] && DP+=("What to do	$BLOCK_DO"); fi
       DP+=("After cleanup	${P_RESTORE[i]}")
       local -a checks=()
+      if [[ $REPLY == unchecked ]]; then
+        [[ ${P_PROTECTED[i]} == no ]] && checks+=("$ok Not protected in settings") || checks+=("! Protected")
+        [[ ${P_WORKSPACE[i]} == none ]] && checks+=("$ok Not part of a shared workspace") || checks+=("! Part of a ${P_WORKSPACE[i]} workspace")
+        checks+=("- Running programs, Git, recent use, links and disks: checked when you select it")
+        DP+=("Checks	${(pj:\n:)checks}")
+      else
       case ${P_PROCESS[i]} in clear) checks+=("$ok No program is using it") ;; active) checks+=("! A program is using it") ;; *) checks+=("! Couldn't check running programs") ;; esac
       case ${P_GIT[i]} in clean|none) checks+=("$ok No uncommitted Git changes") ;; dirty) checks+=("! Uncommitted Git changes") ;; *) checks+=("! Couldn't read Git state") ;; esac
       [[ ${P_REASON[i]} == *recent* ]] && checks+=("! Used in the last ${PROJECT_INACTIVE_DAYS:-60} days") || checks+=("$ok Not changed in ${PROJECT_INACTIVE_DAYS:-60} days")
       [[ ${P_PROTECTED[i]} == no ]] && checks+=("$ok Not protected in settings") || checks+=("! Protected")
       [[ ${P_WORKSPACE[i]} == none ]] && checks+=("$ok Not part of a shared workspace") || checks+=("! Part of a ${P_WORKSPACE[i]} workspace")
-      DP+=("Checks	${(pj:\n:)checks}") ;;
+      DP+=("Checks	${(pj:\n:)checks}")
+      fi ;;
     r:*)
       local hint rel nk=0 c j
       local -a inside
@@ -4582,11 +4639,10 @@ setup_finish() {
 }
 
 # --------------------------------------------------------- projects (TUI) --
-tui_scan_projects() {  # configured roots; warnings go to the scan report, not the screen
-  local err line r PALL_OPT=0 ok=0
+tui_scan_projects() {  # configured roots, in a background worker; warnings go to the scan report
+  local err line r PALL_OPT=0 ok=0 tmp worker=0 code=1
   local -a roots present
-  err=$(mktemp -t maclean-ui 2>/dev/null) || err=/dev/null
-  P_SCAN_ERROR= P_SCAN_WHY=
+  P_SCAN_ERROR= P_SCAN_WHY= P_LOAD_PROGRESS=
   # A folder that does not exist is not a failure: scan the ones that do.
   for r in "${PROJECT_SCAN_ROOTS[@]}"; do
     [[ -e $r || -L $r ]] && present+=("$r")
@@ -4595,12 +4651,39 @@ tui_scan_projects() {  # configured roots; warnings go to the scan report, not t
     P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
     P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
     P_SCAN_MODE=configured P_SCAN_STATUS=missing P_SCAN_WARNINGS=() P_SCAN_LIMITED=0 P_SELECTED=() ok=1
-  else
-    local -a PROJECT_SCAN_ROOTS=("${present[@]}")
-    projects_scan 2> "$err" && ok=1
+  elif tmp=$(mktemp -d -t maclean-nmscan) && chmod 700 "$tmp"; then
+    # The scan never runs in the foreground: the screen keeps updating and
+    # q / Ctrl-C stay available (tui_load_quit stops this worker).
+    {
+      {
+      (
+        unsetopt monitor
+        trap '' TTIN TTOU
+        local -a PROJECT_SCAN_ROOTS=("${present[@]}")
+        local PROJECT_SCAN_QUICK=1 PROJECT_LOAD_PROGRESS="$tmp/progress" c=1
+        projects_scan && projects_scan_export "$tmp/result" && c=0
+        print -r -- $c > "$tmp/done"
+      ) < /dev/null > /dev/null 2> "$tmp/errors" &
+      worker=$!
+      } 2> /dev/null
+      P_LOAD_WORKER=$worker
+      while [[ ! -f $tmp/done ]]; do
+        [[ -r $tmp/progress ]] && P_LOAD_PROGRESS=$(<"$tmp/progress")
+        if [[ -n ${PROJECT_SCAN_HOOK:-} ]]; then $PROJECT_SCAN_HOOK; sleep 0.08
+        else sleep 0.05; fi
+        if ! kill -0 $worker 2>/dev/null; then sleep 0.05; break; fi
+      done
+      [[ -f $tmp/done ]] && code=$(<"$tmp/done")
+      if [[ $code == 0 ]] && projects_scan_import "$tmp/result"; then ok=1; fi
+      err=$tmp/errors
+      (( ok )) || line=$(grep -v '^$' "$err" 2>/dev/null | tail -n 1)
+    } always {
+      tui_projects_stop_worker $worker
+      P_LOAD_WORKER=0 P_LOAD_PROGRESS=
+      rm -rf -- "$tmp"
+    }
   fi
   if (( ! ok )); then
-    line=$(grep -v '^$' "$err" 2>/dev/null | tail -n 1)
     P_PATH=() P_NAME=() P_MANAGER=() P_DEP=() P_KB=() P_ACTIVITY=() P_GIT=() P_WORKSPACE=()
     P_PROCESS=() P_PROTECTED=() P_RESTORE=() P_ELIGIBLE=() P_REASON=() P_IDENTITY=() P_ROOT=() P_ROOT_IDENTITY=()
     P_SCAN_MODE=configured P_SCAN_STATUS=failed
@@ -4613,7 +4696,6 @@ tui_scan_projects() {  # configured roots; warnings go to the scan report, not t
       elif [[ ! -d $r ]]; then P_SCAN_WHY="it is not a folder"; fi
     done
   fi
-  [[ $err == /dev/null ]] || rm -f -- "$err"
   P_SELECTED=()
   (( ${#present} )) || present=("${PROJECT_SCAN_ROOTS[@]}")
   for r in "${present[@]}"; do ui_home "$r"; roots+=("$REPLY"); done
@@ -5527,8 +5609,13 @@ tui_measure() {  # define and find everything the screens show, then measure it 
 # ---------------------------------------------------------------- loading --
 # The app is entered first; this is what it shows while the first (or a repeated)
 # measurement runs. Steps: 1 find targets, 2 measure sizes, 3 projects, 4 certificates.
-tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and leave like quitting the app
-  measure_stop; tui_restore; exit $1
+tui_stop_load_worker() { (( ${P_LOAD_WORKER:-0} > 0 )) && tui_projects_stop_worker $P_LOAD_WORKER; P_LOAD_WORKER=0; return 0; }
+
+tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and the node_modules scan, then leave
+  measure_stop
+  (( ${P_LOAD_WORKER:-0} > 0 )) && tui_projects_stop_worker $P_LOAD_WORKER
+  P_LOAD_WORKER=0
+  tui_restore; exit $1
 }
 
 tui_loading_poll() {  # loading drops every key except quit
@@ -5627,7 +5714,16 @@ tui_loading_render() {
   for r in "${PROJECT_SCAN_ROOTS[@]}"; do ui_home "$r"; rl+=("$REPLY"); done
   roots=${(j:, :)rl}; [[ -n $roots ]] || roots='~/Projects'
   if (( ps > 3 )); then tui_loading_row d 'Looked for node_modules'
-  elif (( ps == 3 )); then tui_loading_row r "Looking for node_modules in $roots"
+  elif (( ps == 3 )); then
+    local -a lp=("${(@s:|:)P_LOAD_PROGRESS}")
+    case ${lp[1]} in
+      find) if (( ${lp[2]:-0} )); then tui_loading_row r "Looking for node_modules in $roots" "${lp[2]} found"
+            else tui_loading_row r "Looking for node_modules in $roots"; fi ;;
+      inspect) tui_loading_row r 'Reading projects' "${lp[2]} of ${lp[3]}" ;;
+      sizes) tui_loading_row r 'Measuring node_modules' "${lp[2]} of ${lp[3]}" ;;
+      *) tui_loading_row r "Looking for node_modules in $roots" ;;
+    esac
+    if (( area >= 9 )) && [[ -n ${lp[4]} ]]; then body_text "$D" "   ${lp[4]}"; fi
   else tui_loading_row w "Looking for node_modules in $roots"; fi
   if (( ps > 4 )); then tui_loading_row d 'Checked code signing certificates'
   elif (( ps == 4 )); then tui_loading_row r 'Checking code signing certificates'
@@ -5682,7 +5778,9 @@ tui_load() {  # title: the loading screen around every measurement; leaves targe
   disk_sample
   tui_measure
   LD_STEP=3; tui_loading_tick
+  local PROJECT_SCAN_HOOK=tui_loading_tick
   tui_scan_projects
+  PROJECT_SCAN_HOOK=
   LD_STEP=4; tui_loading_tick
   certs_collect >/dev/null 2>&1 || _certs_reset
   CERTS_AT=$EPOCHSECONDS
@@ -5803,9 +5901,9 @@ cmd_picker() {
   [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
-  trap 'measure_stop; tui_restore; mascot_cancel; exit 130' INT
-  trap 'measure_stop; tui_restore; mascot_cancel; exit 143' TERM
-  trap 'measure_stop; tui_restore; mascot_cancel; exit 129' HUP
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 130' INT
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 143' TERM
+  trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 129' HUP
   trap 'UI_RESIZED=1' WINCH
   while true; do
     RUN=0 QUIT=0
@@ -6801,6 +6899,11 @@ _projects_inspect() {
       reason=${reason:-'dependency path is a symlink or not a directory'}
     elif _projects_identity "$project/node_modules"; then
       P_IDENTITY[i]=$REPLY
+      if (( ${PROJECT_SCAN_QUICK:-0} )); then
+        # Quick discovery: sizes are measured in parallel after inspection, and
+        # the expensive ownership checks wait until the project is selected.
+        _P_QUICK_DU+=($i)
+      else
       size=$(du -skx "$project/node_modules" 2>&1)
       if [[ $size == <->$'\t'* ]]; then P_KB[i]=${size%%$'\t'*}
       else reason=${reason:-'dependency size unavailable'}; _projects_warning "cannot measure ${(q)project}/node_modules"; fi
@@ -6814,6 +6917,7 @@ _projects_inspect() {
           [[ $observed_device == "$depdevice" ]] || reason=${reason:-'nested filesystem or unknown dependency boundary'}
         done
       else reason=${reason:-'dependency filesystem inspection unavailable'}; fi
+      fi
       # Nested project node_modules is represented by its outer owner only.
       local ancestor=${project:h}
       while [[ $ancestor != / ]]; do
@@ -6826,6 +6930,10 @@ _projects_inspect() {
   [[ $REPLY == none ]] || reason=${reason:-"workspace $REPLY; shared ownership requires review"}
   _projects_protection "$project"; P_PROTECTED[i]=$REPLY
   [[ $REPLY == no ]] || reason=${reason:-'protected project path'}
+  if (( ${PROJECT_SCAN_QUICK:-0} )); then
+    _projects_quick_finish "$i" "$reason"
+    return 0
+  fi
   _projects_process "$project"; P_PROCESS[i]=$REPLY
   [[ $REPLY == clear ]] || reason=${reason:-"process cwd $REPLY"}
   if gitroot=$(git -c core.fsmonitor=false -C "$project" rev-parse --show-toplevel 2>/dev/null); then
@@ -6869,19 +6977,83 @@ _projects_inspect() {
   P_REASON[i]=$reason
 }
 
+# Quick discovery (interactive startup): keep every cheap structural check, defer
+# the expensive ownership checks (hard links, filesystem walk, open files, Git,
+# activity) to projects_check, which runs when the project is selected.
+# projects_validate re-runs the full inspection before any removal regardless.
+_projects_quick_finish() {  # index reason-so-far
+  local i=$1 reason=$2 project=${P_PATH[$1]} component
+  for component in "${(@s:/:)project}"; do
+    case $component in
+      node_modules|vendor|.git|.pnpm|.pnpm-store|.yarn|.npm|.bun)
+        reason='shared store, vendor or dependency ancestry is never a target' ;;
+      *.app|*.framework|*.bundle)
+        reason='Application bundle dependencies require application-managed maintenance'
+        P_PROTECTED[i]=yes ;;
+    esac
+  done
+  _projects_physical "$project" || reason='project path contains a symlink'
+  (( _P_SCAN_UNCERTAIN )) && reason=${reason:-'scan incomplete; permission or filesystem inspection failed'}
+  P_PROCESS[i]=unknown P_GIT[i]=unknown P_ELIGIBLE[i]=0
+  P_REASON[i]=${reason:-'not checked yet'}
+}
+
+_projects_progress() {  # phase done total name -> progress file for the loading screen
+  [[ -n ${PROJECT_LOAD_PROGRESS:-} ]] || return 0
+  print -r -- "$1|$2|$3|$4" >| "$PROJECT_LOAD_PROGRESS.tmp" 2>/dev/null && mv -f -- "$PROJECT_LOAD_PROGRESS.tmp" "$PROJECT_LOAD_PROGRESS" 2>/dev/null
+  return 0
+}
+
+_projects_quick_sizes() {  # measure the queued node_modules folders, a few at a time
+  (( ${#_P_QUICK_DU} )) || return 0
+  local tmp i n=0 total=${#_P_QUICK_DU} batch=0 size
+  tmp=$(mktemp -d -t maclean-nmdu) || return 1
+  {
+    for i in $_P_QUICK_DU; do
+      ( du -skx "${P_PATH[i]}/node_modules" > "$tmp/$i" 2>&1 ) &
+      (( ++batch ))
+      if (( batch >= 4 )); then wait; batch=0; fi
+      (( ++n ))
+      _projects_progress sizes $n $total "${P_NAME[i]}"
+    done
+    wait
+    for i in $_P_QUICK_DU; do
+      size=
+      [[ -f $tmp/$i ]] && size=$(<"$tmp/$i")
+      if [[ $size == <->$'\t'* ]]; then P_KB[i]=${size%%$'\t'*}
+      else
+        P_KB[i]=-1
+        [[ ${P_REASON[i]} == 'not checked yet' ]] && P_REASON[i]='dependency size unavailable'
+        _projects_warning "cannot measure ${(q)P_PATH[i]}/node_modules"
+      fi
+    done
+  } always { rm -rf -- "$tmp" }
+}
+
+# The full checks for one project (run in the background when it is selected).
+projects_check() {  # index
+  local i=$1 PROJECT_SCAN_QUICK=0
+  _projects_process_snapshot
+  _projects_inspect "$i"
+}
+
 _projects_walk() {
   local directory=$1 depth=$2 device=$3 child identity
   [[ -d $directory && ! -L $directory ]] || return 0
   if [[ ! -r $directory || ! -x $directory ]]; then
     _projects_warning "permission denied: ${(q)directory}"; _P_SCAN_UNCERTAIN=1; return
   fi
-  identity=$(stat -f '%d' "$directory" 2>/dev/null)
+  # zstat is a builtin: one process per folder made deep trees take minutes.
+  local -a st
+  if (( _P_ZSTAT )) && zstat -A st +device -- "$directory" 2>/dev/null; then identity=$st[1]
+  else identity=$(stat -f '%d' "$directory" 2>/dev/null); fi
   if [[ $identity != <-> ]]; then _P_SCAN_UNCERTAIN=1; _projects_warning "cannot stat ${(q)directory}"; return; fi
   [[ $identity == "$device" ]] || return 0
   if [[ -e $directory/package.json || -e $directory/node_modules || -L $directory/node_modules ]]; then
     if [[ -z ${PPATH_OPT:-} || $directory == "${PPATH_OPT:a}" ]]; then
       if (( ! ${P_PATH[(Ie)$directory]} )); then
         P_PATH+=("$directory"); P_ROOT+=("$_P_CURRENT_ROOT")
+        _projects_progress find $#P_PATH 0 "${directory:t}"
         _projects_identity "$_P_CURRENT_ROOT"
         P_ROOT_IDENTITY+=("$REPLY")
       fi
@@ -7132,15 +7304,25 @@ projects_scan() {
       _projects_warning "invalid, inaccessible or symlink scan root: ${(q)root}"; return 1
     fi
   done
-  _projects_process_snapshot
-  [[ $_P_PROCESS_STATE == clear ]] || _projects_warning 'process snapshot unavailable or incomplete; cleanup eligibility blocked'
+  if (( ${PROJECT_SCAN_QUICK:-0} )); then
+    _P_PROCESS_STATE=unknown _P_CWDS=()   # checked per project when selected
+  else
+    _projects_process_snapshot
+    [[ $_P_PROCESS_STATE == clear ]] || _projects_warning 'process snapshot unavailable or incomplete; cleanup eligibility blocked'
+  fi
+  _projects_progress find 0 0 ''
   for root in "${_P_ROOTS[@]}"; do
     root=${root:a}
     local _P_CURRENT_ROOT=$root
     device=$(stat -f '%d' "$root" 2>/dev/null)
     _projects_walk "$root" 0 "$device"
   done
-  for (( i=1; i <= $#P_PATH; i++ )); do _projects_inspect "$i"; done
+  local -a _P_QUICK_DU
+  for (( i=1; i <= $#P_PATH; i++ )); do
+    _projects_progress inspect $i $#P_PATH "${P_PATH[i]:t}"
+    _projects_inspect "$i"
+  done
+  (( ${PROJECT_SCAN_QUICK:-0} )) && _projects_quick_sizes
   return 0
 }
 

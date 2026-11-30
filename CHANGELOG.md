@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix the app freezing on "Looking for node_modules": the scan now runs in the background with progress (found, reading, measuring N of M), q and Ctrl-C work during it, node_modules sizes are measured in parallel, and the folder walk no longer starts a process per folder. The expensive per-project checks (open files, Git, recent use, hard links, disks) run when you select a project ("Not checked" until then); they still run again before anything is removed.
 - Add the approved mint mascot: twelve expressions, four sizes, half-block and ASCII rendering, and dark/light palettes.
 - Follow real loading, review, cleanup and signing-health states with foreground-only animation and static scrollback marks.
 - Add Display settings for mascot, animation and theme, plus run-specific flags and environment overrides. Preserve monochrome and noninteractive output.
