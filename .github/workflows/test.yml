@@ -70,6 +70,8 @@ jobs:
         run: python3 -IB tests/clean-up-projects.py
       - name: Certificates screen PTY tests
         run: python3 -IB tests/certificates.py
+      - name: Cleanup runs inside the app
+        run: python3 -IB tests/inapp-run.py
       - name: TUI dependency cleanup
         run: python3 -IB tests/tui-project-clean.py
       - name: Mounted volume fixtures

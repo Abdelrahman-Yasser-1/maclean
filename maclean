@@ -1034,10 +1034,40 @@ run_one() {
   fi
 }
 
+# One real cleanup of one target, shared by the plain output below and the Cleaning
+# screen. Sets CLEAN_KB (space freed), CLEAN_TRASH (1 when it only moved to the Trash)
+# and CLEAN_WHY (the reason when it fails). With a log file the command's output goes
+# there as it runs, so a screen can show its tail; otherwise it is captured.
+CLEAN_KB=0 CLEAN_TRASH=0 CLEAN_WHY=
+clean_one() {  # target index [log file]
+  local i=$1 logfile=${2:-} before after out rc lines label=${T_LABEL[$1]//[[:cntrl:]]/?}
+  (( UI_ASCII )) && label=${label//[^ -~]/?}
+  CLEAN_KB=0 CLEAN_TRASH=0 CLEAN_WHY=
+  # Leftovers and profiles go to the Trash: the space comes back when it is emptied.
+  [[ ${T_KIND[$i]} == leftover || ${T_ID[$i]} == profiles-stale ]] && CLEAN_TRASH=1
+  before=$(free_kb)
+  if [[ -n $logfile ]]; then
+    run_one $i >> "$logfile" 2>&1; rc=$?
+    out=$(<"$logfile")
+  else
+    out=$(run_one $i); rc=$?
+  fi
+  if (( rc == 0 )); then
+    if (( CLEAN_TRASH )); then CLEAN_KB=$(( T_KB[i] > 0 ? T_KB[i] : 0 ))
+    else
+      after=$(free_kb); CLEAN_KB=$(( after - before )); (( DEMO )) && CLEAN_KB=${T_KB[$i]}; (( CLEAN_KB < 0 )) && CLEAN_KB=0
+    fi
+    log "${T_ID[$i]}	$label	$(human $CLEAN_KB)"
+  else
+    lines=("${(@f)out}"); CLEAN_WHY=${lines[-1]//[[:cntrl:]]/?}
+    log "${T_ID[$i]}	$label	failed"
+  fi
+  return $rc
+}
+
 run_targets() {
-  local i before after freed out start=$(free_kb) label total=0 cr= done_mark='✓' active_mark='…' arrow='→'
-  local trash moved_n=0 moved_kb=0 cleaned_n=0
-  local result_mark
+  local i freed label total=0 cr= done_mark='✓' active_mark='…' arrow='→' start=$(free_kb) after
+  local moved_n=0 moved_kb=0 cleaned_n=0 result_mark
   CLEAN_FAILURES=0
   (( UI_ASCII )) && { done_mark='ok'; active_mark='>'; arrow='->'; }
   [[ -t 1 ]] && cr=$'\r\e[K'
@@ -1054,25 +1084,20 @@ run_targets() {
     fi
     mascot_mark cleaning; result_mark=$REPLY
     [[ -t 1 ]] && printf "  $result_mark${C}$active_mark${N} %s" "$label"
-    # Leftovers and profiles go to the Trash: the space comes back when it is emptied.
-    trash=0; [[ ${T_KIND[$i]} == leftover || ${T_ID[$i]} == profiles-stale ]] && trash=1
-    before=$(free_kb)
-    if out=$(run_one $i); then
+    if clean_one $i; then
+      freed=$CLEAN_KB
       mascot_mark success full; result_mark=$REPLY
-      if (( trash )); then
-        freed=$(( T_KB[i] > 0 ? T_KB[i] : 0 )); (( moved_n++, moved_kb += freed ))
+      if (( CLEAN_TRASH )); then
+        (( moved_n++, moved_kb += freed ))
         printf "${cr}  $result_mark${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label $arrow Trash" 46)" "$(human $freed)"
       else
-        after=$(free_kb); freed=$(( after - before )); (( DEMO )) && freed=${T_KB[$i]}; (( freed < 0 )) && freed=0
         (( total += freed, cleaned_n++ ))
         printf "${cr}  $result_mark${G}$done_mark${N} %-46s ${D}%s${N}\n" "$(fit "$label" 46)" "$(human $freed)"
       fi
-      log "${T_ID[$i]}	$label	$(human $freed)"
     else
       (( CLEAN_FAILURES++ ))
       mascot_mark error full; result_mark=$REPLY
-      printf "${cr}  $result_mark${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "${${${(f)out}[-1]}//[[:cntrl:]]/?}"
-      log "${T_ID[$i]}	$label	failed"
+      printf "${cr}  $result_mark${Y}!${N} %-46s ${Y}%s${N}\n" "$(fit "$label" 46)" "$CLEAN_WHY"
     fi
   done
   (( DRY )) && return
@@ -4778,9 +4803,9 @@ tui_projects_entire_mac() {
   tmp=$(mktemp -d -t maclean-projectscan) || return 1
   chmod 700 "$tmp" || return 1
   # These traps also cover terminal closure while a native find is running.
-  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 130' INT
-  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 143' TERM
-  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; exit 129' HUP
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; mascot_cancel; exit 130' INT
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; mascot_cancel; exit 143' TERM
+  trap 'tui_projects_stop_worker $worker; rm -rf -- "$tmp"; tui_restore; mascot_cancel; exit 129' HUP
   {
     {
     (
@@ -4896,9 +4921,11 @@ tui_project_cleanup() {
 }
 
 # ------------------------------------------------------------- running it --
+RP_MOVED=0 RP_KB=0 RP_SKIPPED=0  # what the last run_profiles did (the Cleaning screen reads them)
 run_profiles() {  # profile file paths approved in the review; each moves to the Trash
   local p i name kb found mark='✓' bad=0 stamp=$(date +%Y%m%d-%H%M%S) arrow='→' moved=0 moved_kb=0 skipped=0
   local result_mark
+  RP_MOVED=0 RP_KB=0 RP_SKIPPED=0
   (( UI_ASCII )) && { mark=ok; arrow='->'; }
   print ""
   if (( DRY )); then
@@ -4931,30 +4958,509 @@ run_profiles() {  # profile file paths approved in the review; each moves to the
     printf "  $result_mark${G}$mark${N} %-46s ${D}%s${N}\n" "$(fit "$name $arrow Trash" 46)" "$(human $kb)"
     log "provisioning-profile	$name	$(human $kb)"
   done
+  RP_MOVED=$moved RP_KB=$moved_kb RP_SKIPPED=$skipped
   print ""
   (( moved )) && print "  ${G}${B}Moved $moved profile$( (( moved > 1 )) && print -n s) ($(human $moved_kb)) to the Trash.${N} ${D}They stay there until you empty it.${N}"
   (( skipped )) && print "  ${D}$skipped skipped because they no longer need cleaning.${N}"
   return $bad
 }
 
-tui_run() {  # after the review's y: caches, then profiles, then the one project (typed DELETE)
-  local -a chosen profs; local i proj=0
+# ---------------------------------------------------------- cleaning screen --
+# After the review's y the app stays on its screen. A background worker runs the items one
+# by one (like the node_modules scan worker: a subshell, a progress directory, ticks from
+# the parent). The screen shows one row per item, `3 of 7`, and the last lines of the running
+# command's output, read from a log file so nothing is ever printed into the frame.
+# Items that may ask for a password, and the typed DELETE step, run on the normal screen.
+tui_interactive() {  # target index: success when it may prompt, so it must not run behind the screen
+  [[ ${T_NEED[$1]} == sudo ]] && return 0
+  [[ ${T_CMD[$1]} =~ '(^|[^[:alnum:]_./-])sudo($|[^[:alnum:]_-])' ]]
+}
+
+# Forget the saved sizes of what a cleanup changed, so a later start measures them again.
+cache_drop() {  # target indexes
+  local i
+  (( DEMO )) && return 0
+  load_cache
+  for i in "$@"; do CACHE_T[$(cache_key $i)]=0; done
+  save_cache
+}
+
+clean_related() {  # target indexes -> CLEAN_REL: those plus the items whose size is nested with them
+  local i id c p j
+  local -a out
+  CLEAN_REL=()
+  for i in "$@"; do
+    out+=($i)
+    [[ ${T_KIND[i]} == cache ]] || continue
+    id=${T_ID[i]}
+    for c in ${=T_COVERS[$id]} ${T_EXCLUSIVE[$id]}; do j=${T_IDX[$c]}; [[ -n $j ]] && out+=($j); done
+    for p in ${(k)T_COVERS}; do
+      (( ${${(As: :)T_COVERS[$p]}[(Ie)$id]} )) || continue
+      j=${T_IDX[$p]}; [[ -n $j ]] && out+=($j)
+    done
+    for p in ${(k)T_EXCLUSIVE}; do
+      [[ ${T_EXCLUSIVE[$p]} == $id ]] || continue
+      j=${T_IDX[$p]}; [[ -n $j ]] && out+=($j)
+    done
+  done
+  CLEAN_REL=(${(u)out})
+}
+
+# Stop everything the Cleaning screen started, then leave the app with a restored terminal.
+tui_clean_abort() {  # exit code
+  measure_stop
+  (( CL_WORKER > 0 )) && tui_projects_stop_worker $CL_WORKER
+  CL_WORKER=0
+  [[ -n $CL_TMP ]] && rm -rf -- "$CL_TMP"
+  CL_TMP=
+  if (( ${#CL_STARTED} && ! DRY )); then clean_related $CL_STARTED; cache_drop $CLEAN_REL; fi
+  tui_stop_load_worker
+  tui_restore
+  mascot_cancel
+  exit $1
+}
+
+tui_clean_signal() {  # INT: the first asks to stop after the current item, the second (or any outside the run) stops now
+  (( CL_INTS++ ))
+  if [[ $CL_PHASE == run ]] && (( CL_INTS < 2 && CL_WORKER > 0 )); then
+    CL_STOP=1 CL_EXIT=1; : > "$CL_TMP/stop"
+    return 0
+  fi
+  tui_clean_abort 130
+}
+
+tui_clean_ask() {  # q: stop after the current item while cleaning, quit while measuring
+  if [[ $CL_PHASE == run ]]; then
+    (( CL_WORKER > 0 )) && { CL_STOP=1; : > "$CL_TMP/stop"; }
+  else tui_clean_abort 0; fi
+}
+
+tui_clean_poll() {  # keys while cleaning: q and Ctrl-C ask to stop, everything else is dropped
+  local ch c1 c2
+  while true; do
+    if (( UI_MOUSE_DISCARD )); then
+      mouse_read
+      (( UI_MOUSE_DISCARD )) && return 0
+      continue
+    fi
+    read -ru 0 -k 1 -t 0 ch 2>/dev/null || break
+    case $ch in
+      q|Q) tui_clean_ask ;;
+      $'\x03') tui_clean_signal ;;
+      $'\e')
+        read -ru 0 -k 1 -t 0.03 c1 2>/dev/null || continue
+        [[ $c1 == '[' ]] || continue
+        read -ru 0 -k 1 -t 0.03 c2 2>/dev/null || continue
+        [[ $c2 == '<' ]] || continue
+        mouse_read
+        [[ $KEY == [qQ] ]] && tui_clean_ask ;;
+    esac
+  done
+  return 0
+}
+
+tui_clean_hook() {  # called by measure with: done total
+  CL_MDONE=$1 CL_MTOTAL=$2
+  tui_clean_poll
+  tui_clean_render
+}
+
+# Read what the worker has written: the item it is on and every finished item's state.
+tui_clean_collect() {
+  local n st kb tr why cnt
+  [[ -r $CL_TMP/current ]] && CL_CUR=$(<"$CL_TMP/current")
+  for (( n=1; n<=${#CL_KIND}; n++ )); do
+    [[ ${CL_ST[n]} == (done|failed) ]] && continue
+    if [[ -f $CL_TMP/state.$n ]]; then
+      IFS=$'\t' read -r st kb tr cnt why < "$CL_TMP/state.$n"
+      CL_ST[n]=$st CL_KB[n]=${kb:-0} CL_TR[n]=${tr:-0} CL_CNT[n]=${cnt:-0} CL_WHY[n]=$why
+    elif (( n == CL_CUR && n > 0 )) && [[ -z $CL_FINISHED ]]; then CL_ST[n]=running
+    fi
+  done
+}
+
+# The worker: one item at a time, output to its own log, a state file when it is finished.
+# It ignores Ctrl-C (the screen decides what that means) and checks for a stop request
+# between items.
+tui_clean_worker() {
+  unsetopt monitor
+  trap '' TTIN TTOU INT
+  local n i rc kb tr why st cnt
+  local -a lines
+  for (( n=1; n<=${#CL_KIND}; n++ )); do
+    [[ -e $CL_TMP/stop ]] && break
+    print -r -- $n > "$CL_TMP/current.tmp"; mv "$CL_TMP/current.tmp" "$CL_TMP/current"
+    : > "$CL_TMP/log.$n"
+    kb=0 tr=0 why= rc=0 cnt=0
+    if [[ ${CL_KIND[n]} == t ]]; then
+      i=${CL_IDX[n]}
+      if (( DRY )); then run_targets $i >> "$CL_TMP/log.$n" 2>&1
+      else clean_one $i "$CL_TMP/log.$n"; rc=$? kb=$CLEAN_KB tr=$CLEAN_TRASH why=$CLEAN_WHY; (( rc == 0 && tr )) && cnt=1; fi
+    else
+      run_profiles "${CL_PROFS[@]}" >> "$CL_TMP/log.$n" 2>&1; rc=$?
+      kb=$RP_KB tr=1 cnt=$RP_MOVED
+      (( RP_SKIPPED )) && why="$RP_SKIPPED skipped, no longer stale"
+      if (( rc )); then lines=("${(@f)$(<"$CL_TMP/log.$n")}"); why=${lines[-1]//[[:cntrl:]]/?}; fi
+    fi
+    st=done; (( rc )) && st=failed
+    print -r -- "$st"$'\t'"$kb"$'\t'"$tr"$'\t'"$cnt"$'\t'"$why" > "$CL_TMP/state.$n.tmp"; mv "$CL_TMP/state.$n.tmp" "$CL_TMP/state.$n"
+  done
+  : > "$CL_TMP/done"
+}
+
+# Run the items behind the screen. Returns once the worker is finished (or was told to stop).
+tui_clean_run() {
+  local worker=0
+  setopt localoptions localtraps
+  trap 'tui_clean_signal' INT
+  trap 'tui_clean_abort 143' TERM
+  trap 'tui_clean_abort 129' HUP
+  CL_PHASE=run
+  {
+    (
+      tui_clean_worker
+    ) < /dev/null > /dev/null 2>&1 &
+    worker=$!
+    CL_WORKER=$worker
+    while [[ ! -f $CL_TMP/done ]]; do
+      tui_clean_collect
+      tui_clean_poll
+      tui_clean_render
+      sleep 0.08
+      kill -0 $worker 2>/dev/null || { sleep 0.05; break }
+    done
+  } 2> /dev/null
+  wait $worker 2>/dev/null
+  CL_WORKER=0 CL_FINISHED=1
+  tui_clean_collect
+  local n
+  for (( n=1; n<=${#CL_KIND}; n++ )); do
+    case ${CL_ST[n]} in
+      done|failed) ;;
+      running) CL_ST[n]=failed CL_WHY[n]='stopped before it finished' ;;
+      *) CL_ST[n]=stopped ;;
+    esac
+  done
+  # A Ctrl-C asked for the app to close once the current item was finished.
+  (( CL_EXIT )) && tui_clean_abort 130
+  return 0
+}
+
+# Measure again only what changed, with the screen still up.
+tui_clean_remeasure() {
+  local n i ps need_certs=0
+  local -a todo
+  setopt localoptions localtraps
+  trap 'tui_clean_signal' INT
+  trap 'tui_clean_abort 143' TERM
+  trap 'tui_clean_abort 129' HUP
+  CL_PHASE=measure
+  ps=${T_IDX[profiles-stale]}
+  for (( n=1; n<=${#CL_KIND}; n++ )); do
+    [[ ${CL_ST[n]} == (done|failed|ran) ]] || continue
+    if [[ ${CL_KIND[n]} == t ]]; then todo+=(${CL_IDX[n]}); [[ -n $ps && ${CL_IDX[n]} == $ps ]] && need_certs=1
+    elif [[ ${CL_KIND[n]} == p ]]; then need_certs=1
+    elif [[ ${CL_KIND[n]} == i ]]; then todo+=(${CL_IDX[n]}); fi
+  done
+  clean_related $todo; todo=($CLEAN_REL)
+  [[ -n $ps ]] && todo=(${todo:#$ps})
+  CL_MDONE=0 CL_MTOTAL=${#todo}
+  tui_clean_render
+  if (( ${#todo} )); then
+    local FRESH=1 MEASURE_HOOK=tui_clean_hook
+    measure $todo
+  fi
+  if (( need_certs )); then
+    CL_MDONE=${#todo} CL_MTOTAL=$(( ${#todo} + 1 )); tui_clean_render
+    certs_collect >/dev/null 2>&1 || _certs_reset
+    CERTS_AT=$EPOCHSECONDS
+    [[ -n $ps ]] && T_KB[ps]=$CERTS_STALE_KB
+  fi
+  return 0
+}
+
+tui_clean_render() {
+  shell_begin || return 0
+  UI_RESIZED=0
+  local full_w=$W area=$(( H - 2 )) bw=76 n k i start end rows_max tail_n=5 top indent sc lw
+  local fill rest track bwid stat style ic ist tx plain dot title sub line
+  local -a out fr tail_lines
+  (( W < bw )) && bw=$W
+  if (( UI_ASCII )); then fr=('|' '/' '-' '\\'); else fr=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏); fi
+  ui_icon dot; dot=$REPLY
+  (( area < 17 )) && tail_n=3
+  (( area < 12 )) && tail_n=0
+  n=${#CL_KIND}
+  # Items: scroll so that the one being worked on stays visible.
+  rows_max=$(( area - 3 - 2 - 1 - tail_n - 1 )); (( rows_max < 1 )) && rows_max=1
+  start=1
+  if (( n > rows_max )); then
+    start=$(( ${CL_CUR:-1} - rows_max / 2 )); (( start < 1 )) && start=1
+    (( start > n - rows_max + 1 )) && start=$(( n - rows_max + 1 ))
+  fi
+  end=$(( start + rows_max - 1 )); (( end > n )) && end=$n
+  local done_n=0
+  for (( k=1; k<=n; k++ )); do [[ ${CL_ST[k]} == (done|failed|ran) ]] && (( done_n++ )); done
+  W=$bw LNMAX=$bw
+  (( CL_TICK++ ))
+  body_text "$B" "maclean $VERSION"
+  case $CL_PHASE in
+    run) title=Cleaning ;;
+    measure) title='Measuring what changed' ;;
+    *) if (( CL_STOP )); then title="Stopped after $done_n of $n"
+       elif (( DRY )); then title='Dry run'
+       else title='Cleaned'; fi ;;
+  esac
+  body_text "" "$title"
+  if (( DRY )); then body_text "$D" "Dry run: nothing is being changed."; else BODY+=(""); fi
+  # progress: 3 of 7 and a bar
+  ln_new; LNMAX=$bw
+  if [[ $CL_PHASE == measure ]]; then ln_put "$B" "Measuring $CL_MDONE of $CL_MTOTAL"; fill=$(( CL_MTOTAL > 0 ? CL_MDONE * 20 / CL_MTOTAL : 20 ))
+  else ln_put "$B" "$done_n of $n"; fill=$(( n > 0 ? done_n * 20 / n : 20 )); fi
+  (( fill > 20 )) && fill=20
+  if (( bw >= 50 )); then
+    ln_to 26
+    rest=$(( 20 - fill ))
+    ui_icon fill; track=${(pl:fill::$REPLY:)}
+    (( fill )) && ln_put "$C" "$track"
+    ui_icon track; ln_put "$D" "${(pl:rest::$REPLY:)}"
+  fi
+  BODY+=("$LN")
+  BODY+=("")
+  sc=$(( bw - 30 )); (( sc < 24 )) && sc=24
+  for (( k=start; k<=end; k++ )); do
+    ic= ist= style= stat=
+    case ${CL_ST[k]} in
+      done) ui_icon step-done; ic=$REPLY ist=$G
+            hum ${CL_KB[k]}
+            if (( CL_TR[k] )); then stat="done $dot to Trash $REPLY"; else stat="done $dot $REPLY"; fi
+            [[ -n ${CL_WHY[k]} ]] && stat+=" $dot ${CL_WHY[k]}"
+            # Nothing moved: say why instead of "0 KB".
+            [[ ${CL_KIND[k]} == p ]] && (( ! CL_CNT[k] )) && [[ -n ${CL_WHY[k]} ]] && stat=${CL_WHY[k]}
+            if (( DRY )); then
+              if [[ ${CL_KIND[k]} == p || ${T_KIND[CL_IDX[k]]} == leftover || ${T_ID[CL_IDX[k]]} == profiles-stale ]]; then stat='would move to Trash'
+              else stat="would run  ${T_ID[CL_IDX[k]]}  ${T_CMD[CL_IDX[k]]}"; fi
+            fi ;;
+      ran) ui_icon step-done; ic=$REPLY ist=$G stat='done in the terminal' ;;
+      failed) ui_icon error; ic=$REPLY ist=$Y stat="failed $dot ${CL_WHY[k]}" ;;
+      running) ic=${fr[CL_TICK % ${#fr} + 1]} ist=$C style=$B stat=running ;;
+      stopped) ui_icon step-wait; ic=$REPLY ist=$D style=$D stat=stopped ;;
+      *) ui_icon step-wait; ic=$REPLY ist=$D style=$D stat=waiting ;;
+    esac
+    ln_new; LNMAX=$bw
+    ln_put "$ist" "$ic"; ln_put "" " "
+    ln_put "$style" "${CL_LABEL[k]}" $(( sc - 2 ))
+    ln_to $sc
+    if [[ ${CL_ST[k]} == failed ]]; then ln_put "$Y" "$stat"; else ln_put "${style:-$D}" "$stat"; fi
+    BODY+=("$LN")
+  done
+  while (( ${#BODY} < 3 + 2 + rows_max )); do BODY+=(""); done
+  BODY+=("")
+  if (( tail_n )); then
+    if [[ $CL_PHASE == run && ${CL_ST[CL_CUR]:-} == running && -r $CL_TMP/log.$CL_CUR ]]; then
+      local raw
+      raw=$(tail -n 40 "$CL_TMP/log.$CL_CUR" 2>/dev/null)
+      for line in "${(@f)raw}"; do
+        plain=${line//$'\e'\[[0-9;?]#[A-Za-z]/}
+        plain=${plain//[[:cntrl:]]/}
+        [[ -n ${plain//[[:space:]]/} ]] && tail_lines+=("$plain")
+      done
+      k=$(( ${#tail_lines} - tail_n + 1 )); (( k < 1 )) && k=1
+      tail_lines=("${(@)tail_lines[k,-1]}")
+    elif [[ $CL_PHASE == done ]]; then
+      tui_clean_summary
+      tail_lines=("${(@)CL_SUMMARY}")
+    elif [[ $CL_PHASE == measure ]]; then tail_lines=("Measuring only what changed, everything else keeps its size.")
+    fi
+    for (( k=1; k<=tail_n; k++ )); do
+      if [[ $CL_PHASE == done ]]; then body_text "${CL_SUMMARY_STYLE[k]}" "${tail_lines[k]}"
+      else body_text "$D" "${tail_lines[k]:+  }${tail_lines[k]}"; fi
+    done
+  fi
+  if [[ $CL_PHASE == run ]] && (( CL_STOP )); then
+    (( CL_EXIT )) && body_text "$Y" "Will stop after this item. Press Ctrl-C again to stop now." \
+                  || body_text "$Y" "Will stop after this item."
+  else BODY+=(""); fi
+  # The mascot only takes space that is free, above the block, as on the loading screen.
+  local mascot_h=0 mascot_w=0 sz=compact avail
+  if mascot_enabled; then
+    if [[ $CL_PHASE == done ]]; then
+      if (( CL_STOP )); then mascot_state cancellation
+      elif (( CL_FAILED_N )); then mascot_state error
+      else mascot_state success; fi
+    else mascot_state cleaning; fi
+    avail=$(( area - ${#BODY} - 1 ))
+    (( avail >= 10 && full_w >= 28 )) && sz=large
+    (( avail >= 16 && full_w >= 42 )) && sz=showcase
+    if (( avail >= 5 )); then
+      mascot_size $sz; mascot_h=$M_H mascot_w=$M_W
+      local -a reserve
+      for (( k=0; k<=mascot_h; k++ )); do reserve+=(""); done
+      BODY=("${reserve[@]}" "${BODY[@]}")
+    fi
+  fi
+  # Centre the block, as the loading screen does.
+  W=$full_w LNMAX=$full_w
+  indent=$(( (W - bw) / 2 ))
+  top=$(( (area - ${#BODY}) / 2 )); (( top < 0 )) && top=0
+  for (( k=0; k<top; k++ )); do out+=(""); done
+  for line in "${BODY[@]}"; do out+=("${(pl:indent:: :)}$line"); done
+  while (( ${#out} < area )); do out+=(""); done
+  (( ${#out} > area )) && out=("${(@)out[1,area]}")
+  mouse_clear
+  shell_bottom_rule; out+=("$LN")
+  mouse_clear; mouse_frame_begin
+  local h1 h2 w1 w2 x
+  case $CL_PHASE in
+    run) h1="q Stop after this item"; h2= ;;
+    measure) h1="q Quit"; h2= ;;
+    *) h1="Enter Back to maclean"; h2="q Quit" ;;
+  esac
+  w1=${#h1} w2=${#h2}
+  x=$(( (W - w1 - (w2 ? w2 + 3 : 0)) / 2 )); (( x < 0 )) && x=0
+  line="${(pl:x:: :)}${B}${h1%% *}${N} ${h1#* }"
+  mouse_hit $(( x + 1 )) $H $(( x + w1 )) $H ${${h1%% *}:l}
+  if (( w2 )); then
+    line+=" $dot ${B}q${N} Quit"
+    mouse_hit $(( x + w1 + 4 )) $H $(( x + w1 + 3 + w2 )) $H q
+  fi
+  out+=("$line")
+  local UI_MOUSE_FRAME=1
+  (( mascot_h )) && mascot_draw $(( top+1 )) $(( (W-mascot_w)/2+1 ))
+  paint "${out[@]}"
+}
+
+# The lines under the finished list: what was freed, what moved to the Trash, what failed.
+tui_clean_summary() {
+  local k freed=0 trashed=0 failed=0 skipped=0 moved=0 text
+  CL_SUMMARY=() CL_SUMMARY_STYLE=()
+  for (( k=1; k<=${#CL_KIND}; k++ )); do
+    case ${CL_ST[k]} in
+      done) if (( CL_TR[k] )); then (( trashed += CL_KB[k], moved += CL_CNT[k] )); else (( freed += CL_KB[k] )); fi ;;
+      failed) (( failed++ )) ;;
+      stopped) (( skipped++ )) ;;
+    esac
+  done
+  (( freed += CL_TERM_KB ))
+  CL_FREED_KB=$freed CL_TRASH_KB=$trashed CL_TRASH_N=$moved CL_FAILED_N=$failed
+  hum $freed
+  if (( DRY )); then CL_SUMMARY+=("Dry run: nothing was changed.") CL_SUMMARY_STYLE+=("$Y")
+  else CL_SUMMARY+=("Total freed  $REPLY") CL_SUMMARY_STYLE+=("$B$G"); fi
+  if (( moved && ! DRY )); then
+    hum $trashed
+    CL_SUMMARY+=("Moved $moved item$( (( moved > 1 )) && print -n s) ($REPLY) to the Trash. Empty it to free that space.") CL_SUMMARY_STYLE+=("$D")
+  fi
+  (( failed )) && { CL_SUMMARY+=("$failed item$( (( failed > 1 )) && print -n s) failed. The reason is next to each one.") CL_SUMMARY_STYLE+=("$Y"); }
+  (( skipped )) && { CL_SUMMARY+=("$skipped item$( (( skipped > 1 )) && print -n s) not run because you stopped.") CL_SUMMARY_STYLE+=("$D"); }
+  return 0
+}
+
+tui_clean_results() {  # the finished list, until Enter (back) or q (quit)
+  CL_PHASE=done
+  local UI_POLL=0
+  while true; do
+    tui_clean_render
+    read_key
+    case $KEY in
+      enter|esc) return 0 ;;
+      q|Q|eof) QUIT=1; return 0 ;;
+    esac
+  done
+}
+
+# Take a removed node_modules folder out of the project list without scanning again.
+tui_project_forget() {  # project index
+  local i=$1
+  [[ -n ${P_DEP[i]} ]] || return 0
+  [[ -e ${P_DEP[i]} || -L ${P_DEP[i]} ]] && return 0
+  P_DEP[i]='' P_KB[i]=0 P_ELIGIBLE[i]=0
+  P_REASON[i]='its node_modules folder was removed'
+}
+
+tui_run() {  # after the review's y: the Cleaning screen, the normal screen only where a prompt needs it, then measure what changed
+  local -a chosen profs inapp inter CL_KIND CL_IDX CL_LABEL CL_ST CL_KB CL_TR CL_CNT CL_WHY CL_STARTED CL_PROFS CL_SUMMARY CL_SUMMARY_STYLE CLEAN_REL
+  local i n proj=0 CL_PHASE=run CL_STOP=0 CL_EXIT=0 CL_INTS=0 CL_WORKER=0 CL_TMP= CL_CUR=0 CL_FINISHED= CL_TICK=0
+  local CL_MDONE=0 CL_MTOTAL=0 CL_TERM_KB=0 CL_FREED_KB=0 CL_TRASH_KB=0 CL_TRASH_N=0 CL_FAILED_N=0
+  local free_mid terminal_phase=0 p_label term_fail=0
+  CLEAN_FAILURES=0
+  mascot_state cleaning
   for i in $ITEMS; do (( T_SEL[i] )) && ! row_cover c:$i && chosen+=($i); done
   for (( i=1; i<=$#PROF_PATH; i++ )); do (( ${PROF_SEL[i]:-0} )) && ! row_cover r:$i && profs+=("${PROF_PATH[i]}"); done
   for (( i=1; i<=$#P_PATH; i++ )); do (( ${P_SELECTED[i]:-0} )) && { proj=$i; break; }; done
-  CLEAN_FAILURES=0
-  mascot_state cleaning
-  (( ${#chosen} )) && run_targets $chosen
-  if (( ${#profs} )); then run_profiles $profs || (( CLEAN_FAILURES++ )); fi
-  TUI_ANSWER=
-  if (( proj )); then
-    tui_project_cleanup $proj || { CLEAN_FAILURES=1; mascot_state error; }
-  else
-    mascot_result
-    print -r -- ''
-    print -r -- 'Press Enter to return to maclean, or q to quit.'
-    IFS= read -r TUI_ANSWER < $TTY || TUI_ANSWER=q
+  for i in $chosen; do
+    if tui_interactive $i; then inter+=($i); else inapp+=($i); fi
+  done
+  for i in $inapp; do
+    row_name c:$i
+    CL_KIND+=(t) CL_IDX+=($i) CL_LABEL+=("$REPLY") CL_ST+=(waiting) CL_KB+=(0) CL_TR+=(0) CL_CNT+=(0) CL_WHY+=('')
+    CL_STARTED+=($i)
+  done
+  if (( ${#profs} )); then
+    CL_PROFS=("${profs[@]}")
+    p_label="Provisioning profiles (${#profs})"
+    if (( ${#profs} == 1 )); then
+      for (( i=1; i<=$#PROF_PATH; i++ )); do [[ ${PROF_PATH[i]} == ${profs[1]} ]] && { p_label="${PROF_NAME[i]} (profile)"; break; }; done
+    fi
+    CL_KIND+=(p) CL_IDX+=(0) CL_LABEL+=("$p_label") CL_ST+=(waiting) CL_KB+=(0) CL_TR+=(0) CL_CNT+=(0) CL_WHY+=('')
   fi
+  n=${#CL_KIND}
+  if (( n )); then
+    CL_TMP=$(mktemp -d -t maclean-clean) && chmod 700 "$CL_TMP" || { say "$Y" "Couldn't start the cleanup."; return 0; }
+    tui_clean_run
+    # The cached sizes of what ran are out of date now.
+    (( ${#CL_STARTED} && ! DRY )) && { clean_related $CL_STARTED; cache_drop $CLEAN_REL; }
+  fi
+  # Prompts, sudo and the typed DELETE step: exactly as before, on the normal screen.
+  if (( ${#inter} || proj )) && (( ! CL_STOP )); then
+    terminal_phase=1
+    free_mid=$(free_kb)
+    tui_restore
+    TUI_ANSWER=
+    (( ${#inter} )) && { run_targets $inter; term_fail=$CLEAN_FAILURES; }
+    if (( proj )); then
+      tui_project_cleanup $proj || { (( term_fail++ )); CLEAN_FAILURES=$term_fail; mascot_state error; }
+    else
+      CLEAN_FAILURES=$term_fail; mascot_result
+      print -r -- ''
+      print -r -- 'Press Enter to return to maclean, or q to quit.'
+      IFS= read -r TUI_ANSWER < $TTY || TUI_ANSWER=q
+    fi
+    if [[ $TUI_ANSWER == [qQ]* ]]; then QUIT=1; return 0; fi
+    (( DRY )) || CL_TERM_KB=$(( $(free_kb) - free_mid > 0 ? $(free_kb) - free_mid : 0 ))
+    tui_grow_window
+    tui_enter || { QUIT=1; return 0; }
+    for i in $inter; do
+      CL_KIND+=(i) CL_IDX+=($i) CL_LABEL+=("${T_LABEL[i]}") CL_ST+=(ran) CL_KB+=(0) CL_TR+=(0) CL_CNT+=(0) CL_WHY+=('')
+    done
+    (( proj )) && tui_project_forget $proj
+  elif (( ${#inter} || proj )); then
+    for i in $inter; do
+      CL_KIND+=(i) CL_IDX+=($i) CL_LABEL+=("${T_LABEL[i]}") CL_ST+=(stopped) CL_KB+=(0) CL_TR+=(0) CL_CNT+=(0) CL_WHY+=('')
+    done
+  fi
+  CL_FINISHED=1
+  (( DRY )) || tui_clean_remeasure
+  disk_sample
+  # The Cleaning screen's list is the result; the Clean up screen opens again with a one-line summary.
+  P_SELECTED=() PROF_SEL=() T_SEL=()
+  build_rows
+  tui_clean_summary
+  CLEAN_FAILURES=$(( CL_FAILED_N + term_fail ))
+  if (( CL_STOP )); then mascot_state cancellation
+  elif (( CLEAN_FAILURES )); then mascot_state error
+  else mascot_state success; fi
+  if (( ${#CL_KIND} && ( n || ! terminal_phase ) )); then
+    tui_clean_results
+  fi
+  [[ -n $CL_TMP ]] && rm -rf -- "$CL_TMP"
+  SCREEN=2 CUR=1 OFF=0
+  if (( DRY )); then say "$Y" 'Dry run: nothing was changed.'
+  elif (( CL_FREED_KB == 0 && CL_TRASH_N )); then hum $CL_TRASH_KB; say "$G" "Done. Moved $CL_TRASH_N item$( (( CL_TRASH_N > 1 )) && print -n s) ($REPLY) to the Trash."
+  else hum $CL_FREED_KB; say "$G" "Done. Freed $REPLY."; fi
+  (( DRY )) || {
+    if (( CL_FREED_KB )); then notify "Freed about $(human $CL_FREED_KB). $(human $DISK_FREE) free on disk."
+    else notify "Moved $CL_TRASH_N item(s) to the Trash."; fi
+  }
   return 0
 }
 
@@ -5496,7 +6002,7 @@ read_key() {
       $'\x7f'|$'\b') KEY=backspace ;;
       $'\t') KEY=tab ;;
       $'\x04') KEY=eof ;;
-      $'\x03') exit 130 ;;
+      $'\x03') kill -s INT $$; KEY= ;;  # a raw Ctrl-C goes through the INT trap (restore, stop workers, mascot)
       ' ') KEY=space ;;
       $'\n'|$'\r') KEY=enter ;;
       *) KEY=$k ;;
@@ -5642,7 +6148,7 @@ tui_load_quit() {  # q or Ctrl-C while loading: stop the du jobs and the node_mo
   measure_stop
   (( ${P_LOAD_WORKER:-0} > 0 )) && tui_projects_stop_worker $P_LOAD_WORKER
   P_LOAD_WORKER=0
-  tui_restore; exit $1
+  tui_restore; mascot_cancel; exit $1
 }
 
 tui_loading_poll() {  # loading drops every key except quit
@@ -5910,7 +6416,7 @@ tui_loop() {
 
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
-  local TUI_MASCOT=1 CLEAN_RESULT= CLEAN_FAILURES=0
+  local TUI_MASCOT=1 CLEAN_FAILURES=0
   local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= MSG_EXPRESSION= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
   local FB_SETTING= FB_CUR=1 FB_HIDDEN=0 FB_QUERY= FB_FILTER=0 FB_REPLACE= FB_DIRTY=0
   local -a FB_ROOTS FB_ROWS FB_DEPTH FB_PARENTS
@@ -5934,34 +6440,24 @@ cmd_picker() {
   trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 143' TERM
   trap 'measure_stop; tui_stop_load_worker; tui_restore; mascot_cancel; exit 129' HUP
   trap 'UI_RESIZED=1' WINCH
-  while true; do
-    RUN=0 QUIT=0
-    tui_grow_window
-    tui_enter || return 1
-    {
-      tui_load $load_title
-      if (( RAN )); then
-        P_SELECTED=() PROF_SEL=()
-        SCREEN=2 CUR=1 OFF=0
-        if (( DRY )); then say warning 'Dry run: nothing was changed.'
-        elif [[ $CLEAN_RESULT == error ]]; then say error 'Cleanup finished with failures. Measured again.'
-        else say "$G" 'Done. Measured again.'; fi
-      fi
-      if [[ $CMD == setup ]] || { (( ! DEMO && ! SETUP_DONE )) && [[ $CMD != pick && ! -e $SETTINGS_FILE && ! -e $CONFIG_FILE ]]; }; then
-        setup_start
-      fi
+  tui_grow_window
+  tui_enter || return 1
+  {
+    tui_load $load_title
+    if [[ $CMD == setup ]] || { (( ! DEMO && ! SETUP_DONE )) && [[ $CMD != pick && ! -e $SETTINGS_FILE && ! -e $CONFIG_FILE ]]; }; then
+      setup_start
+    fi
+    # Cleaning stays on this screen; only a prompt or the typed DELETE step leaves it (tui_run).
+    while true; do
       tui_loop
-    } always {
-      tui_restore
-    }
-    (( RUN )) || break
-    RAN=1
-    tui_run
-    [[ $TUI_ANSWER == [qQ]* ]] && { mascot_exit; return 0; }
-    CLEAN_RESULT=$M_STATE
-    load_title='Measuring again after cleanup'
-    FRESH=1
-  done
+      (( RUN )) || break
+      RUN=0 RAN=1
+      tui_run
+      (( QUIT )) && break
+    done
+  } always {
+    tui_restore
+  }
   if (( RAN )); then mascot_exit
   elif mascot_enabled; then mascot_exit 'Nothing changed.'
   else print "  Nothing changed."; fi
