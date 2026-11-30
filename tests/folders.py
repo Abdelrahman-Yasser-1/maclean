@@ -32,8 +32,9 @@ class FolderTests(unittest.TestCase):
 
     def focus(self, t, name):
         screen = t.press(b'/' + name.encode() + b'\r')
+        # Keep the frame margin in the line so mouse coordinates stay absolute.
         row, line = next((row, line) for row, line in enumerate(screen.splitlines(), 1)
-                         if re.search(r'^(› |  )\[[ x]\] +[▸▾+\- ] ' + re.escape(name) + r'(\s|$)', line))
+                         if re.search(r'^ {1,2}(?:[›>] |  )\[[ x]\] +[▸▾+\- ] ' + re.escape(name) + r'(\s|$)', line))
         x = line.index(name) + 1
         t.press(f'\x1b[<0;{x};{row}M'.encode())
 
@@ -119,7 +120,7 @@ class FolderTests(unittest.TestCase):
             screen = t.press(b'g')
             self.assertTrue(all(len(line) <= width for line in screen.splitlines()), width)
             line = next(l for l in screen.splitlines() if re.search(r'\[[ x]\] +[▸▾+\- ] Projects', l))
-            self.assertRegex(line, r'^(› |  )\[x\] +Projects')
+            self.assertRegex(line, r'^ {1,2}(?:[›>] |  )\[x\] +Projects')
             self.assertLess(line.index('Projects'), 16)
             t.send(b'\x1b\x1bq')
             t.wait()

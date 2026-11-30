@@ -1,6 +1,7 @@
 """Frame contracts, using disposable homes for both sourced renders and PTYs."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dashboard import ROOT, CSI, current_tab
 from loading import real_terminal, loading
+import folders
 import mouse
 
 
@@ -137,6 +139,68 @@ class FrameFixtures(unittest.TestCase):
                 self.assertEqual(span, 'Thoughtfully crafted by Abdelrahman Yasser')
                 seen.add('credit')
         self.assertEqual(seen, {'screen:2', 'row:1', '?', 'q', 'credit'})
+
+    def test_folder_browser_mouse_targets_match_painted_controls(self):
+        for width in (150, 100, 80, 60, 45):
+            for ascii_icons in (0, 1):
+                with self.subTest(width=width, ascii_icons=ascii_icons), tempfile.TemporaryDirectory() as home:
+                    (Path(home) / 'A/B').mkdir(parents=True)
+                    (Path(home) / 'Projects').mkdir()
+                    result = subprocess.run(['zsh', '-c', r'''
+                        width=$2 ascii_icons=$3
+                        source <(sed '/^# ---* main --/,$d' "$1")
+                        typeset -a FB_ROOTS FB_ROWS FB_DEPTH FB_PARENTS
+                        typeset -A FB_CHILDREN FB_LOADED FB_OPEN FB_CAN FB_NOTE FB_MORE FB_COUNT
+                        screen_size() { W=$width H=32; frame_area; }
+                        UI_ASCII=$ascii_icons UI_MOUSE=1 SCREEN=5
+                        folder_browser_open scan_root
+                        FB_CUR=${FB_ROWS[(Ie)$HOME/A]}
+                        KEY=right; folder_browser_key
+                        settings_render
+                        for box in "${UI_MOUSE_HITS[@]}"; do
+                          fields=(${=box})
+                          [[ ${fields[5]} == fb* ]] || continue
+                          mouse_read <<< "0;${fields[1]};${fields[2]}M"
+                          print -r -- "BOX:$box|$KEY"
+                        done
+                        ''', 'folder-frame', str(ROOT / 'maclean'), str(width), str(ascii_icons)],
+                        env=dict(HOME=home, PATH='/usr/bin:/bin:/usr/sbin:/sbin',
+                                 NO_COLOR='1', LC_ALL='en_US.UTF-8'), capture_output=True, check=True)
+                    self.assertEqual(result.stderr, b'')
+                    raw, boxes = result.stdout.split(b'\x1b[J', 1)
+                    screen = CSI.sub(b'', raw).decode()
+                    lines = screen.splitlines()
+                    # Exercise the PTY helper against actual paints even without tty ioctls.
+                    class PaintedTerminal:
+                        def __init__(self):
+                            self.keys = []
+
+                        def press(self, keys):
+                            self.keys.append(keys)
+                            return screen
+
+                    terminal = PaintedTerminal()
+                    folders.FolderTests.focus(self, terminal, 'A')
+                    row, line = next((r, l) for r, l in enumerate(lines, 1)
+                                     if re.search(r'\[ \] +[▾-] A(\s|$)', l))
+                    self.assertEqual(terminal.keys[-1], f'\x1b[<0;{line.index("A")+1};{row}M'.encode())
+                    seen = set()
+                    for record in boxes.decode().splitlines():
+                        coordinates, key = record.removeprefix('BOX:').split('|')
+                        x1, y1, x2, y2, action = coordinates.split()
+                        self.assertEqual(key, action)
+                        x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
+                        self.assertEqual(y1, y2)
+                        span = lines[y1 - 1][x1 - 1:x2]
+                        kind = action.split(':')[0]
+                        if kind == 'fbchoose':
+                            self.assertRegex(span, r'^\[[ x]\]$')
+                        elif kind == 'fbexpand':
+                            self.assertIn(span, (' ', '+', '-', '▸', '▾'))
+                        else:
+                            self.assertIn('[', span)
+                        seen.add(kind)
+                    self.assertEqual(seen, {'fbchoose', 'fbexpand', 'fbfocus'})
 
     def test_resize_invalidates_hits_when_inner_height_stays_the_same(self):
         with tempfile.TemporaryDirectory() as home:
