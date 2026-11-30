@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Browse nested scan and protected folders with keyboard or mouse, hidden-folder toggling, loaded-name filtering, coverage checks and immediate saved choices; typed paths remain available.
+- Choose cleanup profiles with descriptions and target lists, choose daily/weekly/monthly schedules with typed confirmation, and see number presets and allowed ranges while editing.
+- Add first-run setup and `maclean setup` for node_modules scan folders, optional weekly cleanup and mouse preferences, remembered with a hidden `setup_done` setting.
+
 - Save every common Settings change immediately in a managed, atomic `settings.zsh` file, with shared validation and `maclean config` commands for listing, editing, resetting and managing folder lists.
 - Edit numbers and folders inside Settings, open the saved file in your Mac text editor, and reload external edits automatically. Advanced `config.zsh` remains supported; command-line options take precedence.
 

@@ -204,7 +204,7 @@ SET_BASE[age_days]=30 SET_BASE_SOURCE[age_days]=default
 mkdir -p "$HOME/Projects" "$HOME/Work"
 PROJECT_SCAN_ROOTS=("$HOME/Projects")
 missing_settings_frames=0 cycle_row=7
-settings_cycle enter a '~' / W o r k enter
+settings_cycle enter t '~' / W o r k enter
 expect 'folder add ends with feedback and list hints' '[[ ${(F)frame} == *"/Work"* && ${frame[-1]} == *"Demo mode: not saved."*"a Add"*"q Quit"* ]]'
 settings_cycle enter j d y
 expect 'folder removal ends with feedback and list hints' '[[ ${(F)frame} != *"/Work"* && ${frame[-1]} == *"Demo mode: not saved."*"a Add"*"q Quit"* ]]'

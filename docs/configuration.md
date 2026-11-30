@@ -1,6 +1,6 @@
 # Configuration
 
-Use **5 Settings** in the app or `maclean config` to change common settings. Changes save immediately and apply to the current app, future runs, and CLI commands. Number rows have an inline editor; left/right steps through presets. Folder rows support adding and removing paths. Press **x** to reset the selected setting, or **e** to open the saved file in your Mac text editor. External edits reload automatically while the app runs.
+Use **5 Settings** in the app or `maclean config` to change common settings. Changes save immediately and apply to the current app, future runs, and CLI commands. Number rows have an inline editor; left/right steps through presets. Folder rows open a browsable tree with **a**, retain a typed path option with **t**, and remove entries with **d**. Number editors show presets and the allowed range. Press **x** to reset the selected setting, or **e** to open the saved file in your Mac text editor. External edits reload automatically while the app runs.
 
 ```sh
 maclean config                      # values, defaults, sources, descriptions
@@ -33,6 +33,16 @@ maclean config edit --terminal      # VISUAL, EDITOR, or nano
 | `symbols` | `auto` | Automatic symbols or plain `ascii` |
 
 Folders must exist when added. Folder values retain trailing spaces so unusual names round-trip without losing protection. A saved folder may remain configured while a volume is disconnected; discovery reports inaccessible locations. Missing folders can still be removed from the saved list. Schedule on/off retains its typed **y** confirmation. Default-profile schedules read the saved profile each time they run; schedules created with `-p NAME` keep that explicit profile. Demo mode changes only the screen and never saves settings.
+
+## Folder browser and setup
+
+The folder browser starts with your home expanded one level. Folders to scan also includes mounted volumes under `/Volumes`, excluding the boot volume alias; Protected folders shows only your home. Expand any depth with **→** or **Enter**, move with **↑/↓**, and collapse or go to the parent with **←**. **Space** saves a choice immediately. Click a row to focus, its expander to expand/collapse, or its checkbox to choose. **Esc** returns to the list and refreshes node_modules discovery when settings changed.
+
+Children load on expansion, sorted without regard to case; **.** toggles hidden folders. At most 500 children per folder appear, followed by an overflow count. **/** filters the names of loaded rows, including loaded descendants of collapsed folders; use **t** in the list to enter a path beyond the limit. Notes show coverage, direct child folders with `package.json`, unreadable folders, and links. Links never expand; choosing one saves its real path. A chosen ancestor blocks redundant choices, and choosing a parent asks before replacing the choices inside it. Scan roots remain limited to your home and `/Volumes` and cannot become empty.
+
+**Cleanup profile** opens a picker showing built-in and custom profiles, descriptions and wrapped target IDs. Left/right still cycles profiles. **Automatic cleanup** offers Off, daily at 11:00, Monday at 11:00, or the first of each month at 11:00, with the chosen profile below. Any LaunchAgent change requires a typed **y**; a mouse click cannot confirm it.
+
+Run `maclean setup` to choose scan folders, optional weekly cleanup with the light profile, and mouse preferences. Setup also appears on the first interactive start when neither `settings.zsh` nor `config.zsh` exists. It preselects existing common folders (`Projects`, `Developer`, `Code`, `code`, `src`, `work`, `Work`, `Documents/GitHub`, `repos`) containing a manifest or node_modules within three levels. Off and mouse On are the defaults. **n** advances from folders; **Enter** chooses the later options. **Esc** skips the remaining steps. Finishing or skipping saves the hidden boolean `setup_done = on`; it is parsed as data but omitted from Settings and `config list`, including JSON. Demo mode never runs setup or saves; `maclean pick` bypasses automatic setup.
 
 ## Files and precedence
 
@@ -101,6 +111,7 @@ See [extending.md](extending.md).
 | Variable | Effect |
 |---|---|
 | `NO_COLOR=1` | Plain output, same as `--no-color` |
+| `UI_ICONS=ascii` | Force ASCII glyphs, same as `--ascii`; overrides saved `symbols` |
 | `ANDROID_HOME` or `ANDROID_SDK_ROOT` | Where the Android SDK is (default `~/Library/Android/sdk`) |
 | `XDG_CONFIG_HOME` | Moves `~/.config` |
 | `XDG_CACHE_HOME` | Moves the size cache (default `~/Library/Caches/maclean`) |

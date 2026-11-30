@@ -79,6 +79,14 @@ Stale provisioning profiles are moved to the Trash with
 .B profiles
 List profiles.
 .TP
+.B setup
+Reopen first-run setup: choose folders to scan for node_modules, optional weekly
+cleanup with the light profile, and mouse preferences. Press n after choosing
+folders; Enter chooses subsequent options. Esc skips and remembers the choice.
+Setup appears automatically when neither settings.zsh nor config.zsh exists.
+Demo mode and pick bypass automatic setup. LaunchAgent changes require typed y.
+The hidden setup_done boolean records completion or skipping.
+.TP
 .BR config " [list|get|set|add|remove|reset|path|edit]"
 Manage saved settings. With no subcommand, list values, defaults, sources, and descriptions.
 Use list --json for schema 1 JSON, get NAME to print a value, and set NAME VALUE to save it.
@@ -87,6 +95,12 @@ Reset NAME removes a saved override; reset --all asks y/N unless -y is given.
 Path prints the managed and advanced configuration paths.
 Edit opens settings.zsh with open -t; edit --terminal uses VISUAL, EDITOR, or nano.
 Settings changes apply immediately in the app and survive restarts.
+In folder lists, a opens a nested browser and t types a path.
+Arrow keys navigate, Enter/right expands, left collapses or goes to the parent,
+Space chooses, period toggles hidden folders, slash filters loaded names,
+and Esc returns. Links are shown but never expanded; choices save real paths.
+A parent choice asks before replacing contained choices. Scan roots cannot be empty.
+Profile and schedule rows open pickers; numbers show presets and allowed ranges.
 External edits reload automatically. Precedence: defaults, config.zsh, settings.zsh, command-line options.
 .TP
 .BR schedule " weekly|daily|monthly|off|status|run"
@@ -140,6 +154,9 @@ With certs: try signing with each valid identity. Never runs by default.
 .TP
 .B \-\-no\-color
 Plain output. Setting NO_COLOR has the same effect.
+.TP
+.B \-\-ascii
+Force ASCII glyphs, overriding saved symbol settings. Setting UI_ICONS=ascii in the environment has the same effect.
 .SH KEYS
 .TP
 .B 1\(en5, Tab, Shift\-Tab

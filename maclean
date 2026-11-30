@@ -36,9 +36,12 @@ PROJECT_INACTIVE_DAYS=60
 PROJECT_PROTECTED_PATHS=()
 AGE_DAYS=30                  # "not used in N days" for the age-based targets
 UI_MOUSE=1                  # set to 0 to keep native terminal mouse behavior
-UI_ICONS=auto                # set to ascii for plain terminal glyphs
+UI_ICONS=${UI_ICONS:-auto}   # set to ascii for plain terminal glyphs
+ASCII_OPT=0
+[[ $UI_ICONS == ascii ]] && ASCII_OPT=1
 CACHE_TTL=600                # reuse measured sizes for this many seconds
 MIN_LEFTOVER_KB=1024         # leftovers smaller than 1 MB are not worth showing
+SETUP_DONE=0
 SCHEDULE_PROFILE=light       # profile that scheduled runs clean
 CERT_WARN_DAYS=30            # maclean certs: warn this many days before a certificate or profile expires
 CAREFUL=(sim-erase sim-stale docker trash android-images android-ndk-old profiles-stale)  # remove data, not just caches
@@ -83,6 +86,7 @@ ${B}Usage${N}
                                  review dependency cleanup for one project
   maclean config [list|get|set|add|remove|reset|path|edit]
                                  view and save settings
+  maclean setup                  choose scan folders, schedule and mouse preferences
   maclean history                what maclean cleaned before
   maclean version | help
 
@@ -100,6 +104,7 @@ ${B}Options${N}
       --json             machine-readable output (scan, projects, certs)
       --test-signing     certs: also try signing with each identity (may show a keychain dialog)
       --no-color         plain output (NO_COLOR=1 works too)
+      --ascii            plain terminal glyphs (UI_ICONS=ascii works too)
 
 ${B}Config${N}  ($CONFIG_DIR)
   settings.zsh  saved settings (data, never executed)
@@ -136,6 +141,7 @@ while (( $# )); do
     --json)        JSON=1 ;;
     --test-signing) TESTSIGN=1 ;;
     --no-color)    PLAIN=1 ;;
+    --ascii)       ASCII_OPT=1 ;;
     -o|--older-than) shift; [[ $1 == <-> ]] || bad_opt "--older-than needs a number of days"; AGE_OPT=$1 ;;
     --older-than=*)  AGE_OPT=${1#*=}; [[ $AGE_OPT == <-> ]] || bad_opt "--older-than needs a number of days" ;;
     -p|--profile)  shift; [[ -n $1 ]] || bad_opt "--profile needs a name"; PROFILE_OPT=$1 ;;
@@ -169,6 +175,7 @@ settings_schema() {
     SET_MIN[$name]=$lo SET_MAX[$name]=$hi SET_DEFAULT[$name]=$default
     SET_DESC[$name]=$desc SET_LABEL[$name]=$label SET_SECTION[$name]=$section SET_PRESETS[$name]=$presets
   done <<'TABLE'
+setup_done|SETUP_DONE|bool|||off|First-run setup completed||hidden|
 dry_run|DRY|bool|||off|Show what would happen without changing anything, scheduled cleanups too|Dry run|Cleaning|
 age_days|AGE_DAYS|int|1|3650|30|DerivedData, device support and simulators|Age for "not used" items|Cleaning|7 14 30 60 90
 cache_minutes|CACHE_TTL|int|0|1440|10|Reuse measured sizes this long; r measures again|Remember sizes for|Cleaning|0 5 10 30 60
@@ -192,7 +199,7 @@ settings_value() {  # public value in REPLY; lists separated by newlines
   else
     REPLY=${(P)var}
     case $name in
-      dry_run|mouse) (( REPLY )) && REPLY=on || REPLY=off ;;
+      dry_run|mouse|setup_done) (( REPLY )) && REPLY=on || REPLY=off ;;
       cache_minutes) REPLY=$(( REPLY / 60 )) ;;
       min_leftover_mb) REPLY=$(( REPLY / 1024 )) ;;
     esac
@@ -204,7 +211,7 @@ settings_assign() {  # validated public values -> application units
     if [[ -n $value ]]; then set -A "$var" "${(@f)value}"; else set -A "$var"; fi
   else
     case $name in
-      dry_run|mouse) [[ $value == on ]] && value=1 || value=0 ;;
+      dry_run|mouse|setup_done) [[ $value == on ]] && value=1 || value=0 ;;
       cache_minutes) value=$(( value * 60 )) ;;
       min_leftover_mb) value=$(( value * 1024 )) ;;
     esac
@@ -441,6 +448,7 @@ cmd_config() {
       (( $#ARGS <= 1 )) || die 'usage: config list [--json]'
       (( JSON )) && print -rn '{"schema":1,"settings":['
       for name in $SET_NAMES; do
+        [[ ${SET_SECTION[$name]} == hidden ]] && continue
         settings_value "$name"; value=$REPLY default=${SET_DEFAULT[$name]}
         [[ $default == '~/'* ]] && default=$HOME/${default#\~/}
         if (( JSON )); then
@@ -3583,10 +3591,11 @@ settings_rows() {
   local -a shown
   SET_ROWS=() SET_ROW_VALUE=()
   for name in $SET_NAMES; do
+    [[ ${SET_SECTION[$name]} == hidden ]] && continue
     if [[ ${SET_SECTION[$name]} != $section ]]; then
       section=${SET_SECTION[$name]}; SET_ROWS+=("-$section")
       if [[ $section == Schedule ]]; then
-        schedule_state ''; SET_ROW_VALUE[schedule]=$REPLY; SET_ROWS+=("schedule|Automatic cleanup||enter: weekly on Monday 11:00 with the $SCHEDULE_PROFILE profile")
+        schedule_state ''; SET_ROW_VALUE[schedule]=$REPLY; SET_ROWS+=("schedule|Automatic cleanup||enter: choose when to clean with the $SCHEDULE_PROFILE profile")
       fi
     fi
     settings_value "$name"; value=$REPLY default=${SET_DEFAULT[$name]}
@@ -3602,7 +3611,7 @@ settings_rows() {
       value=${(j:, :)shown}; [[ -n $value ]] || value=none
     fi
     case $name in
-      dry_run|mouse) [[ $value == on ]] && value=On || value=Off ;;
+      dry_run|mouse|setup_done) [[ $value == on ]] && value=On || value=Off ;;
       scan_depth) value+=" folders" ;;
       age_days|project_inactive_days) value+=" days" ;;
       cache_minutes) value+=" min" ;;
@@ -3610,7 +3619,15 @@ settings_rows() {
       cert_warn_days) value+=" days" ;;
       symbols) [[ $value == ascii ]] && value=ASCII || value=Auto ;;
     esac
-    [[ $name == $SET_EDIT ]] && { value="[$SET_INPUT]"; note='Type digits; enter Save; esc Cancel'; }
+    if [[ $name == $SET_EDIT ]]; then
+      value="[$SET_INPUT]  "
+      for r in ${=SET_PRESETS[$name]}; do
+        if [[ $r == $SET_INPUT ]]; then value+="[$r]  "; else value+="$r  "; fi
+      done
+      note="${SET_MIN[$name]}–${SET_MAX[$name]}"
+      case $name in age_days|project_inactive_days|cert_warn_days) note+=' days' ;; cache_minutes) note+=' minutes' ;; min_leftover_mb) note+=' MB' ;; scan_depth) note+=' folders' ;; esac
+      (( UI_ASCII )) && note=${note//–/-}
+    fi
     SET_ROW_VALUE[$name]=$value
     SET_ROWS+=("$name|${SET_LABEL[$name]}||$note")
   done
@@ -3633,7 +3650,7 @@ settings_list_render() {
   (( SET_LIST_CUR > ${#folders} )) && SET_LIST_CUR=${#folders}
   (( SET_LIST_CUR < 1 )) && SET_LIST_CUR=1
   body_text "$B" "  ${SET_LABEL[$SET_LIST]}"
-  body_text "$D" "  ${SET_DESC[$SET_LIST]}. a adds a folder, d removes the selected one."
+  body_text "$D" "  ${SET_DESC[$SET_LIST]}. a browses folders, t types a path, d removes one."
   BODY+=("")
   (( ${#folders} )) || body_text "$D" '  No folders. Press a to add one.'
   local start=$(( SET_LIST_CUR > budget ? SET_LIST_CUR - budget + 1 : 1 ))
@@ -3643,7 +3660,7 @@ settings_list_render() {
     if (( i == SET_LIST_CUR )); then body_text "$C$B" "  > $REPLY"
     else body_text "" "    $REPLY"; fi
   done
-  HINTS=(a 'a Add' d 'd Remove' esc 'esc Back' '?' '? Keys' q 'q Quit')
+  HINTS=(a 'a Add' t 't Type a path' d 'd Remove' esc 'esc Back' '?' '? Keys' q 'q Quit')
   if [[ $SET_EDIT == list ]]; then
     body_text "$B" "  Folder: [$SET_INPUT]"
     HINT_PIN=(enter esc); HINTS=(enter 'enter Save' esc 'esc Cancel')
@@ -3656,6 +3673,8 @@ settings_list_render() {
 }
 settings_render() {
   shell_begin || return 0
+  if [[ -n $FB_SETTING ]]; then folder_browser_render; shell_paint; return; fi
+  if [[ -n $SET_PICKER ]]; then settings_picker_render; shell_paint; return; fi
   if [[ -n $SET_LIST ]]; then settings_list_render; shell_paint; return; fi
   local row n k=0 id label value note lw=28 selected=1 budget=$(( LY_BODY - 4 )) start
   settings_rows
@@ -3689,6 +3708,12 @@ settings_render() {
     fi
     body_line
   done
+  if [[ -n $SET_EDIT ]]; then
+    local editor_range="${SET_MIN[$SET_EDIT]}–${SET_MAX[$SET_EDIT]}"
+    case $SET_EDIT in age_days|project_inactive_days|cert_warn_days) editor_range+=' days' ;; cache_minutes) editor_range+=' minutes' ;; min_leftover_mb) editor_range+=' MB' ;; scan_depth) editor_range+=' folders' ;; esac
+    (( UI_ASCII )) && editor_range=${editor_range//–/-}
+    body_text "$D" "  Allowed: $editor_range"
+  fi
   ui_home "$SETTINGS_FILE"
   wrap_text $(( W - 4 )) 0 "Changes are saved in $REPLY and used every time maclean runs. Values you changed are shown in color; x puts one back to its default."
   local text
@@ -3718,7 +3743,7 @@ settings_apply_effects() {
         else print -rn -- $'\e[?1000l\e[?1006l'; mouse_clear; fi ;;
       symbols)
         UI_ASCII=0
-        [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1 ;;
+        [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1 ;;
     esac
   done
   if (( age )); then
@@ -3761,7 +3786,8 @@ settings_ui_save() {
 settings_change() {
   local name=$1 direction=${2:-1} value i=0
   SET_ERROR=
-  [[ $name == schedule ]] && { settings_schedule; return; }
+  [[ $name == schedule ]] && { settings_picker_open schedule; return; }
+  if [[ $name == schedule_profile && $KEY != left && $KEY != right ]]; then settings_picker_open profile; return; fi
   settings_value "$name"; value=$REPLY
   local -a choices
   case ${SET_TYPE[$name]} in
@@ -3824,6 +3850,8 @@ settings_editor_key() {
   esac
 }
 settings_key() {
+  [[ -n $FB_SETTING ]] && { folder_browser_key; return; }
+  [[ -n $SET_PICKER ]] && { settings_picker_key; return; }
   [[ -n $SET_EDIT ]] && { settings_editor_key; return; }
   if [[ -n $SET_REMOVE ]]; then
     if [[ $KEY == [yY] ]]; then
@@ -3838,7 +3866,8 @@ settings_key() {
     case $KEY in
       up|k|mousewheelup) (( SET_LIST_CUR > 1 )) && (( SET_LIST_CUR-- )) ;;
       down|j|mousewheeldown) (( SET_LIST_CUR < ${#folders} )) && (( SET_LIST_CUR++ )) ;;
-      a) SET_EDIT=list SET_INPUT= SET_REPLACE=0 SET_ERROR= ;;
+      a) folder_browser_open "$SET_LIST" ;;
+      t) SET_EDIT=list SET_INPUT= SET_REPLACE=0 SET_ERROR= ;;
       d) [[ -n ${folders[SET_LIST_CUR]} ]] && SET_REMOVE=${folders[SET_LIST_CUR]} ;;
       setlist:<->) SET_LIST_CUR=${KEY#setlist:} ;;
       esc|left|backspace) SET_LIST= ;;
@@ -3893,20 +3922,396 @@ settings_reload_if_changed() {
   say "$G" 'Settings reloaded.'
 }
 
-settings_schedule() {
-  local on=0 out
-  schedule_state ''; [[ $REPLY != Off ]] && on=1
-  if (( on )); then CONFIRM_TEXT='Turn off automatic cleanup?'
-  else CONFIRM_TEXT="Turn on weekly cleanup (Monday 11:00, $SCHEDULE_PROFILE profile)?"; fi
-  settings_render
-  CONFIRM_TEXT=
-  read_key
-  [[ $KEY == [yY] ]] || { say "" 'Schedule unchanged.'; return 0; }
-  if (( DEMO )); then DEMO_SCHEDULE=$(( 1 - on )); say "$G" 'Demo mode: the schedule only changed on screen.'; return 0; fi
-  if (( on )); then out=$( ARGS=(off); cmd_schedule 2>&1 )
-  else out=$( ARGS=(weekly); PROFILE_OPT=; cmd_schedule 2>&1 ); fi
-  out=${${(f)out}[1]}; out=${out//$'\e'\[[0-9;]#m/}
-  say "$G" "${out## #}"
+# Folder browser state belongs to cmd_picker; paths are keys, never evaluated.
+folder_browser_load() {
+  local dir=$1 child probe count=0
+  local -a children sub
+  [[ -n ${FB_LOADED[$dir]:-} ]] && return 0
+  FB_LOADED[$dir]=1 FB_CAN[$dir]=0 FB_MORE[$dir]=0 FB_COUNT[$dir]=0
+  if [[ -L $dir ]]; then FB_NOTE[$dir]=link; return 0; fi
+  if [[ ! -r $dir || ! -x $dir ]]; then FB_NOTE[$dir]="can't open"; return 0; fi
+  if (( FB_HIDDEN )); then children=("$dir"/*(ND-/)); else children=("$dir"/*(N-/)); fi
+  children=("${(@oi)children}")
+  FB_MORE[$dir]=$(( ${#children} > 500 ? ${#children} - 500 : 0 ))
+  (( ${#children} > 500 )) && children=("${(@)children[1,500]}")
+  FB_CHILDREN[$dir]=${(pj:\n:)children}
+  (( ${#children} )) && FB_CAN[$dir]=1
+  for child in "${children[@]}"; do
+    [[ $child == *[[:cntrl:]]* ]] && continue
+    [[ -f $child/package.json ]] && (( count++ ))
+    FB_NOTE[$child]= FB_CAN[$child]=0
+    if [[ -L $child ]]; then FB_NOTE[$child]=link
+    elif [[ ! -r $child || ! -x $child ]]; then FB_NOTE[$child]="can't open"
+    else
+      # Stop at the first directory; no recursive scan or size measurement.
+      if (( FB_HIDDEN )); then
+        for probe in "$child"/*(ND-/); do FB_CAN[$child]=1; break; done
+      else
+        for probe in "$child"/*(N-/); do FB_CAN[$child]=1; break; done
+      fi
+    fi
+  done
+  FB_COUNT[$dir]=$count
+  return 0
+}
+folder_browser_walk() {
+  local dir=$1 depth=$2 parent=$3 child name=${1:t}
+  if [[ -z $FB_QUERY || ${(L)name} == *${(L)FB_QUERY}* ]]; then
+    FB_ROWS+=("$dir") FB_DEPTH+=($depth) FB_PARENTS+=("$parent")
+  fi
+  if [[ -n ${FB_OPEN[$dir]:-} || -n $FB_QUERY ]]; then
+    if [[ -n ${FB_CHILDREN[$dir]:-} ]]; then
+      for child in "${(@f)FB_CHILDREN[$dir]}"; do
+        [[ $child == *[[:cntrl:]]* ]] && continue
+        folder_browser_walk "$child" $(( depth + 1 )) "$dir"
+      done
+    fi
+    if (( ${FB_MORE[$dir]:-0} )); then
+      FB_ROWS+=("!$dir") FB_DEPTH+=($(( depth + 1 ))) FB_PARENTS+=("$dir")
+    fi
+  fi
+}
+folder_browser_rows() {
+  local root
+  FB_ROWS=() FB_DEPTH=() FB_PARENTS=()
+  for root in "${FB_ROOTS[@]}"; do folder_browser_walk "$root" 0 ''; done
+  (( FB_CUR > ${#FB_ROWS} )) && FB_CUR=${#FB_ROWS}
+  (( FB_CUR < 1 )) && FB_CUR=1
+  return 0
+}
+folder_browser_open() {
+  local volume
+  FB_SETTING=$1 FB_CUR=1 FB_HIDDEN=0 FB_QUERY= FB_FILTER=0 FB_REPLACE= FB_DIRTY=0
+  FB_CHILDREN=() FB_LOADED=() FB_OPEN=() FB_CAN=() FB_NOTE=() FB_MORE=() FB_COUNT=()
+  FB_ROOTS=("$HOME")
+  folder_browser_load "$HOME"; FB_OPEN[$HOME]=1
+  if [[ $1 == scan_root ]]; then
+    for volume in /Volumes/*(N-/); do
+      [[ ${volume:A} == / ]] && continue
+      FB_ROOTS+=("$volume")
+      if [[ -L $volume ]]; then FB_NOTE[$volume]=link FB_CAN[$volume]=0
+      elif [[ ! -r $volume || ! -x $volume ]]; then FB_NOTE[$volume]="can't open" FB_CAN[$volume]=0
+      else FB_CAN[$volume]=1; fi
+    done
+  fi
+  folder_browser_rows
+}
+folder_browser_state() {  # normalized folder -> checkbox and coverage note
+  local dir=${1:A} item
+  FB_BOX='[ ]' FB_COVER= FB_INSIDE=0
+  settings_value "$FB_SETTING"
+  [[ -z $REPLY ]] && return 0
+  for item in "${(@f)REPLY}"; do
+    item=${item:A}
+    if [[ $dir == $item ]]; then FB_BOX='[x]' FB_COVER=chosen; return 0
+    elif [[ $dir == $item/* ]]; then FB_COVER='inside a chosen folder'
+    elif [[ $item == $dir/* ]]; then (( FB_INSIDE++ )); fi
+  done
+  (( FB_INSIDE )) && FB_COVER='contains chosen folders'
+  return 0
+}
+folder_browser_render() {
+  folder_browser_rows
+  local i dir name icon note indent start budget=$(( LY_BODY - 4 )) count=0 cnt_text
+  local -a chosen_dirs
+  settings_value "$FB_SETTING"; chosen_dirs=("${(@f)REPLY}"); [[ -n $REPLY ]] && count=${#chosen_dirs}
+  if [[ $SETUP_STEP == folders ]]; then body_text "$B" '  Where are your node_modules folders?'
+  else body_text "$B" "  ${SET_LABEL[$FB_SETTING]} · choose folders with space"; fi
+  local filter_note=
+  if (( FB_FILTER )) || [[ -n $FB_QUERY ]]; then filter_note=" Filter: $FB_QUERY"; fi
+  if (( count )); then cnt_text="$count chosen."; else cnt_text='None chosen.'; fi
+  body_text "$D" "  $cnt_text$filter_note"
+  (( budget < 1 )) && budget=1
+  start=$(( FB_CUR > budget ? FB_CUR - budget + 1 : 1 ))
+  for (( i=start; i<=${#FB_ROWS} && i<start+budget; i++ )); do
+    dir=${FB_ROWS[i]}; indent=$(( FB_DEPTH[i] * 2 ))
+    (( indent > W / 3 )) && indent=$(( W / 3 ))
+    if [[ $dir == '!'* ]]; then
+      note="… and ${FB_MORE[${dir#\!}]} more (type / to filter)"
+      (( UI_ASCII )) && note="... and ${FB_MORE[${dir#\!}]} more (type / to filter)"
+      body_text "$D" "      ${(pl:indent:: :)}  $note"; continue
+    fi
+    name=${dir:t}; [[ $dir == $HOME ]] && name='~ (your home)'
+    [[ ${FB_ROOTS[(Ie)$dir]} != 0 && $dir != $HOME ]] && name=$dir
+    name=${name//[[:cntrl:]]/ }
+    icon=' '
+    if (( ${FB_CAN[$dir]:-0} )); then
+      if [[ -n ${FB_OPEN[$dir]:-} ]]; then icon=▾; (( UI_ASCII )) && icon=-
+      else icon=▸; (( UI_ASCII )) && icon=+; fi
+    fi
+    folder_browser_state "$dir"
+    note=${FB_NOTE[$dir]:-$FB_COVER}
+    [[ -z $note && -n ${FB_LOADED[$dir]:-} && ${FB_COUNT[$dir]:-0} -gt 0 ]] && note="${FB_COUNT[$dir]} node_modules folders"
+    # Like the Clean up list: cursor, checkbox, expander and name, then the note.
+    body_hit "fbchoose:$i" 3 5
+    body_hit "fbexpand:$i" $(( indent + 7 )) $(( indent + 7 ))
+    body_hit "fbfocus:$i"
+    ln_new; LNMAX=$W
+    if (( i == FB_CUR )); then ui_icon cursor; ln_put "$C$B" "$REPLY "; else ln_put '' '  '; fi
+    ln_put "$G" "$FB_BOX"; ln_put '' " ${(pl:indent:: :)}$icon "
+    if (( i == FB_CUR )); then ln_put "$B" "$name"; else ln_put '' "$name"; fi
+    [[ -n $note ]] && ln_put "$D" "  $note"
+    body_line
+  done
+  HINT_PIN=(space esc); HINTS=(space 'space Choose' enter 'enter Expand' '.' '. Hidden' / '/ Filter' esc 'esc Back')
+  [[ $SETUP_STEP == folders ]] && { HINT_PIN=(n esc); HINTS=(space 'space Choose' n 'n Next' esc 'esc Skip'); }
+  if [[ -n $FB_REPLACE ]]; then
+    folder_browser_state "$FB_REPLACE"; ui_home "$FB_REPLACE"
+    STATUS_LEFT="Replace $FB_INSIDE chosen folders inside it with $REPLY? y/n" STATUS_STYLE=$Y
+    HINT_PIN=(y esc); HINTS=(y 'y Yes' n 'n No' esc 'esc Cancel')
+  elif (( FB_FILTER )); then
+    STATUS_LEFT="Filter loaded folders: $FB_QUERY" HINT_PIN=(enter esc) HINTS=(enter 'enter Apply' esc 'esc Cancel')
+  fi
+}
+folder_browser_save() {
+  local dir=$1 action=$2
+  if ! settings_save "$FB_SETTING" "$dir" "$action"; then say "$Y" "$REPLY"; return 1; fi
+  FB_DIRTY=1
+  ui_home "$dir"
+  if (( DEMO )); then say "$Y" 'Demo mode: not saved.'
+  elif [[ $action == add ]]; then say "$G" "Added $REPLY."
+  else say "$G" "Removed $REPLY."; fi
+}
+folder_browser_choose() {
+  local dir=$1 item chosen
+  [[ $dir == '!'* || -z $dir ]] && return 0
+  dir=${dir:A}
+  settings_validate "$FB_SETTING" "$dir" || { say "$Y" "$REPLY"; return 1; }
+  settings_value "$FB_SETTING"; chosen=$REPLY
+  if [[ -n $chosen ]]; then
+    for item in "${(@f)chosen}"; do
+      if [[ $dir == ${item:A} ]]; then folder_browser_save "$dir" remove; return
+      elif [[ $dir == ${item:A}/* ]]; then ui_home "$item"; say "$Y" "$REPLY already covers this folder."; return 1; fi
+    done
+  fi
+  folder_browser_state "$dir"
+  if (( FB_INSIDE )); then FB_REPLACE=$dir; return 0; fi
+  folder_browser_save "$dir" add
+}
+folder_browser_close() {
+  local name=$FB_SETTING dirty=$FB_DIRTY
+  FB_SETTING= FB_REPLACE= FB_FILTER=0 FB_QUERY= FB_DIRTY=0
+  if (( dirty )); then
+    if [[ $SETUP_STEP == folders ]]; then SETUP_RESCAN=1
+    else settings_apply_effects "$name"; fi
+  fi
+  return 0
+}
+folder_browser_key() {
+  local dir=${FB_ROWS[FB_CUR]} parent=${FB_PARENTS[FB_CUR]} item chosen folder_path
+  local -a opened
+  if [[ -n $FB_REPLACE ]]; then
+    if [[ $KEY == [yY] ]]; then
+      folder_path=$FB_REPLACE; FB_REPLACE=
+      settings_value "$FB_SETTING"; chosen=$REPLY
+      # Add first so replacing the last root never temporarily empties the list.
+      if folder_browser_save "$folder_path" add; then
+        for item in "${(@f)chosen}"; do
+          [[ ${item:A} == $folder_path/* ]] && { folder_browser_save "$item" remove || return 1; }
+        done
+        (( DEMO )) || { ui_home "$folder_path"; say "$G" "Added $REPLY."; }
+      fi
+    elif [[ $KEY == [nN] || $KEY == esc ]]; then FB_REPLACE=; fi
+    return 0
+  fi
+  if (( FB_FILTER )); then
+    case $KEY in
+      enter) FB_FILTER=0; folder_browser_rows ;;
+      esc) FB_FILTER=0 FB_QUERY= FB_CUR=1 ;;
+      backspace) FB_QUERY=${FB_QUERY[1,-2]} FB_CUR=1 ;;
+      space) FB_QUERY+=' ' FB_CUR=1 ;;
+      *) [[ ${#KEY} == 1 && $KEY != [[:cntrl:]] ]] && { FB_QUERY+=$KEY; FB_CUR=1; } ;;
+    esac
+    return 0
+  fi
+  case $KEY in
+    fbfocus:<->) FB_CUR=${KEY#*:} ;;
+    fbchoose:<->) FB_CUR=${KEY#*:}; folder_browser_choose "${FB_ROWS[FB_CUR]}" ;;
+    fbexpand:<->) FB_CUR=${KEY#*:}; dir=${FB_ROWS[FB_CUR]}; if [[ -n ${FB_OPEN[$dir]:-} ]]; then unset "FB_OPEN[$dir]"; else KEY=right; folder_browser_key; fi ;;
+    up|k|mousewheelup) (( FB_CUR > 1 )) && (( FB_CUR-- )) ;;
+    down|j|mousewheeldown) (( FB_CUR < ${#FB_ROWS} )) && (( FB_CUR++ )) ;;
+    home|g) FB_CUR=1 ;;
+    end|G) FB_CUR=${#FB_ROWS} ;;
+    enter|right)
+      [[ $dir == '!'* || -z $dir || -L $dir ]] && return 0
+      folder_browser_load "$dir"
+      (( ${FB_CAN[$dir]:-0} )) && FB_OPEN[$dir]=1 ;;
+    left)
+      if [[ -n ${FB_OPEN[$dir]:-} ]]; then unset "FB_OPEN[$dir]"
+      elif [[ -n $parent ]]; then
+        # Clearing the filter makes the parent row available again.
+        FB_QUERY=; folder_browser_rows; FB_CUR=${FB_ROWS[(Ie)$parent]}
+      fi ;;
+    space) folder_browser_choose "$dir" ;;
+    '.')
+      FB_HIDDEN=$(( 1 - FB_HIDDEN )); opened=("${(@k)FB_OPEN}")
+      FB_CHILDREN=() FB_LOADED=() FB_CAN=() FB_NOTE=() FB_MORE=() FB_COUNT=()
+      folder_browser_load "$HOME"
+      for folder_path in "${opened[@]}"; do folder_browser_load "$folder_path"; done
+      FB_CUR=1 ;;
+    /) FB_FILTER=1 FB_QUERY= FB_CUR=1 ;;
+    n) [[ $SETUP_STEP == folders ]] && { folder_browser_close; setup_schedule; } ;;
+    esc) if [[ -n $SETUP_STEP ]]; then setup_finish; else folder_browser_close; fi ;;
+    q|Q|eof) QUIT=1 ;;
+  esac
+  return 0
+}
+
+settings_picker_open() {
+  SET_PICKER=$1 PICK_CUR=1 PICK_CONFIRM= PICK_WANT=
+  local value
+  case $1 in
+    profile)
+      PICK_VALUES=("${(@ok)PROFILES}") PICK_LABELS=("${(@ok)PROFILES}")
+      PICK_CUR=${PICK_VALUES[(Ie)$SCHEDULE_PROFILE]} ;;
+    schedule)
+      PICK_VALUES=(off daily weekly monthly)
+      PICK_LABELS=('Off' 'Every day at 11:00' 'Every Monday at 11:00' 'On the 1st of every month at 11:00')
+      schedule_when
+      case $REPLY in *'every day'*) PICK_CUR=2 ;; *'every Monday'*) PICK_CUR=3 ;; *'1st of every month'*) PICK_CUR=4 ;; esac ;;
+  esac
+}
+settings_picker_render() {
+  local i value text current= budget=$(( LY_BODY - 4 )) start=1 line
+  if [[ $SET_PICKER == profile ]]; then
+    body_text "$B" '  Cleanup profile'; current=$SCHEDULE_PROFILE
+  elif [[ $SETUP_STEP == mouse ]]; then body_text "$B" '  Mouse in maclean?'; current=on
+  elif [[ $SETUP_STEP == schedule ]]; then body_text "$B" '  Clean up automatically?'; current=off
+  else
+    body_text "$B" '  Automatic cleanup'
+    schedule_when
+    case $REPLY in *'every day'*) current=daily ;; *'every Monday'*) current=weekly ;; *'1st of every month'*) current=monthly ;; *) current=off ;; esac
+  fi
+  # Build profile descriptions and wrapped target lists before choosing the viewport.
+  local -a lines actions stops styles
+  for (( i=1; i<=${#PICK_VALUES}; i++ )); do
+    value=${PICK_VALUES[i]}; text="    ${PICK_LABELS[i]}"
+    (( i == PICK_CUR )) && text="  > ${PICK_LABELS[i]}"
+    [[ $value == $current ]] && text+=' [current]'
+    stops+=($(( ${#lines} + 1 )))
+    lines+=("$text") styles+=("$B") actions+=("pick:$i")
+    if [[ $SET_PICKER == profile ]]; then
+      wrap_text $(( W - 6 )) 0 "${PROFILE_DESC[$value]}"
+      for line in "${WRAP[@]}"; do lines+=("      $line") styles+=("$D") actions+=("pick:$i"); done
+      wrap_text $(( W - 6 )) 0 "${PROFILES[$value]}"
+      for line in "${WRAP[@]}"; do lines+=("      $line") styles+=("$D") actions+=("pick:$i"); done
+    fi
+  done
+  (( budget < 1 )) && budget=1
+  (( ${stops[PICK_CUR]:-1} > budget )) && start=${stops[PICK_CUR]}
+  for (( i=start; i<=${#lines} && i<start+budget; i++ )); do
+    body_hit "${actions[i]}"; body_text "${styles[i]}" "${lines[i]}"
+  done
+  if [[ $SET_PICKER == schedule ]]; then
+    if [[ $SETUP_STEP == schedule ]]; then body_text "$D" '  Cleanup profile: light'
+    else body_text "$D" "  Cleanup profile: $SCHEDULE_PROFILE"; fi
+  fi
+  HINT_PIN=(enter esc); HINTS=(enter 'enter Choose' esc 'esc Cancel')
+  if [[ -n $PICK_CONFIRM ]]; then
+    STATUS_LEFT="Change automatic cleanup to $PICK_CONFIRM? y/n" STATUS_STYLE=$Y
+    HINT_PIN=(y esc); HINTS=(y 'y Yes' n 'n No' esc 'esc Cancel')
+  fi
+}
+settings_schedule_apply() {
+  local when=$1 out
+  if (( DEMO )); then DEMO_SCHEDULE=$(( when != off )); say "$Y" 'Demo mode: not saved.'; return 0; fi
+  if out=$( ARGS=("$when"); PROFILE_OPT=; cmd_schedule 2>&1 ); then
+    say "$G" 'Schedule saved.'
+  else say "$Y" "Could not change schedule: $out"; return 1; fi
+}
+settings_picker_done() {
+  SET_PICKER= PICK_CONFIRM= PICK_WANT=
+  [[ $SETUP_STEP == schedule ]] && { setup_mouse; return; }
+  [[ $SETUP_STEP == mouse ]] && setup_finish
+  return 0
+}
+settings_picker_key() {
+  local value=${PICK_VALUES[PICK_CUR]} current=off
+  if [[ -n $PICK_CONFIRM ]]; then
+    if [[ $KEY == [yY] ]]; then
+      if [[ $SETUP_STEP == schedule && $PICK_WANT == weekly ]]; then
+        settings_ui_save schedule_profile light || return 1
+      fi
+      settings_schedule_apply "$PICK_WANT" && settings_picker_done
+    elif [[ $KEY == [nN] || $KEY == esc ]]; then
+      PICK_CONFIRM= PICK_WANT=; say '' 'Schedule unchanged.'
+    fi
+    return 0
+  fi
+  [[ $KEY == pick:<-> ]] && { PICK_CUR=${KEY#*:}; KEY=enter; value=${PICK_VALUES[PICK_CUR]}; }
+  case $KEY in
+    up|k|mousewheelup) (( PICK_CUR > 1 )) && (( PICK_CUR-- )) ;;
+    down|j|mousewheeldown) (( PICK_CUR < ${#PICK_VALUES} )) && (( PICK_CUR++ )) ;;
+    home|g) PICK_CUR=1 ;;
+    end|G) PICK_CUR=${#PICK_VALUES} ;;
+    enter|space)
+      if [[ $SET_PICKER == profile ]]; then settings_ui_save schedule_profile "$value" && settings_picker_done
+      elif [[ $SET_PICKER == mouse ]]; then settings_ui_save mouse "$value" && settings_picker_done
+      else
+        schedule_when
+        case $REPLY in *'every day'*) current=daily ;; *'every Monday'*) current=weekly ;; *'1st of every month'*) current=monthly ;; esac
+        if [[ $value == $current && ( $SETUP_STEP != schedule || $value != weekly ) ]]; then settings_picker_done
+        else PICK_WANT=$value PICK_CONFIRM=${PICK_LABELS[PICK_CUR]}; fi
+      fi ;;
+    esc) if [[ -n $SETUP_STEP ]]; then setup_finish; else SET_PICKER=; fi ;;
+    q|Q|eof) QUIT=1 ;;
+  esac
+  return 0
+}
+setup_has_modules() {  # bounded discovery for common setup roots; never follow links
+  local dir=$1 depth=$2 child
+  [[ -L $dir || ! -r $dir || ! -x $dir ]] && return 1
+  [[ -f $dir/package.json || -d $dir/node_modules ]] && return 0
+  (( depth > 0 )) || return 1
+  for child in "$dir"/*(N-/); do setup_has_modules "$child" $(( depth - 1 )) && return 0; done
+  return 1
+}
+setup_start() {
+  (( DEMO )) && return 0
+  local folder_path
+  local -a candidates original
+  original=("${PROJECT_SCAN_ROOTS[@]}")
+  for folder_path in Projects Developer Code code src work Work Documents/GitHub repos; do
+    [[ -d $HOME/$folder_path ]] && setup_has_modules "$HOME/$folder_path" 3 && candidates+=("$HOME/$folder_path")
+  done
+  SETUP_STEP=folders SCREEN=5 SET_LIST=scan_root
+  folder_browser_open scan_root
+  # Persist detected roots via the same validated add/remove API as manual choices.
+  for folder_path in "${candidates[@]}"; do settings_save scan_root "$folder_path" add || say "$Y" "$REPLY"; done
+  if (( ${#candidates} )); then
+    for folder_path in "${original[@]}"; do
+      (( ${candidates[(Ie)$folder_path]} )) || settings_save scan_root "$folder_path" remove || say "$Y" "$REPLY"
+    done
+    FB_DIRTY=1
+  fi
+}
+setup_schedule() {
+  SETUP_STEP=schedule
+  SET_PICKER=schedule PICK_CUR=1 PICK_CONFIRM= PICK_WANT=
+  PICK_VALUES=(off weekly) PICK_LABELS=('Off' 'Weekly with the light profile')
+}
+setup_mouse() {
+  SETUP_STEP=mouse SET_PICKER=mouse PICK_CUR=1 PICK_CONFIRM= PICK_WANT=
+  PICK_VALUES=(on off) PICK_LABELS=('On' 'Off')
+}
+setup_key() {  # setup owns every key until completion or esc, regardless of tabs
+  if [[ $KEY == esc ]]; then setup_finish; return 0; fi
+  case $SETUP_STEP in
+    folders) folder_browser_key ;;
+    schedule|mouse) settings_picker_key ;;
+  esac
+  return 0
+}
+setup_finish() {
+  [[ -n $FB_SETTING ]] && folder_browser_close
+  if settings_save setup_done on; then
+    SETUP_STEP= SET_PICKER= SET_LIST= SCREEN=1
+    if (( ${SETUP_RESCAN:-0} )); then
+      SETUP_RESCAN=0
+      settings_apply_effects scan_root
+    fi
+    say "$G" 'Setup saved.'
+  else say "$Y" "$REPLY"; fi
 }
 
 # --------------------------------------------------------- projects (TUI) --
@@ -4491,10 +4896,11 @@ tui_render() {
 tui_go() { SCREEN=$1; (( SCREEN == 2 )) && clean_view; return 0; }
 
 tui_key() {  # one key on the current screen
+  [[ -n $SETUP_STEP ]] && { setup_key; return 0; }
   # Editors consume digits, spaces and letters before the global shortcuts.
   if (( SCREEN == 5 )); then
-    [[ $KEY == d && -z $SET_EDIT$SET_LIST$SET_REMOVE ]] && { settings_change dry_run; return 0; }
-    if [[ -n $SET_EDIT || -n $SET_REMOVE ]] ||
+    [[ $KEY == d && -z $SET_EDIT$SET_LIST$SET_REMOVE$FB_SETTING$SET_PICKER ]] && { settings_change dry_run; return 0; }
+    if [[ -n $FB_SETTING || -n $SET_PICKER || -n $SETUP_STEP || -n $SET_EDIT || -n $SET_REMOVE ]] ||
        { [[ -n $SET_LIST ]] && [[ $KEY != q && $KEY != Q && $KEY != eof && $KEY != tab && $KEY != backtab ]]; } ||
        [[ $KEY == x ]]; then
       settings_key; return 0
@@ -4555,6 +4961,11 @@ tui_loop() {
 cmd_picker() {
   [[ -t 0 && -t 1 ]] || die "interactive mode needs a terminal"
   local SCREEN=1 CUR=1 OFF=0 MSG= MSG_STYLE= QUIT=0 RUN=0 RAN=0 TUI_ANSWER= PAGES_KEY= SEARCHING=0
+  local FB_SETTING= FB_CUR=1 FB_HIDDEN=0 FB_QUERY= FB_FILTER=0 FB_REPLACE= FB_DIRTY=0
+  local -a FB_ROOTS FB_ROWS FB_DEPTH FB_PARENTS
+  local -A FB_CHILDREN FB_LOADED FB_OPEN FB_CAN FB_NOTE FB_MORE FB_COUNT
+  local SET_PICKER= PICK_CUR=1 PICK_CONFIRM= PICK_WANT= SETUP_STEP= SETUP_RESCAN=0
+  local -a PICK_VALUES PICK_LABELS
   local SET_ERROR= SET_EDIT= SET_INPUT= SET_REPLACE=0 SET_LIST= SET_LIST_CUR=1 SET_REMOVE= SET_OFF=0
   local P_FILTER=all P_SORT=size P_QUERY= OV_CUR=0 CERT_CUR=1 CERT_OFF=0 HIST_OFF=0 SET_CUR=1 CONFIRM_TEXT=
   local PROJECT_SCOPE= P_SCAN_ERROR= P_SCAN_WHY= CERTS_AT=0 DISK_TOTAL=0 DISK_FREE=0 FREE=0 MAXKB=1 LW=0 DEMO_SCHEDULE=0
@@ -4563,7 +4974,7 @@ cmd_picker() {
   local load_title='Getting things ready'
   P_SELECTED=() PROF_SEL=()
   [[ $CMD == pick ]] && SCREEN=2
-  [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
+  [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && UI_ASCII=1
   SAVED_STTY=$(stty -g <$TTY) || die "cannot read terminal settings"
   setopt localtraps
   trap 'measure_stop; tui_restore; exit 130' INT
@@ -4579,6 +4990,9 @@ cmd_picker() {
         P_SELECTED=() PROF_SEL=()
         SCREEN=2 CUR=1 OFF=0
         (( DRY )) && say "$Y" 'Dry run: nothing was changed.' || say "$G" 'Done. Measured again.'
+      fi
+      if [[ $CMD == setup ]] || { (( ! DEMO && ! SETUP_DONE )) && [[ $CMD != pick && ! -e $SETTINGS_FILE && ! -e $CONFIG_FILE ]]; }; then
+        setup_start
       fi
       tui_loop
     } always {
@@ -5170,7 +5584,7 @@ certs_trash_stale() {
 # ------------------------------------------------------------ certs (CLI) --
 _certs_mark() {  # status -> colored mark in REPLY
   local ascii=0
-  [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && ascii=1
+  [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && ascii=1
   case $1 in
     ok)                 REPLY="${G}$( (( ascii )) && print -n ok || print -n ✓)${N}" ;;
     expiring)           REPLY="${Y}!${N}" ;;
@@ -5221,7 +5635,7 @@ certs_json() {
 certs_report() {
   local i k line mark when rel hint_arrow='→'
   local -A seen
-  [[ $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && hint_arrow='->'
+  [[ $ASCII_OPT == 1 || $UI_ICONS == ascii || ${LC_ALL:-${LC_CTYPE:-$LANG}} != *[uU][tT][fF]* ]] && hint_arrow='->'
   print "\n  ${B}maclean certs${N}  ${D}code signing on this Mac (read-only)${N}"
 
   print "\n  ${C}${B}SIGNING IDENTITIES${N}"
@@ -6026,7 +6440,7 @@ cmd_projects() {
 # ------------------------------------------------------------------- main --
 case ${CMD:-} in
   "")         if [[ -t 0 && -t 1 ]]; then cmd_picker; else cmd_scan; fi ;;
-  ui|pick)    cmd_picker ;;
+  ui|pick|setup) cmd_picker ;;
   config)     cmd_config ;;
   projects)   cmd_projects ;;
   scan)       cmd_scan ;;

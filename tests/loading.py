@@ -15,6 +15,8 @@ from dashboard import Terminal, current_tab
 
 
 def slow_fixture(home, config):
+    with (config / "config.zsh").open("a") as existing:
+        existing.write("# existing installation\n")
     (config / "targets.zsh").write_text(
         """target "Test" slow-one "Slow test target" "" 'touch "$HOME/marker-one"' "" "" 'sleep 2; print 2048'\n"""
         """target "Test" slow-two "Second slow target" "" 'touch "$HOME/marker-two"' "" "" 'sleep 2; print 4096'\n"""
@@ -42,6 +44,18 @@ def real_terminal(case, width, **kw):
 
 def loading(screen):
     return "Getting things ready" in screen and " of " in screen
+
+
+class LoadingFixtureTests(unittest.TestCase):
+    def test_slow_fixture_preserves_ascii_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            config = home / '.config/maclean'
+            config.mkdir(parents=True)
+            (config / 'config.zsh').write_text('UI_ICONS=ascii\n')
+            slow_fixture(home, config)
+            self.assertIn('UI_ICONS=ascii', (config / 'config.zsh').read_text())
+            self.assertIn('sleep 2', (config / 'targets.zsh').read_text())
 
 
 class LoadingTests(unittest.TestCase):
