@@ -6830,15 +6830,18 @@ _projects_process_snapshot() {
     case $field in
       p<->)
         pid=${field#p}
-        # Ignore records for other users' processes and zombies.
+        # Only the user's own live processes must be visible; a cwd lsof
+        # reports for any other process still counts toward project activity.
         skip=0
         [[ -n ${relevant[$pid]:-} ]] || skip=1 ;;
       fcwd) ;;
       n/*)
-        (( skip )) && continue
-        [[ -n $pid ]] || { unknown=1; continue; }
+        [[ -n $pid ]] || { (( skip )) || unknown=1; continue; }
         cwd=${field#n}
-        [[ $cwd != *' (deleted)' && $cwd != *' (revoked)' ]] || { unknown=1; continue; }
+        if [[ $cwd == *' (deleted)' || $cwd == *' (revoked)' ]]; then
+          (( skip )) || unknown=1
+          continue
+        fi
         _P_CWDS+=("$cwd"); observed[$pid]=1 ;;
       *)
         (( skip )) && continue

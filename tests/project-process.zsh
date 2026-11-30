@@ -65,13 +65,15 @@ lsof() { printf 'garbage\0\n'; }
 _projects_process_snapshot
 expect 'malformed lsof output is unknown' '[[ $_P_PROCESS_STATE == unknown ]]'
 
-# lsof records for another user's PID are ignored rather than attributed.
+# Another user's process whose cwd lsof does report still activates the project.
 ps() { print "101 $UID S"; print "222 $other_uid S"; }
-lsof() { printf 'p101\0\nfcwd\0n/\0\np222\0\nfcwd\0n/elsewhere\0\n'; }
+lsof() { printf 'p101\0\nfcwd\0n/\0\np222\0\nfcwd\0n/fixture/app\0\n'; }
 _projects_process_snapshot
-expect 'another user cwd record is ignored' '[[ $_P_PROCESS_STATE == clear ]]'
+expect 'other-user visible cwd keeps snapshot clear' '[[ $_P_PROCESS_STATE == clear ]]'
+_projects_process /fixture/app
+expect 'other-user process in the project makes it active' '[[ $REPLY == active ]]'
 _projects_process /elsewhere
-expect 'another user cwd never activates a project' '[[ $REPLY == clear ]]'
+expect 'other-user cwd does not activate unrelated project' '[[ $REPLY == clear ]]'
 
 # A process exiting during lsof does not leave a visibility gap.
 fixture=$(mktemp -d -t maclean-process)
