@@ -80,6 +80,31 @@ class AboutTests(unittest.TestCase):
                 # The compact mascot lives in the free corner, right of the card.
                 self.assertLessEqual(len(line[:120].strip()), 76, line)
 
+    def test_values_never_split_mid_segment_and_hint_never_wraps(self):
+        url = 'github.com/Abdelrahman-Yasser-1/maclean/tree/main/docs'
+        for width in (150, 100, 80):
+            with self.subTest(width=width):
+                t = Terminal(self, width, [], ascii_icons=True, no_color=True)
+                t.settle()
+                t.press(b'6')
+                screen = t.press(b'\x1b[B')  # focus Docs
+                lines = [l[:120].strip() for l in screen.splitlines()]
+                row = next(i for i, l in enumerate(lines) if l.startswith('> ') and 'Docs' in l)
+                value = lines[row].split('Docs', 1)[1].replace('enter Open', '').strip()
+                pieces = [value]
+                nxt = lines[row + 1]
+                if nxt and url.endswith(nxt) and not value == url:
+                    pieces.append(nxt)
+                joined = ''.join(pieces)
+                self.assertEqual(joined, url, lines[row:row + 3])
+                if len(pieces) > 1:
+                    self.assertTrue(pieces[0].endswith('/'), pieces)  # clean break
+                    self.assertNotIn('enter Open', lines[row], lines[row])
+                if 'enter Open' in lines[row]:
+                    self.assertEqual(pieces, [url])
+                t.send(b'q')
+                self.assertEqual(t.wait(), 0)
+
     def test_mascot_only_fills_free_corner(self):
         art = '\u2580\u2584\u2588'
         for width, shown in ((150, True), (100, False), (60, False)):

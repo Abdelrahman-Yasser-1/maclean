@@ -3842,17 +3842,22 @@ about_row_icon() {  # label url -> REPLY; one-cell glyphs with ASCII fallbacks
 # Wrap one value for the first line (which may reserve room for the action)
 # and all following lines. Every character is kept.
 about_value_lines() {
-  local rest=$1 first=$2 next=$3 cut pos width
+  local rest=$1 first=$2 next=$3 cut sp sl width
   ABOUT_LINES=()
   (( first < 4 )) && first=4
   (( next < 4 )) && next=4
   width=$first
   while (( ${(m)#rest} > width )); do
     cut=${rest[1,width+1]}
-    pos=${cut[(I) ]}
-    if (( pos > 1 )); then
-      ABOUT_LINES+=("${rest[1,pos-1]}")
-      rest=${rest[pos+1,-1]}
+    sp=${cut[(I) ]}                  # break before a space
+    cut=${rest[1,width]}
+    sl=${cut[(I)/]}                  # break after a slash, keeping it on this line
+    if (( sl > 1 && sl >= sp )); then
+      ABOUT_LINES+=("${rest[1,sl]}")
+      rest=${rest[sl+1,-1]}
+    elif (( sp > 1 )); then
+      ABOUT_LINES+=("${rest[1,sp-1]}")
+      rest=${rest[sp+1,-1]}
     else
       ABOUT_LINES+=("${rest[1,width]}")
       rest=${rest[width+1,-1]}
@@ -3919,8 +3924,9 @@ about_render() {
     firstw=$(( bw - vcol )) nextw=$(( bw - vcol )) action=''
     if (( i == n )) && [[ -n ${ABOUT_URL[i]} ]]; then
       action='enter Open'
-      reduced=$(( firstw - ${#action} - 2 ))
-      if (( reduced >= 10 )); then firstw=$reduced; else action=''; fi
+      # The hint never costs the value any width: show it only when the
+      # whole value plus the hint fit on one line.
+      (( ${(m)#text} + ${#action} + 2 <= firstw )) || action=''
     fi
     about_value_lines "$text" $firstw $nextw
     rows+=("${ABOUT_LINES[1]}"); owners+=("$i"); kinds+=(row)
