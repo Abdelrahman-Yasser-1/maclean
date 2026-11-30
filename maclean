@@ -14,7 +14,7 @@ typeset -gi _P_ZSTAT=0 P_LOAD_WORKER=0
 typeset -g P_LOAD_PROGRESS= PROJECT_SCAN_HOOK=
 zmodload -F zsh/stat b:zstat 2>/dev/null && _P_ZSTAT=1
 
-VERSION=1.1.0
+VERSION=1.2.0
 REPO=Abdelrahman-Yasser-1/maclean
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/maclean
 CONFIG_FILE=$CONFIG_DIR/config.zsh

@@ -11,7 +11,7 @@ export HOME=$fixture XDG_CONFIG_HOME=$fixture/config NO_COLOR=1
 fail=0; checks=0
 expect() { (( checks++ )); if ! eval "$2"; then print -u2 -- "FAIL: $1"; (( fail++ )); fi; }
 text=$("$root/maclean" about)
-expect 'About prints version and author' '[[ $text == *"maclean 1.1.0"* && $text == *"Made by Abdelrahman Yasser"* ]]'
+expect 'About prints version and author' '[[ $text == *"maclean 1.2.0"* && $text == *"Made by Abdelrahman Yasser"* ]]'
 expect 'About shows known contacts and hides Portfolio' '[[ $text == *abdelrahman.yasser.365@gmail.com* && $text == *+201019347297* && $text == *linkedin.com/in/abdelrahman-yasser-346491197* && $text != *TODO* && $text != *Portfolio* ]]'
 # Version stands alone; the description wraps independently before a blank.
 for columns in 50 80; do
@@ -20,7 +20,7 @@ for columns in 50 80; do
 from pathlib import Path
 import sys
 lines = Path(sys.argv[1]).read_text().splitlines()
-assert lines[0] == 'maclean 1.1.0', lines[0]
+assert lines[0] == 'maclean 1.2.0', lines[0]
 blank = lines.index('')
 assert ' '.join(lines[1:blank]) == ('Reclaim disk space on macOS: developer caches, '
     'simulators, node_modules, app leftovers and code signing checks.')
@@ -33,7 +33,7 @@ done
 python3 - "$fixture/about.json" <<'PY'
 import json, sys
 x = json.load(open(sys.argv[1]))
-assert x['schema'] == 1 and x['version'] == '1.1.0'
+assert x['schema'] == 1 and x['version'] == '1.2.0'
 assert x['author'] == 'Abdelrahman Yasser'
 entries = {e['label']: e for e in x['entries']}
 assert entries['Source code']['url'] == 'https://github.com/Abdelrahman-Yasser-1/maclean'
@@ -125,7 +125,7 @@ paint() { frame=("$@"); }
 UI_ASCII=1 UI_MOUSE=1 ABOUT_CUR=1 ABOUT_OFF=0 ABOUT_FOLLOW=1
 for width in 150 100 80 60 45; do
   MSG=; about_render
-  expect "About content at $width columns" '[[ ${(F)frame} == *"maclean 1.1.0"* && ${(F)frame} == *"Source code"* && ${(F)frame} != *TODO* ]]'
+  expect "About content at $width columns" '[[ ${(F)frame} == *"maclean 1.2.0"* && ${(F)frame} == *"Source code"* && ${(F)frame} != *TODO* ]]'
   expect "About hints at $width columns" '[[ ${frame[-1]} == *"enter Open"*"c Copy"*"? Keys"*"q Quit"* ]]'
   expect "About links clickable at $width columns" '[[ ${(F)UI_MOUSE_HITS} == *" about:1"* ]]'
 done

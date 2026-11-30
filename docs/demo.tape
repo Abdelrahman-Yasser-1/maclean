@@ -56,5 +56,9 @@ Sleep 2.5s
 Down@250ms 7
 Space
 Sleep 2.5s
+
+# about: project links and the author
+Type "6"
+Sleep 2.5s
 Type "q"
 Sleep 500ms

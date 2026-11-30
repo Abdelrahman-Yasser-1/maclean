@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-11-30
+
+A new interactive app: six screens (Overview, Clean up, Certificates, History, Settings, About), an animated mascot, cleaning inside the app, node_modules cleanup that works on real Macs, code signing health checks, settings you can change without an editor, and many fixes.
 
 - Keep fast trackpad scrolling responsive by batching redraws and using cached terminal dimensions for mouse packets.
 - Drain queued mouse input before restoring terminal echo on exit, including loading-screen quits and interrupts.
